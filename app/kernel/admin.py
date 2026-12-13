@@ -1,0 +1,887 @@
+"""Authenticated operator API. All mutations require a per-session CSRF token."""
+
+import secrets
+import uuid
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import func, select
+
+from agent.hints import STAGES, camera_hint
+from app.kernel.database import get_db
+from app.kernel.events import publish
+from app.kernel.login_watch import login_failed
+from app.kernel.models import (
+    AuditEvent,
+    CommandStatus,
+    CommandType,
+    Device,
+    DeviceStatus,
+    Location,
+    MaintenanceWindow,
+    Operator,
+    OperatorSession,
+    Organization,
+    Probe,
+    ProbeAssignmentPeriod,
+    ProbeCommand,
+    ProbeOutage,
+    ProbeStatus,
+    Recorder,
+    TestLog,
+    utc_now,
+)
+from app.kernel.schemas import (
+    CommandInput,
+    DeviceInput,
+    LocationInput,
+    LoginRequest,
+    MaintenanceInput,
+    OrganizationInput,
+    ProbeAssignment,
+)
+from app.kernel.security import cipher, digest, require_operator, verify_password
+from app.kernel.services import audit, check_stale_probes, revise_policy
+
+router = APIRouter(prefix="/api/v1")
+
+
+def get_item(db, model, id, lock=False):
+    item = (
+        db.scalar(select(model).where(model.id == id).with_for_update())
+        if lock
+        else db.get(model, id)
+    )
+    if item is None:
+        raise HTTPException(404, "Nie znaleziono obiektu")
+    return item
+
+
+def active_item(db, model, id):
+    item = get_item(db, model, id, lock=True)
+    if item.archived_at:
+        raise HTTPException(409, "Obiekt jest zarchiwizowany")
+    return item
+
+
+def public(row, *names):
+    return {name: getattr(row, name) for name in names}
+
+
+def device_public(device, location=None, now=None):
+    data = public(
+        device,
+        "id",
+        "location_id",
+        "name",
+        "ip_address",
+        "rtsp_port",
+        "rtsp_path",
+        "camera_profile",
+        "onvif_port",
+        "onvif_tls",
+        "username",
+        "model",
+        "serial_number",
+        "service_notes",
+        "scan_interval_s",
+        "is_active",
+        "status",
+        "last_tested_at",
+        "last_success_at",
+        "auth_suspended_at",
+        "credential_version",
+    )
+    data["password_configured"] = bool(device.password_encrypted)
+    data["stale"] = not device.last_tested_at or (
+        (now or utc_now()) - device.last_tested_at
+    ).total_seconds() > 2 * (
+        device.scan_interval_s or (location.scan_interval_s if location else 300)
+    )
+    return data
+
+
+@router.post("/auth/login")
+def login(body: LoginRequest, request: Request, response: Response, db=Depends(get_db)):
+    now = utc_now()
+    # Bounded in-memory IP throttle, plus durable account lockout. Single API worker in MVP.
+    key = request.client.host if request.client else "local"
+    attempts = request.app.state.login_attempts
+    attempts[key] = [t for t in attempts.get(key, []) if t > now - timedelta(minutes=5)]
+    if len(attempts[key]) >= 20:
+        raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
+    if len(attempts) > 5000:
+        attempts.clear()
+    attempts.setdefault(key, []).append(now)
+    user = db.scalar(select(Operator).where(Operator.username == body.username).with_for_update())
+    if not user or not user.active:
+        verify_password(body.password.get_secret_value(), request.app.state.dummy_hash)
+        login_failed(db, user, key, now)
+        raise HTTPException(401, "Nieprawidłowy login lub hasło")
+    if user.locked_until and user.locked_until > now:
+        login_failed(db, user, key, now)
+        raise HTTPException(429, "Konto czasowo zablokowane. Poczekaj 5 minut.")
+    if not verify_password(body.password.get_secret_value(), user.password_hash):
+        user.failed_logins += 1
+        if user.failed_logins >= 5:
+            user.locked_until = now + timedelta(minutes=5)
+            user.failed_logins = 0
+        login_failed(db, user, key, now)
+        raise HTTPException(401, "Nieprawidłowy login lub hasło")
+    user.failed_logins = 0
+    user.locked_until = None
+    token = secrets.token_urlsafe(32)
+    session = OperatorSession(
+        token_hash=digest(token),
+        operator_id=user.id,
+        csrf_token=secrets.token_hex(32),
+        expires_at=now + timedelta(hours=request.app.state.settings.session_hours),
+    )
+    db.add(session)
+    audit(db, user.username, "login", user.id)
+    db.commit()
+    response.set_cookie(
+        "cctv_session",
+        token,
+        httponly=True,
+        secure=request.app.state.settings.cookie_secure,
+        samesite="strict",
+        max_age=request.app.state.settings.session_hours * 3600,
+        path="/",
+    )
+    return {"username": user.username, "csrf_token": session.csrf_token}
+
+
+@router.get("/auth/me")
+def me(request: Request, user=Depends(require_operator)):
+    return {"username": user.username, "csrf_token": request.state.operator_session.csrf_token}
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(
+    request: Request, response: Response, user=Depends(require_operator), db=Depends(get_db)
+):
+    db.delete(request.state.operator_session)
+    db.commit()
+    response.delete_cookie("cctv_session", path="/")
+
+
+@router.get("/dashboard")
+def dashboard(request: Request, user=Depends(require_operator), db=Depends(get_db)):
+    check_stale_probes(db, request.app.state.settings.probe_offline_after_s)
+    db.commit()
+    devices = list(db.scalars(select(Device).where(Device.archived_at.is_(None))))
+    locations = {x.id: x for x in db.scalars(select(Location))}
+    now = utc_now()
+    online = sum(
+        d.status.value == "online" and not device_public(d, locations[d.location_id], now)["stale"]
+        for d in devices
+        if d.is_active
+    )
+    return {
+        "server_time": now,
+        "devices": len(devices),
+        "online": online,
+        "stale": sum(
+            device_public(d, locations[d.location_id], now)["stale"] for d in devices if d.is_active
+        ),
+        **request.app.state.modules.dashboard(db),
+        "locations": db.scalar(
+            select(func.count()).select_from(Location).where(Location.archived_at.is_(None))
+        ),
+        "probes": db.scalar(
+            select(func.count()).select_from(Probe).where(Probe.archived_at.is_(None))
+        ),
+    }
+
+
+@router.get("/organizations")
+def organizations(user=Depends(require_operator), db=Depends(get_db)):
+    return [
+        public(x, "id", "name", "contact_email", "contact_phone", "sla_uptime_target")
+        for x in db.scalars(
+            select(Organization)
+            .where(Organization.archived_at.is_(None))
+            .order_by(Organization.name)
+        )
+    ]
+
+
+@router.post("/organizations", status_code=201)
+def create_organization(
+    body: OrganizationInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    item = Organization(**body.model_dump())
+    db.add(item)
+    db.flush()
+    audit(db, user.username, "organization.create", item.id)
+    db.commit()
+    return {"id": item.id}
+
+
+@router.put("/organizations/{id}")
+def edit_organization(
+    id: uuid.UUID, body: OrganizationInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    item = active_item(db, Organization, id)
+    for key, value in body.model_dump().items():
+        setattr(item, key, value)
+    audit(db, user.username, "organization.update", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.get("/locations")
+def locations(include_archived: bool = False, user=Depends(require_operator), db=Depends(get_db)):
+    return [
+        public(
+            x,
+            "id",
+            "organization_id",
+            "name",
+            "address",
+            "timezone_name",
+            "scan_interval_s",
+            "quick_interval_s",
+            "config_version",
+        )
+        for x in db.scalars(
+            select(Location)
+            .where(True if include_archived else Location.archived_at.is_(None))
+            .order_by(Location.name)
+        )
+    ]
+
+
+@router.post("/locations", status_code=201)
+def create_location(body: LocationInput, user=Depends(require_operator), db=Depends(get_db)):
+    active_item(db, Organization, body.organization_id)
+    item = Location(**body.model_dump(exclude_none=True))
+    db.add(item)
+    db.flush()
+    audit(db, user.username, "location.create", item.id)
+    db.commit()
+    return {"id": item.id}
+
+
+@router.put("/locations/{id}")
+def edit_location(
+    id: uuid.UUID, body: LocationInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    item = active_item(db, Location, id)
+    if body.organization_id != item.organization_id or body.timezone_name != item.timezone_name:
+        raise HTTPException(409, "Klient i strefa czasowa lokalizacji są stałe dla historii SLA")
+    item.name = body.name
+    item.address = body.address
+    item.scan_interval_s = body.scan_interval_s
+    if body.quick_interval_s is not None:
+        item.quick_interval_s = body.quick_interval_s
+    item.config_version += 1
+    now = utc_now()
+    for device in db.scalars(select(Device).where(Device.location_id == id)):
+        revise_policy(db, device, body.scan_interval_s, now)
+    audit(db, user.username, "location.update", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.get("/devices")
+def devices(
+    location_id: uuid.UUID | None = None, user=Depends(require_operator), db=Depends(get_db)
+):
+    q = select(Device).where(Device.archived_at.is_(None)).order_by(Device.name)
+    if location_id:
+        q = q.where(Device.location_id == location_id)
+    locs = {x.id: x for x in db.scalars(select(Location))}
+    return [device_public(x, locs[x.location_id]) for x in db.scalars(q)]
+
+
+@router.post("/devices", status_code=201)
+def create_device(
+    body: DeviceInput, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    location = active_item(db, Location, body.location_id)
+    data = body.model_dump(exclude={"password"})
+    previous = list(
+        db.scalars(
+            select(Device)
+            .where(Device.location_id == location.id, Device.ip_address == body.ip_address)
+            .order_by(Device.archived_at.desc().nulls_last(), Device.id)
+            .with_for_update()
+        )
+    )
+    archived = [device for device in previous if device.archived_at is not None]
+    same_endpoint = [
+        device
+        for device in previous
+        if (device.rtsp_port, device.rtsp_path) == (body.rtsp_port, body.rtsp_path)
+    ]
+    if any(device.archived_at is None for device in same_endpoint):
+        raise HTTPException(409, "Kamera o tym adresie, porcie i ścieżce jest już na liście")
+    item = next(iter(same_endpoint), None)
+    if item is None and len(previous) == 1 and archived:
+        item = archived[0]
+    if item is None and len(archived) > 1:
+        raise HTTPException(
+            409, "Pod tym IP jest kilka usuniętych kamer. Wpisz port i ścieżkę właściwego kanału."
+        )
+    restored = item is not None
+    now = utc_now()
+    if restored:
+        for key, value in data.items():
+            setattr(item, key, value)
+        item.archived_at = None
+        item.status = DeviceStatus.UNKNOWN
+        item.status_changed_at = now
+        item.auth_suspended_at = None
+        item.consecutive_auth_failures = 0
+        item.credential_version += 1
+        item.password_encrypted = None
+    else:
+        item = Device(**data)
+        db.add(item)
+    if body.password:
+        item.password_encrypted = (
+            cipher(request).encrypt(body.password.get_secret_value().encode()).decode()
+        )
+    db.flush()
+    revise_policy(db, item, location.scan_interval_s, now=now)
+    location.config_version += 1
+    audit(db, user.username, "device.restore" if restored else "device.create", item.id)
+    db.commit()
+    if restored:
+        return {"id": item.id, "restored": True}
+    return {"id": item.id}
+
+
+@router.put("/devices/{id}")
+def edit_device(
+    id: uuid.UUID,
+    body: DeviceInput,
+    request: Request,
+    user=Depends(require_operator),
+    db=Depends(get_db),
+):
+    existing = db.get(Device, id)
+    if existing is None:
+        raise HTTPException(404, "Nie znaleziono urządzenia")
+    location = active_item(db, Location, existing.location_id)
+    item = active_item(db, Device, id)
+    if body.location_id != item.location_id:
+        raise HTTPException(
+            409, "Przeniesienie wymaga nowego urządzenia, aby zachować historię SLA"
+        )
+    excluded = {"password"} | (
+        {"camera_profile", "onvif_port", "onvif_tls"} - body.model_fields_set
+    )
+    changes = body.model_dump(exclude=excluded)
+    credentials_changed = body.password is not None or any(
+        getattr(item, field) != value
+        for field, value in changes.items()
+        if field
+        in {
+            "username",
+            "ip_address",
+            "rtsp_port",
+            "rtsp_path",
+            "camera_profile",
+            "onvif_port",
+            "onvif_tls",
+        }
+    )
+    for key, value in changes.items():
+        setattr(item, key, value)
+    if body.password is not None:
+        item.password_encrypted = (
+            cipher(request).encrypt(body.password.get_secret_value().encode()).decode()
+        )
+    if credentials_changed:
+        item.credential_version += 1
+    revise_policy(db, item, location.scan_interval_s)
+    location.config_version += 1
+    audit(db, user.username, "device.update", id, {"credentials_changed": credentials_changed})
+    db.commit()
+    return {"id": id}
+
+
+@router.post("/devices/{id}/unfreeze")
+def unfreeze(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    existing = db.get(Device, id)
+    if existing is None:
+        raise HTTPException(404, "Nie znaleziono urządzenia")
+    active_item(db, Location, existing.location_id)
+    item = active_item(db, Device, id)
+    item.auth_suspended_at = None
+    item.consecutive_auth_failures = 0
+    item.credential_version += 1
+    db.get(Location, item.location_id).config_version += 1
+    audit(db, user.username, "device.unfreeze", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.post("/devices/{id}/maintenance", status_code=201)
+def maintenance(
+    id: uuid.UUID, body: MaintenanceInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    existing = db.get(Device, id)
+    if existing is None:
+        raise HTTPException(404, "Nie znaleziono urządzenia")
+    location = active_item(db, Location, existing.location_id)
+    active_item(db, Device, id)
+    return create_maintenance(db, user, location, body, device_id=id)
+
+
+@router.post("/locations/{id}/maintenance", status_code=201)
+def location_maintenance(
+    id: uuid.UUID, body: MaintenanceInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    location = active_item(db, Location, id)
+    return create_maintenance(db, user, location, body)
+
+
+def create_maintenance(db, user, location, body, *, device_id=None):
+    if body.starts_at < utc_now() - timedelta(seconds=60):
+        raise HTTPException(422, "Nie można wstecznie wyłączyć awarii z SLA")
+    window = MaintenanceWindow(
+        device_id=device_id,
+        location_id=location.id if device_id is None else None,
+        **body.model_dump(),
+    )
+    db.add(window)
+    location.config_version += 1
+    audit(db, user.username, "maintenance.create", device_id or location.id)
+    db.commit()
+    return {"id": window.id}
+
+
+@router.get("/devices/{id}/maintenance")
+def maintenance_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    get_item(db, Device, id)
+    return [
+        public(x, "id", "starts_at", "ends_at", "reason", "cancelled_at")
+        for x in db.scalars(
+            select(MaintenanceWindow)
+            .where(MaintenanceWindow.device_id == id)
+            .order_by(MaintenanceWindow.starts_at.desc())
+            .limit(100)
+        )
+    ]
+
+
+@router.get("/locations/{id}/maintenance")
+def location_maintenance_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    get_item(db, Location, id)
+    rows = db.execute(
+        select(MaintenanceWindow, Device.name)
+        .outerjoin(Device, MaintenanceWindow.device_id == Device.id)
+        .where((MaintenanceWindow.location_id == id) | (Device.location_id == id))
+        .order_by(MaintenanceWindow.starts_at.desc())
+        .limit(100)
+    )
+    return [
+        {**public(window, "id", "starts_at", "ends_at", "reason", "cancelled_at"), "camera": name}
+        for window, name in rows
+    ]
+
+
+@router.get("/devices/{id}/history")
+def device_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    get_item(db, Device, id)
+    return [
+        public(
+            x,
+            "id",
+            "tested_at",
+            "outcome",
+            "ping_ok",
+            "tcp_rtsp_ok",
+            "auth_ok",
+            "frame_ok",
+            "latency_ms",
+        )
+        for x in db.scalars(
+            select(TestLog)
+            .where(TestLog.device_id == id)
+            .order_by(TestLog.tested_at.desc())
+            .limit(200)
+        )
+    ]
+
+
+@router.get("/probes")
+def probes(archived: bool = False, user=Depends(require_operator), db=Depends(get_db)):
+    selection = Probe.archived_at.is_not(None) if archived else Probe.archived_at.is_(None)
+    rows = db.execute(
+        select(Probe, Location.name)
+        .outerjoin(Location, Location.id == Probe.location_id)
+        .where(selection)
+        .order_by(Probe.name, Probe.id)
+    )
+    return [
+        public(
+            x,
+            "id",
+            "name",
+            "location_id",
+            "status",
+            "last_seen_at",
+            "software_version",
+            "system_health",
+            "mac_addresses",
+            "lan_ip",
+            "token_revoked",
+            "conflict_details",
+            "activated_at",
+            "identity_version",
+            "draining_at",
+            "drained_at",
+            "archived_at",
+        )
+        | {"location_name": location_name}
+        for x, location_name in rows
+    ]
+
+
+@router.put("/probes/{id}/assignment")
+def assign_probe(
+    id: uuid.UUID, body: ProbeAssignment, user=Depends(require_operator), db=Depends(get_db)
+):
+    item = active_item(db, Probe, id)
+    old = item.location_id
+    if body.location_id:
+        active_item(db, Location, body.location_id)
+    if item.identity_version == 2 and body.location_id != old:
+        if item.token_revoked or item.status == ProbeStatus.CONFLICT:
+            raise HTTPException(409, "Dostęp sondy jest wstrzymany")
+        if item.activated_at and (
+            not item.drained_at or utc_now() - item.drained_at > timedelta(minutes=3)
+        ):
+            raise HTTPException(409, "Najpierw wstrzymaj testy i poczekaj na opróżnienie kolejki")
+        if item.assignment_id:
+            db.get(ProbeAssignmentPeriod, item.assignment_id).closed_at = utc_now()
+        item.assignment_id = None
+        if body.location_id:
+            item.assignment_id = uuid.uuid4()
+            db.add(
+                ProbeAssignmentPeriod(
+                    id=item.assignment_id,
+                    probe_id=id,
+                    location_id=body.location_id,
+                )
+            )
+        item.draining_at = item.drained_at = None
+    item.location_id = body.location_id
+    if body.location_id != old:
+        # A new location is never auto-activated: it must be confirmed on site again.
+        item.activated_at = None
+    for loc_id in {old, body.location_id} - {None}:
+        db.get(Location, loc_id).config_version += 1
+    audit(db, user.username, "probe.assign", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.post("/probes/{id}/activate")
+def activate_probe(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    item = active_item(db, Probe, id)
+    if not item.location_id:
+        raise HTTPException(409, "Przypisz sondę do lokalizacji przed aktywacją.")
+    if item.identity_version == 2 and (
+        not item.last_seen_at
+        or utc_now() - item.last_seen_at > timedelta(minutes=3)
+        or item.token_revoked
+        or item.status == ProbeStatus.CONFLICT
+        or item.draining_at
+    ):
+        raise HTTPException(409, "Aktywacja wymaga świeżego kontaktu i uprawnień sondy")
+    if not item.activated_at:
+        item.activated_at = utc_now()
+        if item.assignment_id:
+            db.get(ProbeAssignmentPeriod, item.assignment_id).activated_at = item.activated_at
+        audit(db, user.username, "probe.activate", id)
+        db.commit()
+    return {"id": id, "activated_at": item.activated_at}
+
+
+@router.post("/probes/{id}/drain")
+def drain_probe(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    item = active_item(db, Probe, id)
+    if item.identity_version != 2 or not item.activated_at or item.token_revoked:
+        raise HTTPException(409, "Brak aktywnego przypisania sondy v2")
+    if not item.draining_at:
+        item.draining_at = utc_now()
+        for command in db.scalars(
+            select(ProbeCommand).where(
+                ProbeCommand.probe_id == id,
+                ProbeCommand.status.in_([CommandStatus.PENDING, CommandStatus.DELIVERED]),
+            )
+        ):
+            command.status = CommandStatus.FAILED
+            command.result_detail = "assignment_draining"
+        audit(db, user.username, "probe.drain", id)
+        db.commit()
+    return {"id": id}
+
+
+@router.post("/probes/{id}/revoke")
+def revoke_probe(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    item = get_item(db, Probe, id, lock=True)
+    item.token_revoked = True
+    item.status = ProbeStatus.REVOKED
+    audit(db, user.username, "probe.revoke", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.post("/probes/{id}/commands", status_code=201)
+def command_probe(
+    id: uuid.UUID, body: CommandInput, user=Depends(require_operator), db=Depends(get_db)
+):
+    probe = active_item(db, Probe, id)
+    if probe.token_revoked:
+        raise HTTPException(409, "Token sondy unieważniony")
+    if probe.identity_version == 2 and (
+        not probe.activated_at or probe.draining_at or probe.status == ProbeStatus.CONFLICT
+    ):
+        raise HTTPException(409, "Operacja wymaga aktywnej sondy v2 i obsługiwanego polecenia")
+    payload = {"assignment_id": str(probe.assignment_id)} if probe.identity_version == 2 else None
+    item = ProbeCommand(probe_id=id, command=CommandType(body.command), payload=payload)
+    db.add(item)
+    db.flush()
+    audit(db, user.username, "probe.command", item.id, {"command": body.command})
+    db.commit()
+    return {"id": item.id}
+
+
+@router.get("/probes/{id}/commands")
+def list_commands(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    return [
+        public(x, "id", "command", "status", "created_at", "completed_at", "result_detail")
+        for x in db.scalars(
+            select(ProbeCommand)
+            .where(ProbeCommand.probe_id == id)
+            .order_by(ProbeCommand.created_at.desc())
+            .limit(50)
+        )
+    ]
+
+
+@router.get("/probes/{id}/diagnostics")
+def probe_diagnostics(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    """What an operator needs to find a fault: test stages per camera and recent silences."""
+    probe = get_item(db, Probe, id)
+    cameras = []
+    if probe.location_id:
+        devices = db.scalars(
+            select(Device)
+            .where(
+                Device.location_id == probe.location_id,
+                Device.archived_at.is_(None),
+                Device.is_active,
+            )
+            .order_by(Device.name, Device.id)
+        )
+        for device in devices:
+            test = db.scalar(
+                select(TestLog)
+                .where(TestLog.device_id == device.id)
+                .order_by(TestLog.tested_at.desc())
+                .limit(1)
+            )
+            last = None
+            if test:
+                stages = {key: getattr(test, key) for key, _label in STAGES}
+                last = {**public(test, "outcome", "tested_at", "latency_ms"), **stages}
+            cameras.append(
+                {
+                    **public(device, "id", "name", "ip_address", "rtsp_port"),
+                    "last": last,
+                    "hint": camera_hint(last, device.rtsp_port),
+                }
+            )
+    outages = db.scalars(
+        select(ProbeOutage)
+        .where(ProbeOutage.probe_id == id)
+        .order_by(ProbeOutage.started_at.desc())
+        .limit(10)
+    )
+    return {
+        "cameras": cameras,
+        "outages": [public(x, "started_at", "ended_at") for x in outages],
+    }
+
+
+@router.get("/events")
+def events(user=Depends(require_operator), db=Depends(get_db)):
+    return [
+        public(x, "id", "occurred_at", "actor", "action", "target_id")
+        for x in db.scalars(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(100))
+    ]
+
+
+@router.get("/operators")
+def operators(user=Depends(require_operator), db=Depends(get_db)):
+    return [
+        {"username": x.username}
+        for x in db.scalars(select(Operator).where(Operator.active.is_(True)))
+    ]
+
+
+@router.post("/devices/{id}/test", status_code=201)
+def test_device(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    device = get_item(db, Device, id)
+    if device.archived_at or not device.is_active:
+        raise HTTPException(409, "Kamera nie jest monitorowana")
+    probe = db.scalar(
+        select(Probe)
+        .where(
+            Probe.location_id == device.location_id,
+            Probe.is_primary.is_(True),
+            Probe.archived_at.is_(None),
+            Probe.token_revoked.is_(False),
+        )
+        .with_for_update()
+    )
+    if probe is None:
+        raise HTTPException(409, "Lokalizacja nie ma aktywnej sondy")
+    payload = {"device_ids": [str(id)]}
+    if probe.identity_version == 2:
+        if not probe.activated_at or probe.draining_at or probe.status == ProbeStatus.CONFLICT:
+            raise HTTPException(409, "Lokalizacja nie ma aktywnej sondy")
+        payload["assignment_id"] = str(probe.assignment_id)
+    command = ProbeCommand(probe_id=probe.id, command=CommandType.RUN_TESTS, payload=payload)
+    db.add(command)
+    db.flush()
+    audit(db, user.username, "device.test", id)
+    db.commit()
+    return {"id": command.id}
+
+
+@router.post("/maintenance/{id}/cancel")
+def cancel_maintenance(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    window = get_item(db, MaintenanceWindow, id, lock=True)
+    now = utc_now()
+    if window.ends_at <= now:
+        raise HTTPException(409, "Zakończonego serwisu nie można zmienić")
+    if not window.cancelled_at:
+        window.cancelled_at = now
+        location_id = window.location_id or db.get(Device, window.device_id).location_id
+        get_item(db, Location, location_id, lock=True).config_version += 1
+        scope_id = window.device_id or location_id
+        scope = "device_id" if window.device_id else "location_id"
+        publish(
+            db,
+            "maintenance.cancelled.v1",
+            str(scope_id),
+            {scope: str(scope_id)},
+        )
+    audit(db, user.username, "maintenance.cancel", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.post("/{kind}/{id}/archive")
+def archive(kind: str, id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    model = {
+        "organizations": Organization,
+        "locations": Location,
+        "devices": Device,
+        "probes": Probe,
+    }.get(kind)
+    if not model:
+        raise HTTPException(404)
+    if model is Device:
+        existing = db.get(Device, id)
+        if existing is None:
+            raise HTTPException(404, "Nie znaleziono urządzenia")
+        active_item(db, Location, existing.location_id)
+    item = active_item(db, model, id)
+    if (
+        model is Probe
+        and item.identity_version == 2
+        and item.activated_at
+        and not item.token_revoked
+        and (not item.drained_at or utc_now() - item.drained_at > timedelta(minutes=3))
+    ):
+        raise HTTPException(
+            409,
+            "Wstrzymaj sondę i poczekaj na kolejkę. Przy utraconej sondzie unieważnij certyfikat.",
+        )
+    if model is Organization and db.scalar(
+        select(Location.id)
+        .where(Location.organization_id == id, Location.archived_at.is_(None))
+        .limit(1)
+    ):
+        raise HTTPException(409, "Najpierw zarchiwizuj lokalizacje")
+    if model is Location:
+        if (
+            db.scalar(
+                select(Device.id)
+                .where(Device.location_id == id, Device.archived_at.is_(None))
+                .limit(1)
+            )
+            or db.scalar(
+                select(Probe.id)
+                .where(Probe.location_id == id, Probe.archived_at.is_(None))
+                .limit(1)
+            )
+            or db.scalar(
+                select(Recorder.id)
+                .where(Recorder.location_id == id, Recorder.archived_at.is_(None))
+                .limit(1)
+            )
+        ):
+            raise HTTPException(409, "Najpierw zarchiwizuj urządzenia i odłącz sondę")
+    item.archived_at = utc_now()
+    publish(
+        db,
+        "inventory.archived.v1",
+        str(id),
+        {"kind": kind, "id": str(id), "at": item.archived_at.isoformat()},
+    )
+    if model is Device:
+        item.is_active = False
+        location = db.get(Location, item.location_id)
+        location.config_version += 1
+        revise_policy(db, item, location.scan_interval_s)
+    if model is Probe:
+        if item.assignment_id:
+            db.get(ProbeAssignmentPeriod, item.assignment_id).closed_at = item.archived_at
+        item.token_revoked = True
+        item.status = ProbeStatus.REVOKED
+        item.is_primary = False
+    audit(db, user.username, kind + ".archive", id)
+    db.commit()
+    return {"id": id}
+
+
+@router.get("/probes/{id}/delivery")
+def probe_delivery(
+    id: uuid.UUID, hours: int = 24, user=Depends(require_operator), db=Depends(get_db)
+):
+    """How late results reach the central: measurement time to receipt, in seconds."""
+    probe = db.get(Probe, id)
+    if not probe:
+        raise HTTPException(404, "Nie znaleziono sondy")
+    since = utc_now() - timedelta(hours=min(max(hours, 1), 168))
+    rows = db.execute(
+        select(TestLog.tested_at, TestLog.received_at)
+        .where(TestLog.probe_id == id, TestLog.received_at >= since)
+        .order_by(TestLog.received_at.desc())
+        .limit(20000)
+    ).all()
+    lags = sorted(max(0.0, (received - tested).total_seconds()) for tested, received in rows)
+
+    def pick(share):
+        return round(lags[min(len(lags) - 1, int(share * len(lags)))], 1) if lags else None
+
+    health = probe.system_health or {}
+    return {
+        "hours": min(max(hours, 1), 168),
+        "results": len(lags),
+        "lag_s": {"p50": pick(0.5), "p95": pick(0.95), "max": pick(1.0)},
+        "late_over_60s": sum(x > 60 for x in lags),
+        "link": health.get("link"),
+        "last_delivery": health.get("delivery"),
+    }

@@ -1,0 +1,331 @@
+"""What a probe may read and write. Authentication belongs to the caller, probe_v2_api."""
+
+import hashlib
+import uuid
+from datetime import timedelta
+
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from app.kernel import probe_usage
+from app.kernel.models import (
+    CommandStatus,
+    Device,
+    Location,
+    MaintenanceWindow,
+    MonitoringPolicy,
+    ProbeCommand,
+    ProbeStatus,
+    ResultReceipt,
+    ScheduledObservation,
+    TestLog,
+    utc_now,
+)
+from app.kernel.schemas import (
+    CommandAck,
+    DeviceTask,
+    HeartbeatRequest,
+    TestResultBatchRequest,
+)
+from app.kernel.security import cipher
+from app.kernel.services import audit, result_schedule_error, touch_probe, update_device_status
+
+
+def location_for(db, probe, lock=False):
+    loc = (
+        db.scalar(select(Location).where(Location.id == probe.location_id).with_for_update())
+        if lock and probe.location_id
+        else db.get(Location, probe.location_id)
+        if probe.location_id
+        else None
+    )
+    if loc and loc.archived_at:
+        return None
+    return loc
+
+
+def register_probe(body, probe, db):
+    if probe.bound_instance_id and (
+        probe.bound_instance_id != body.instance_id
+        or probe.hardware_fingerprint != body.hardware_fingerprint
+    ):
+        probe.status = ProbeStatus.CONFLICT
+        probe.conflict_seen_at = utc_now()
+        probe.conflict_details = {
+            "instance_id": str(body.instance_id),
+            "mac_addresses": body.mac_addresses,
+        }
+        audit(db, "probe", "probe.conflict", probe.id)
+        db.commit()
+        raise HTTPException(409, "Konflikt. Operator musi wymienić token sondy.")
+    probe.bound_instance_id = body.instance_id
+    probe.hardware_fingerprint = body.hardware_fingerprint
+    probe.mac_addresses = body.mac_addresses
+    probe.lan_ip = body.lan_ip
+    probe.software_version = body.software_version
+    touch_probe(db, probe)
+    loc = location_for(db, probe)
+    db.commit()
+    return {
+        "probe_id": probe.id,
+        "status": probe.status,
+        "location_id": probe.location_id,
+        "server_time": utc_now(),
+        "config_version": loc.config_version if loc else 0,
+    }
+
+
+def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
+    if body.instance_id != probe.bound_instance_id:
+        raise HTTPException(409, "Niezgodna instancja")
+    now = utc_now()
+    touch_probe(db, probe, now)
+    health = body.health.model_dump()
+    # The link block is the central's own view: what the probe reported plus the one-way
+    # skew (receive time minus the probe's send time, so it includes any clock offset).
+    link = body.link.model_dump() if body.link else {"protocol": 1, "capabilities": []}
+    health["link"] = link | {"skew_ms": round((now - body.sent_at).total_seconds() * 1000)}
+    previous = (probe.system_health or {}).get("delivery")
+    if previous:
+        health["delivery"] = previous  # written by /results; a heartbeat must not erase it
+    probe.system_health = health
+    probe.lan_ip = body.lan_ip
+    probe.software_version = body.software_version
+    probe_usage.store(db, probe.id, body.usage, now)
+    commands = []
+    if probe.identity_version == 2 and (not probe.activated_at or probe.draining_at):
+        commands_to_deliver = []
+    else:
+        commands_to_deliver = db.scalars(
+            select(ProbeCommand)
+            .where(
+                ProbeCommand.probe_id == probe.id,
+                ProbeCommand.status.in_([CommandStatus.PENDING, CommandStatus.DELIVERED]),
+            )
+            .order_by(ProbeCommand.created_at)
+            .limit(10)
+        )
+    for item in commands_to_deliver:
+        payload = item.payload or {}
+        if probe.identity_version == 2:
+            expires_at = item.created_at + timedelta(minutes=5)
+            if now >= expires_at or payload.get("assignment_id") != str(probe.assignment_id):
+                item.status = CommandStatus.FAILED
+                item.result_detail = "expired" if now >= expires_at else "device_unavailable"
+                item.completed_at = now
+                continue
+            payload = payload | {"expires_at": expires_at}
+        if item.lease_until and item.lease_until > now:
+            continue
+        if item.delivery_attempts >= 10:
+            item.status = CommandStatus.FAILED
+            item.result_detail = "delivery_limit"
+            continue
+        item.status = CommandStatus.DELIVERED
+        item.delivered_at = now
+        item.delivery_attempts += 1
+        item.lease_until = now + timedelta(seconds=120)
+        commands.append({"id": item.id, "command": item.command, "payload": payload})
+    loc = location_for(db, probe)
+    db.commit()
+    return {
+        "server_time": now,
+        "config_version": loc.config_version if loc else 0,
+        "commands": commands,
+        "accepts_usage": True,
+    }
+
+
+def tasks(request: Request, probe, db):
+    loc = location_for(db, probe)
+    now = utc_now()
+    devices = []
+    if loc and probe.is_primary and probe.activated_at and not probe.draining_at:
+        for device in db.scalars(
+            select(Device).where(
+                Device.location_id == loc.id,
+                Device.is_active.is_(True),
+                Device.archived_at.is_(None),
+            )
+        ):
+            if device.camera_profile == "onvif" and request.headers.get("X-Probe-ONVIF") != "1":
+                continue
+            policy = db.scalar(
+                select(MonitoringPolicy).where(
+                    MonitoringPolicy.device_id == device.id, MonitoringPolicy.ends_at.is_(None)
+                )
+            )
+            if not policy or not policy.enabled:
+                continue
+            windows = [
+                {"starts_at": x.starts_at, "ends_at": x.ends_at}
+                for x in db.scalars(
+                    select(MaintenanceWindow).where(
+                        MaintenanceWindow.covers_device(device.id, loc.id),
+                        MaintenanceWindow.ends_at > now,
+                        MaintenanceWindow.cancelled_at.is_(None),
+                    )
+                )
+            ]
+            password = (
+                cipher(request).decrypt(device.password_encrypted.encode()).decode()
+                if device.password_encrypted
+                else None
+            )
+            devices.append(
+                DeviceTask(
+                    id=device.id,
+                    ip_address=device.ip_address,
+                    rtsp_port=device.rtsp_port,
+                    rtsp_path=device.rtsp_path,
+                    camera_profile=device.camera_profile,
+                    onvif_port=device.onvif_port,
+                    onvif_tls=device.onvif_tls,
+                    username=device.username,
+                    password=password,
+                    credential_version=device.credential_version,
+                    auth_suspended=device.auth_suspended_at is not None,
+                    policy_id=policy.id,
+                    policy_starts_at=policy.starts_at,
+                    interval_s=policy.interval_s,
+                    maintenance=windows,
+                )
+            )
+    touch_probe(db, probe)
+    db.commit()
+    return {
+        "server_time": now,
+        "config_version": loc.config_version if loc else 0,
+        "scan_interval_s": loc.scan_interval_s if loc else 300,
+        "quick_interval_s": loc.quick_interval_s if loc else 0,
+        "devices": devices,
+    }
+
+
+def results(body: TestResultBatchRequest, request: Request, probe, db):
+    if body.instance_id != probe.bound_instance_id:
+        raise HTTPException(409, "Niezgodna instancja")
+    now = utc_now()
+    decisions = []
+    insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
+    loc = location_for(db, probe, lock=True)
+    for result in sorted(body.results, key=lambda r: r.tested_at):
+        item = {"result_id": result.result_id, "status": "rejected", "reason": None}
+        payload_hash = hashlib.sha256(result.model_dump_json().encode()).hexdigest()
+        receipt = db.get(ResultReceipt, result.result_id)
+        if receipt:
+            if receipt.probe_id == probe.id and receipt.payload_hash == payload_hash:
+                item["status"] = "duplicate"
+            else:
+                item["reason"] = "id_collision"
+            decisions.append(item)
+            continue
+        device = db.scalar(select(Device).where(Device.id == result.device_id).with_for_update())
+        if probe.identity_version == 2 and (
+            not probe.assignment_id
+            or result.assignment_id != probe.assignment_id
+            or not probe.activated_at
+            or result.tested_at < probe.activated_at - timedelta(seconds=20)
+        ):
+            item["reason"] = "assignment_not_active"
+        elif not loc or not device or device.location_id != loc.id or not probe.is_primary:
+            item["reason"] = "device_not_assigned"
+        elif result.tested_at < now - timedelta(
+            days=request.app.state.settings.result_max_age_days
+        ):
+            item["reason"] = "result_too_old"
+        else:
+            item["reason"] = result_schedule_error(db, device, result, now)
+        if item["reason"]:
+            decisions.append(item)
+            continue
+        statement = (
+            insert(ResultReceipt)
+            .values(
+                result_id=result.result_id,
+                payload_hash=payload_hash,
+                probe_id=probe.id,
+                received_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=["result_id"])
+        )
+        if db.execute(statement).rowcount == 0:
+            receipt = db.get(ResultReceipt, result.result_id)
+            item["status"] = (
+                "duplicate"
+                if receipt.probe_id == probe.id and receipt.payload_hash == payload_hash
+                else "rejected"
+            )
+            if item["status"] == "rejected":
+                item["reason"] = "id_collision"
+            decisions.append(item)
+            continue
+        values = result.model_dump(exclude={"detail", "credential_version"})
+        db.add(TestLog(probe_id=probe.id, received_at=now, **values))
+        if result.scheduled_at:
+            db.execute(
+                insert(ScheduledObservation)
+                .values(
+                    policy_id=result.policy_id,
+                    scheduled_at=result.scheduled_at,
+                    device_id=device.id,
+                    tested_at=result.tested_at,
+                    outcome=result.outcome,
+                    latency_ms=result.latency_ms,
+                )
+                .on_conflict_do_nothing(index_elements=["policy_id", "scheduled_at"])
+            )
+        update_device_status(db, device, result, probe)
+        db.flush()
+        item["status"] = "accepted"
+        decisions.append(item)
+    touch_probe(db, probe, now)
+    accepted_ids = {d["result_id"] for d in decisions if d["status"] == "accepted"}
+    taken = [r for r in body.results if r.result_id in accepted_ids]
+    if taken:
+        lag = max((now - r.tested_at).total_seconds() for r in taken)
+        transit = (now - body.sent_at).total_seconds() * 1000 if body.sent_at else None
+        probe.system_health = (probe.system_health or {}) | {
+            "delivery": {
+                "at": now.isoformat(),
+                "accepted": len(taken),
+                "lag_s": round(max(lag, 0), 1),
+                "transit_ms": None if transit is None else max(0, round(transit)),
+            }
+        }
+    db.commit()
+    return {"batch_id": body.batch_id, "decisions": decisions}
+
+
+def ack(id: uuid.UUID, body: CommandAck, probe, db):
+    command = db.get(ProbeCommand, id)
+    if not command or command.probe_id != probe.id:
+        raise HTTPException(404)
+    if command.status in (CommandStatus.COMPLETED, CommandStatus.FAILED):
+        return {"id": id, "status": command.status}
+    if command.status != CommandStatus.DELIVERED:
+        raise HTTPException(409, "Komenda nie została doręczona")
+    command.status = CommandStatus(body.status)
+    command.completed_at = utc_now()
+    # Never persist arbitrary errors/command outputs that may contain secrets.
+    command.result_detail = (
+        body.detail
+        if body.detail
+        in {
+            "test_requested",
+            "test_completed",
+            "device_unavailable",
+            "expired",
+            "interrupted",
+            "reboot_confirmed",
+            "reboot_disabled",
+            "unsupported",
+            "reboot_failed",
+        }
+        else body.status
+    )
+    audit(db, "probe", "command.ack", id, {"status": body.status})
+    db.commit()
+    return {"id": id, "status": command.status}

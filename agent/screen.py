@@ -1,0 +1,769 @@
+"""Live screen of the probe: python -m agent.screen  (curses, no server, no open port).
+
+Reads the status snapshot written by the agent and the device's own counters directly from
+/proc and /sys. Strictly read-only: it never talks to the agent, the central or the cameras,
+except for the optional connection check, which only connects to addresses listed in the
+snapshot. The drawing is separate from the text building, so the layout is testable.
+"""
+
+import argparse
+import json
+import os
+import socket
+import threading
+import time
+import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+
+from agent.hints import STAGES, camera_hint
+
+STATUS = "/run/cctv-probe-v2/status.json"
+STALE_AFTER = 30  # seconds without a new snapshot: the agent is not running
+VIEWS = ("main", "cameras", "log", "network")
+VIEW_NAMES = {"main": "Stan", "cameras": "Kamery", "log": "Dziennik", "network": "Sieć"}
+OUTCOMES = {
+    "online": ("Działa", "ok"),
+    "offline": ("Brak łączności", "bad"),
+    "auth_error": ("Błędne hasło", "bad"),
+    "stream_error": ("Brak obrazu", "bad"),
+    "unknown": ("Nieznany", "warn"),
+    "skipped_auth_frozen": ("Wstrzymana", "warn"),
+    "skipped_maintenance": ("Serwis", "dim"),
+}
+ERRORS = {
+    "ConnectError": "centrala nie odpowiada lub jest wyłączona",
+    "ConnectTimeout": "centrala nie odpowiada na czas",
+    "ReadTimeout": "centrala przyjęła zapytanie, ale nie odpowiedziała na czas",
+    "ReadError": "połączenie zerwane w trakcie",
+    "WriteError": "połączenie zerwane w trakcie",
+    "RemoteProtocolError": "centrala zerwała połączenie",
+    "HTTP 401": "centrala nie rozpoznaje sondy",
+    "HTTP 403": "centrala odmówiła dostępu (sonda unieważniona lub usunięta)",
+    "HTTP 409": "konflikt: tej tożsamości używa inna sonda",
+    "HTTP 422": "centrala nie rozumie danych (niezgodne wersje)",
+    "HTTP 502": "brama działa, ale centrala za nią nie",
+    "HTTP 503": "centrala nie jest gotowa",
+}
+REJECTED = {
+    "assignment_not_active": "sonda nie była wtedy aktywna",
+    "device_not_assigned": "kamera nie należy do tej lokalizacji",
+    "result_too_old": "wynik zbyt stary",
+    "future_timestamp": "czas z przyszłości",
+    "id_collision": "powtórzony numer wyniku",
+}
+MARKS = {"ok": "OK", "warn": "UWAGA", "bad": "BŁĄD", "dim": "--"}
+PL = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ●→", "acelnoszzACELNOSZZ*>")
+
+
+# ---------------------------------------------------------------- reading
+def load_snapshot(path=STATUS):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        age = time.time() - Path(path).stat().st_mtime
+    except (OSError, ValueError):
+        return {"agent": "missing"}
+    if not isinstance(data, dict):
+        return {"agent": "missing"}
+    data["agent"] = "running" if age <= STALE_AFTER else "stale"
+    data["age_s"] = round(age)
+    return data
+
+
+def read_text(path):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+def wifi_signal():
+    try:
+        line = Path("/proc/net/wireless").read_text().splitlines()[2].split()
+        return {"interface": line[0].rstrip(":"), "level_dbm": float(line[3].rstrip("."))}
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def default_route(path="/proc/net/route"):
+    """(interface, gateway) of the default route; addresses there are little-endian hex."""
+    for line in (read_text(path) or "").splitlines()[1:]:
+        cells = line.split()
+        if len(cells) > 3 and cells[1] == "00000000" and int(cells[3], 16) & 2:
+            return cells[0], socket.inet_ntoa(bytes.fromhex(cells[2])[::-1])
+    return None
+
+
+def undervoltage(root="/sys/class/hwmon"):
+    """True when the Raspberry Pi reports a too weak power supply; None if it cannot tell."""
+    for name in Path(root).glob("*/name"):
+        if read_text(name) == "rpi_volt":
+            return read_text(name.with_name("in0_lcrit_alarm")) == "1"
+    return None
+
+
+class Host:
+    """Device counters read straight from the kernel; CPU load needs two samples."""
+
+    def __init__(self):
+        self.previous = None
+
+    def cpu_percent(self):
+        raw = read_text("/proc/stat")
+        if not raw:
+            return None
+        values = [int(x) for x in raw.splitlines()[0].split()[1:]]
+        idle, total = values[3] + values[4], sum(values)
+        before, self.previous = self.previous, (idle, total)
+        if not before or total == before[1]:
+            return None
+        return round(100 * (1 - (idle - before[0]) / (total - before[1])), 1)
+
+    def read(self):
+        info = {
+            "hostname": socket.gethostname()[:40],
+            "cpu": self.cpu_percent(),
+            "wifi": wifi_signal(),
+        }
+        uptime = read_text("/proc/uptime")
+        info["uptime_s"] = int(float(uptime.split()[0])) if uptime else None
+        try:
+            memory = {
+                k: int(v.split()[0])
+                for k, v in (line.split(":", 1) for line in read_text("/proc/meminfo").splitlines())
+            }
+            info["ram"] = round(100 * (1 - memory["MemAvailable"] / memory["MemTotal"]), 1)
+        except (AttributeError, KeyError, ValueError, ZeroDivisionError):
+            info["ram"] = None
+        info["route"] = default_route()
+        info["undervoltage"] = undervoltage()
+        temperature = read_text("/sys/class/thermal/thermal_zone0/temp")
+        info["temp"] = round(int(temperature) / 1000, 1) if temperature else None
+        try:
+            import shutil
+
+            info["disk_gb"] = round(shutil.disk_usage("/").free / 2**30, 1)
+        except OSError:
+            info["disk_gb"] = None
+        return info
+
+
+def probe_targets(snapshot):
+    """Only addresses the agent itself reported: the central and its cameras."""
+    identity, found = snapshot.get("identity") or {}, []
+    host = identity.get("central_host")
+    for label, port in (
+        ("Centrala (praca)", "central_port"),
+        ("Centrala (dodawanie)", "enrollment_port"),
+    ):
+        if isinstance(host, str) and isinstance(identity.get(port), int):
+            found.append((label, host, identity[port]))
+    for camera in snapshot.get("cameras") or []:
+        if isinstance(camera.get("address"), str) and isinstance(camera.get("port"), int):
+            found.append((f"Kamera {camera.get('id')}", camera["address"], camera["port"]))
+    return [t for t in found if 0 < t[2] < 65536][:32]
+
+
+def connection_check(targets, results):
+    for label, host, port in targets:
+        started = time.monotonic()
+        try:
+            with socket.create_connection((host, port), timeout=3):
+                results.append(
+                    (label, host, port, True, round((time.monotonic() - started) * 1000))
+                )
+        except OSError as exc:
+            results.append((label, host, port, False, type(exc).__name__))
+
+
+# ---------------------------------------------------------------- formatting
+def parse(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except (AttributeError, ValueError):
+        return None
+
+
+def clock(value, now):
+    moment = parse(value)
+    return moment.astimezone().strftime("%H:%M:%S") if moment else "--"
+
+
+def ago(value, now):
+    moment = parse(value)
+    if not moment:
+        return "--"
+    seconds = max(0, int((now - moment).total_seconds()))
+    if seconds < 90:
+        return f"{seconds} s temu"
+    return f"{seconds // 60} min temu" if seconds < 7200 else f"{seconds // 3600} godz. temu"
+
+
+def until(value, now):
+    moment = parse(value)
+    if not moment:
+        return "--"
+    seconds = int((moment - now).total_seconds())
+    if seconds <= 0:
+        return "teraz"
+    return f"za {seconds} s" if seconds < 120 else f"za {seconds // 60} min"
+
+
+def span(seconds):
+    if seconds is None:
+        return "--"
+    days, hours, minutes = seconds // 86400, seconds % 86400 // 3600, seconds % 3600 // 60
+    return f"{days} d {hours} g" if days else f"{hours} g {minutes} min"
+
+
+def clean(text):
+    """Drop control characters, so text from the network cannot drive the terminal."""
+    return "".join(ch for ch in str(text) if ch.isprintable())
+
+
+def ascii_text(text):
+    text = clean(text).translate(PL)
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+
+
+# ---------------------------------------------------------------- layout
+# A row is a list of (text, style); styles: plain dim ok warn bad title head
+def row(*parts):
+    return [(p, "plain") if isinstance(p, str) else p for p in parts]
+
+
+def error_text(code):
+    return f"{ERRORS[code]} ({code})" if code in ERRORS else str(code or "--")
+
+
+def banner(snap, now, found=()):
+    """One phrase that can be read from across the room, then one line of detail."""
+    agent = snap.get("agent")
+    if agent != "running":
+        detail = (
+            f"Ostatnie dane sprzed {snap.get('age_s')} s." if agent == "stale" else "Brak danych."
+        )
+        return ("AGENT NIE DZIAŁA", "bad"), detail
+    phase = snap.get("phase")
+    if phase == "waiting":
+        code = (snap.get("waiting") or {}).get("code", "--")
+        return ("CZEKA NA DODANIE W CENTRALI", "title"), f"Kod porównania: {code}"
+    if phase == "removed":
+        return ("USUNIĘTA W CENTRALI", "warn"), "Sonda zgłosi się ponownie i poczeka na dodanie."
+    if phase != "working":
+        return ("URUCHAMIANIE", "warn"), "Za chwilę pojawi się pełny stan."
+    central, cert = snap.get("central") or {}, snap.get("certificate") or {}
+    if (cert.get("days_left") or 0) < 0:
+        return ("CERTYFIKAT WYGASŁ", "bad"), "Sonda nie może łączyć się z centralą."
+    last = central.get("last_ok_at")
+    if central.get("failures"):
+        return ("BRAK ŁĄCZNOŚCI Z CENTRALĄ", "bad"), (
+            f"Ostatni udany kontakt: {clock(last, now)} ({ago(last, now)})"
+        )
+    if not snap.get("clock_ok", True):
+        return ("ZEGAR ROZSTROJONY", "warn"), "Testy kamer są wstrzymane."
+    state = (snap.get("assignment") or {}).get("state")
+    if state == "unassigned":
+        return ("POŁĄCZONA, BEZ LOKALIZACJI", "warn"), "Przypisz sondę do lokalizacji w panelu."
+    if state == "draining":
+        return ("OPRÓŻNIA KOLEJKĘ", "warn"), "Sonda kończy wysyłanie wyników przed odłączeniem."
+    problems = sum(level in {"warn", "bad"} for _name, level, _value, _hint in found)
+    if problems:
+        what = "1 SPRAWA" if problems == 1 else f"SPRAWY: {problems}"
+        return (f"POŁĄCZONA, DO SPRAWDZENIA {what}", "warn"), f"Ostatni kontakt {ago(last, now)}"
+    return ("POŁĄCZONA Z CENTRALĄ", "ok"), f"Wszystko działa. Ostatni kontakt {ago(last, now)}"
+
+
+def checks(snap, host, now):
+    """(name, level, value, hint) in the order in which a fault should be looked for."""
+    out = []
+
+    def add(name, level, value, hint=None):
+        out.append((name, level, value, hint if level in {"warn", "bad"} else None))
+
+    running = snap.get("agent") == "running"
+    add(
+        "Agent",
+        "ok" if running else "bad",
+        f"działa, wersja {snap.get('agent_version', '--')}" if running else "nie działa",
+        "Uruchom: sudo systemctl restart cctv-probe-v2, potem: journalctl -u cctv-probe-v2 -n 50",
+    )
+    identity = snap.get("identity") or {}
+    route, wifi = host.get("route"), host.get("wifi")
+    address = identity.get("lan_ip")
+    if not route:
+        add("Sieć", "bad", "brak połączenia z siecią", "Sprawdź kabel albo ustawienia Wi-Fi.")
+    else:
+        value = [address or "brak adresu", route[0], f"router {route[1]}"]
+        level, hint = "ok", None
+        if wifi and route[0] == wifi["interface"]:
+            weak = wifi["level_dbm"] <= -75
+            value.append(f"Wi-Fi {wifi['level_dbm']:.0f} dBm{' (słabe)' if weak else ''}")
+            level = "warn" if weak else "ok"
+            hint = "Słaby sygnał Wi-Fi. Przenieś sondę bliżej routera albo użyj kabla."
+        add("Sieć", level, ", ".join(value), hint)
+    device_check(add, host)
+    if not running or snap.get("phase") != "working":
+        return out
+    central = snap.get("central") or {}
+    where = f"{identity.get('central_host', '--')}:{identity.get('central_port', '--')}"
+    failing = bool(central.get("failures"))
+    if failing:
+        add(
+            "Centrala",
+            "bad",
+            f"{where}, {error_text(central.get('last_error'))}, "
+            f"nieudane próby: {central['failures']}",
+            "Sprawdź, czy komputer z centralą jest włączony. Klawisz c testuje połączenia.",
+        )
+    else:
+        add("Centrala", "ok", f"{where}, {link_text(central)}")
+    if central.get("waits") is not None:
+        add(
+            "Stałe połączenie",
+            "ok" if central["waits"] else "warn",
+            "otwarte, polecenia docierają od razu"
+            if central["waits"]
+            else "brak, sonda pyta centralę co 5 s",
+            "Zwykle wraca samo po minucie. Jeśli nie, centrala może mieć starszą wersję.",
+        )
+    if spent := snap.get("usage_today"):
+        main, live = (spent.get(k, 0) / 1e6 for k in ("monitoring", "preview"))
+        add("Dane dziś", "ok", f"{main:.1f} MB monitoring, {live:.1f} MB podgląd i zdjęcia")
+    cert = snap.get("certificate") or {}
+    days = cert.get("days_left")
+    if days is not None:
+        add(
+            "Certyfikat",
+            "bad" if days < 0 else "warn" if days < 14 else "ok",
+            "wygasł" if days < 0 else f"ważny jeszcze {days} dni",
+            "Odnawia się sam przy połączeniu z centralą. Po wygaśnięciu dodaj sondę ponownie.",
+        )
+    if failing and not snap.get("clock_ok"):
+        add("Zegar", "dim", "nieznany do czasu połączenia z centralą")
+    else:
+        add(
+            "Zegar",
+            "ok" if snap.get("clock_ok") else "bad",
+            "zgodny z centralą" if snap.get("clock_ok") else "różni się o ponad 20 s",
+            "Testy są wstrzymane. Sprawdź dostęp do internetu i: timedatectl",
+        )
+    state = (snap.get("assignment") or {}).get("state")
+    add(
+        "Przypisanie",
+        {"active": "ok"}.get(state, "warn"),
+        {
+            "active": "monitoring uruchomiony",
+            "prepared": "przypisana, monitoring nieuruchomiony",
+            "unassigned": "bez lokalizacji",
+            "draining": "kończy pracę w tej lokalizacji",
+        }.get(state, str(state)),
+        {
+            "prepared": "W panelu: Sondy, Uruchom monitoring.",
+            "unassigned": "W panelu: Sondy, Przypisz.",
+        }.get(state, "Zmień to w panelu, w zakładce Sondy."),
+    )
+    cameras = snap.get("cameras") or []
+    last = [c.get("last") or {} for c in cameras]
+    failed = [
+        c["address"] for c, r in zip(cameras, last, strict=True) if camera_hint(r) is not None
+    ]
+    tested = sum(bool(r) for r in last)
+    if not cameras:
+        level = "warn" if state == "active" else "dim"
+        add("Kamery", level, "brak kamer", "Dodaj kamerę w panelu i sprawdź, czy jest włączona.")
+    elif failed:
+        names = ", ".join(failed[:3]) + (f" i {len(failed) - 3} innych" if len(failed) > 3 else "")
+        add(
+            "Kamery",
+            "bad",
+            f"problem: {len(failed)} z {len(cameras)} ({names})",
+            "Przyczyna i rada są przy kamerze poniżej.",
+        )
+    else:
+        waiting = len(cameras) - tested
+        more = f", czeka na pierwszy test: {waiting}" if waiting else ""
+        quick = snap.get("quick_interval_s")
+        often = f", sprawdzane co {quick} s" if quick else ""
+        add("Kamery", "ok", f"działa {tested} z {len(cameras)}{more}{often}")
+    health = snap.get("health") or {}
+    pending, rejected = health.get("queue_pending") or 0, health.get("queue_rejected") or 0
+    if rejected:
+        reasons = health.get("rejected_reasons") or {}
+        text = ", ".join(f"{REJECTED.get(k, k)}: {v}" for k, v in list(reasons.items())[:3])
+        add(
+            "Wysyłka wyników",
+            "warn",
+            f"centrala odrzuciła {rejected}" + (f" ({text})" if text else ""),
+            "Te wyniki nie trafią do raportów. Nowe są wysyłane normalnie.",
+        )
+    elif pending > 20:
+        add(
+            "Wysyłka wyników",
+            "warn",
+            f"czeka {pending}",
+            "Wyniki są bezpieczne na sondzie i zostaną wysłane po powrocie łączności.",
+        )
+    else:
+        add("Wysyłka wyników", "ok", f"czeka {pending}, odrzucone 0")
+    return out
+
+
+def device_check(add, host):
+    value, level, hint = [], "ok", None
+    for key, unit, label, warn, bad, advice in (
+        ("cpu", "%", "procesor", 90, 101, "Procesor jest przeciążony."),
+        ("ram", "%", "pamięć", 85, 95, "Kończy się pamięć. Uruchom sondę ponownie."),
+        ("temp", " °C", "temperatura", 70, 80, "Sonda się przegrzewa. Popraw chłodzenie."),
+    ):
+        number = host.get(key)
+        if number is None:
+            continue
+        value.append(f"{label} {number:.0f}{unit}")
+        if number >= bad:
+            level, hint = "bad", advice
+        elif number >= warn and level == "ok":
+            level, hint = "warn", advice
+    free = host.get("disk_gb")
+    if free is not None:
+        value.append(f"wolne {free:.0f} GB")
+        if free < 1:
+            level, hint = "bad", "Brakuje miejsca na dysku."
+    if host.get("undervoltage"):
+        value.append("za słabe zasilanie")
+        level, hint = "bad", "Użyj oryginalnego zasilacza Raspberry Pi."
+    add("Urządzenie", level, ", ".join(value) or "brak odczytu", hint)
+
+
+def check_rows(found):
+    rows = []
+    for name, level, value, hint in found:
+        rows.append(row((f"  {MARKS[level]:<7}", level), f"{name:<18}", (value, "plain")))
+        if hint:
+            rows.append(row((" " * 27 + "> " + hint, "warn")))
+    return rows
+
+
+def plus_seconds(value, seconds):
+    moment = parse(value)
+    return datetime.fromtimestamp(moment.timestamp() + seconds, UTC).isoformat() if moment else None
+
+
+def table(headers, rows, widths):
+    out = [[(h.ljust(w)[:w] + " ", "head") for h, w in zip(headers, widths, strict=False)]]
+    for cells in rows:
+        out.append(
+            [
+                (str(text).ljust(w)[:w] + " ", style)
+                for (text, style), w in zip(cells, widths, strict=False)
+            ]
+        )
+    return out
+
+
+def stage(value):
+    return ("OK", "ok") if value else ("--", "dim") if value is None else ("BŁĄD", "bad")
+
+
+def camera_lines(snap, now, limit=None):
+    """Table with the stage at which each test stopped, and advice under a failed camera."""
+    cameras = snap.get("cameras") or []
+    lines = []
+    for camera in cameras:
+        last = camera.get("last") or {}
+        label, style = OUTCOMES.get(last.get("outcome"), ("Czeka na test", "dim"))
+        latency = last.get("latency_ms")
+        cells = [
+            (f"  {camera.get('address')}", "plain"),
+            (label, style),
+            *(stage(last.get(key)) for key, _label in STAGES),
+            (f"{round(latency)} ms" if latency is not None else "--", "plain"),
+            (ago(last.get("tested_at"), now) if last else "--", "plain"),
+            (until(camera.get("next_test_at"), now), "plain"),
+            (f"{camera.get('profile', '')}:{camera.get('port')}", "dim"),
+        ]
+        hint = camera_hint(last, camera.get("port"))
+        # Cameras that need attention come first; the order is otherwise the central's.
+        group = [table(CAMERA_HEAD, [cells], CAMERA_WIDTH)[1]]
+        if hint:
+            group.append(row(("    > " + hint, "warn")))
+        lines.append((hint is None, group))
+    lines.sort(key=lambda item: item[0])
+    out = table(CAMERA_HEAD, [], CAMERA_WIDTH)
+    shown = 0
+    for _ok, group in lines:
+        if limit is not None and len(out) + len(group) > limit - 1 and shown:
+            break
+        out += group
+        shown += 1
+    if shown < len(cameras):
+        out.append(row((f"  i {len(cameras) - shown} innych (klawisz 2)", "dim")))
+    return out
+
+
+CAMERA_HEAD = (
+    "  Adres",
+    "Wynik",
+    *(label for _key, label in STAGES),
+    "Czas",
+    "Ostatni test",
+    "Następny",
+    "Typ",
+)
+CAMERA_WIDTH = (18, 15, 5, 5, 5, 5, 8, 13, 10, 12)
+
+
+def batch_rows(snap, now, limit):
+    rows = []
+    for batch in (snap.get("batches") or [])[:limit]:
+        state = batch.get("state")
+        if state == "acknowledged":
+            rejected = batch.get("rejected") or 0
+            text, style = (
+                (f"Przyjęta, odrzucono {rejected}", "warn")
+                if rejected
+                else ("Przyjęta przez centralę", "ok")
+            )
+        elif state == "failed":
+            text, style = (f"Nieudana, ponowię ({batch.get('error')})", "bad")
+        else:
+            text, style = ("Wysyłana...", "warn")
+        ms = batch.get("ms")
+        rows.append(
+            [
+                (f"  {clock(batch.get('sent_at'), now)}", "plain"),
+                (batch.get("count"), "plain"),
+                (text, style),
+                (f"{ms} ms" if ms is not None else "--", "plain"),
+                (batch.get("batch", "--"), "dim"),
+            ]
+        )
+    return rows
+
+
+BATCH_HEAD = ("  Wysłano", "Wyniki", "Odpowiedź centrali", "Czas", "Numer")
+BATCH_WIDTH = (11, 7, 36, 9, 9)
+
+
+def system_line(snap, host, now):
+    identity = snap.get("identity") or {}
+    return (
+        f" {now.astimezone():%d.%m.%Y %H:%M:%S}  {host.get('hostname', '--')}"
+        f"  {identity.get('lan_ip') or 'brak adresu'}  działa od {span(host.get('uptime_s'))}"
+    )
+
+
+def build(snap, host, now, width, height, view="main", check=None):
+    """Return a list of rows for a screen of the given size."""
+    found = checks(snap, host, now)
+    (title, style), detail = banner(snap, now, found)
+    lines = [row((f" {title}", style)), row((f" {detail}", "plain")), []]
+    room = max(1, height - 2)  # the two bottom rows are the system line and the keys
+    working = snap.get("agent") == "running" and snap.get("phase") == "working"
+    if view == "main":
+        lines += check_rows(found)
+        events = list(reversed(snap.get("events") or []))
+        if working:
+            left = room - len(lines)
+            cameras = snap.get("cameras") or []
+            if cameras and left >= 5:
+                # Packets and events keep about half of what is left.
+                lines += [[], row((" KAMERY", "title"))]
+                lines += camera_lines(snap, now, max(3, (left - 2) // 2))
+            left = room - len(lines)
+            if left >= 5:
+                count = min(5, left - 3)
+                rows = batch_rows(snap, now, count)
+                lines += [[], row((" OSTATNIE PACZKI Z WYNIKAMI", "title"))]
+                lines += (
+                    table(BATCH_HEAD, rows, BATCH_WIDTH)
+                    if rows
+                    else [row(("  Jeszcze nic nie wysłano.", "dim"))]
+                )
+        left = room - len(lines)
+        if left >= 3:
+            lines += [[], row((" ZDARZENIA (od najnowszych)", "title"))]
+            lines += [_event(e) for e in events[: left - 2]] or [
+                row(("  Brak ostrzeżeń od uruchomienia agenta.", "dim"))
+            ]
+    elif view == "cameras":
+        lines += (
+            camera_lines(snap, now)
+            if snap.get("cameras")
+            else [row((" Brak przydzielonych kamer.", "dim"))]
+        )
+    elif view == "log":
+        lines += [_event(e) for e in reversed(snap.get("events") or [])] or [
+            row((" Brak zdarzeń.", "dim"))
+        ]
+    else:
+        identity = snap.get("identity") or {}
+        lines += [
+            row((" Nazwa: ", "dim"), host.get("hostname", "--")),
+            row((" Adres IP: ", "dim"), str(identity.get("lan_ip") or "--")),
+            row((" Adres MAC: ", "dim"), ", ".join(identity.get("macs") or []) or "--"),
+            row(
+                (" Centrala: ", "dim"),
+                f"{identity.get('central_host', '--')}:{identity.get('central_port', '--')}",
+            ),
+            row((" Odcisk klucza: ", "dim"), str(identity.get("fingerprint") or "--")[:32]),
+            row((" Łącze: ", "dim"), link_text(snap.get("central") or {})),
+            row(
+                (" Certyfikat do: ", "dim"),
+                str((snap.get("certificate") or {}).get("not_after", "--")),
+            ),
+            [],
+            row((" Naciśnij c, aby sprawdzić połączenia z centralą i kamerami.", "dim")),
+        ]
+        for label, address, port, ok, detail in check or []:
+            lines.append(
+                row(
+                    (f" {label:<22} {address}:{port:<6} ", "plain"),
+                    ("odpowiada, " + f"{detail} ms", "ok")
+                    if ok
+                    else (f"brak odpowiedzi ({detail})", "bad"),
+                )
+            )
+    return lines[:room]
+
+
+def link_text(central):
+    rtt, offset = central.get("rtt_ms"), central.get("clock_offset_ms")
+    if rtt is None:
+        return "brak pomiaru"
+    return f"opóźnienie {rtt:.0f} ms, różnica zegara {offset:+.0f} ms"
+
+
+def _event(event):
+    style = {"WARNING": "warn", "ERROR": "bad"}.get(event.get("level"), "plain")
+    stamp = parse(event.get("at"))
+    return row(
+        (f"  {stamp.astimezone():%d.%m %H:%M:%S}  " if stamp else "  --  ", "dim"),
+        (str(event.get("text", "")), style),
+    )
+
+
+def footer(view, kiosk):
+    keys = "  ".join(f"{i + 1} {VIEW_NAMES[v]}" for i, v in enumerate(VIEWS))
+    return f" {keys}  c test połączeń" + ("" if kiosk else "  q wyjście")
+
+
+def render_text(snap, host, now, width, height, view="main", check=None, ascii_only=True):
+    """Plain-text screenshot, used by tests and for a quick look without a terminal."""
+    out = []
+    for segments in build(snap, host, now, width, height, view, check):
+        text = "".join(t for t, _ in segments)
+        out.append((ascii_text(text) if ascii_only else text)[:width])
+    out += [system_line(snap, host, now)[:width], footer(view, False)[:width]]
+    out = [ascii_text(line) if ascii_only else line for line in out]
+    return "\n".join(clean(line) for line in out)
+
+
+# ---------------------------------------------------------------- terminal
+def safe_read(host):
+    try:
+        return host.read()
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def run(screen, args):
+    import curses
+
+    curses.curs_set(0)
+    curses.use_default_colors()
+    pairs = {
+        "ok": curses.COLOR_GREEN,
+        "warn": curses.COLOR_YELLOW,
+        "bad": curses.COLOR_RED,
+        "title": curses.COLOR_CYAN,
+        "head": curses.COLOR_CYAN,
+    }
+    attrs = {"plain": curses.A_NORMAL, "dim": curses.A_DIM}
+    for number, (name, color) in enumerate(pairs.items(), start=1):
+        curses.init_pair(number, color, -1)
+        attrs[name] = curses.color_pair(number) | (
+            curses.A_BOLD if name in {"ok", "warn", "bad", "title"} else 0
+        )
+    screen.timeout(1000)
+    host, view, check, running = Host(), "main", [], []
+    ascii_only = args.ascii
+    info = safe_read(host)
+    refreshed = 0.0
+    while True:
+        if time.monotonic() - refreshed >= 2:
+            info, refreshed = safe_read(host), time.monotonic()
+        height, width = screen.getmaxyx()
+        snap = load_snapshot(args.status)
+        try:
+            lines = build(snap, info, datetime.now(UTC), width, height, view, check)
+            bottom = clean(system_line(snap, info, datetime.now(UTC)))
+        except Exception as exc:  # noqa: BLE001 - a odd snapshot must not blank the monitor
+            lines = [row((f" Błąd odczytu stanu ({type(exc).__name__}). Ponawiam.", "bad"))]
+            bottom = ""
+        screen.erase()
+        for y, segments in enumerate(lines[: height - 2]):
+            x = 0
+            for text, style in segments:
+                text = ascii_text(text) if ascii_only else clean(text)
+                try:
+                    screen.addnstr(y, x, text, max(0, width - x - 1), attrs.get(style, 0))
+                except curses.error:
+                    pass
+                x += len(text)
+        try:
+            screen.addnstr(height - 2, 0, bottom, width - 1, attrs["dim"])
+            screen.addnstr(height - 1, 0, footer(view, args.kiosk), width - 1, attrs["head"])
+        except curses.error:
+            pass
+        screen.refresh()
+        key = screen.getch()
+        if key in (ord("q"), ord("Q")) and not args.kiosk:
+            return
+        if ord("1") <= key <= ord("4"):
+            view = VIEWS[key - ord("1")]
+        if key in (ord("c"), ord("C")) and not running:
+            check.clear()
+            view = "network"
+            try:
+                targets = probe_targets(snap)
+            except (AttributeError, TypeError):
+                targets = []
+            worker = threading.Thread(target=connection_check, args=(targets, check), daemon=True)
+            running.append(worker)
+            worker.start()
+        if running and not running[0].is_alive():
+            running.clear()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--status", default=STATUS)
+    parser.add_argument(
+        "--kiosk", action="store_true", help="bez klawisza wyjscia (ekran na konsoli)"
+    )
+    parser.add_argument("--ascii", action="store_true", help="bez polskich znakow")
+    parser.add_argument("--once", action="store_true", help="wypisz jeden ekran tekstem i zakoncz")
+    args = parser.parse_args(argv)
+    if args.once:
+        size = os.get_terminal_size() if os.isatty(1) else os.terminal_size((100, 40))
+        print(
+            render_text(
+                load_snapshot(args.status),
+                Host().read(),
+                datetime.now(UTC),
+                size.columns,
+                size.lines,
+            )
+        )
+        return 0
+    if args.kiosk:  # console: never blank the screen and never power the monitor down
+        os.write(1, b"\033[9;0]\033[14;0]")
+    import curses
+
+    curses.wrapper(run, args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

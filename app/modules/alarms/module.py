@@ -1,0 +1,30 @@
+from pathlib import Path
+
+from sqlalchemy import func, select
+
+from app.kernel.contracts import Job, Module
+from app.modules.alarms.api import router
+from app.modules.alarms.models import Incident
+from app.modules.alarms.service import archived, observed, sweep
+from app.modules.alarms.settings import AlarmSettings
+
+
+def dashboard(db):
+    return {
+        "incidents": db.scalar(
+            select(func.count()).select_from(Incident).where(Incident.closed_at.is_(None))
+        )
+    }
+
+
+module = Module(
+    id="alarms",
+    name="Awarie i obsługa serwisowa",
+    routers=(router,),
+    handlers={"device.observed.v1": observed, "inventory.archived.v1": archived},
+    jobs=(Job("sweep", 10, sweep),),
+    dashboard=dashboard,
+    settings_type=AlarmSettings,
+    assets=Path(__file__).parent / "static",
+    ui_entry="index.js",
+)

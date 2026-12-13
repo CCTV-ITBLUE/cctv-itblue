@@ -1,0 +1,51 @@
+# Include within http {}. Replace sample hostnames and certificate paths.
+# Endpoint-specific gateway headers are overwritten. Keep this upstream on loopback.
+limit_req_zone $binary_remote_addr zone=itblue_pairing:10m rate=2r/s;
+
+server {
+    listen 443 ssl;
+    server_name pair.example.invalid;
+    ssl_protocols TLSv1.3;
+    ssl_early_data off;
+    ssl_certificate /etc/itblue/tls/pair-chain.pem;
+    ssl_certificate_key /etc/itblue/tls/pair-key.pem;
+    if ($ssl_server_name != $host) { return 421; }
+    client_max_body_size 16k;
+
+    location ~ ^/api/v2/enrollment/(announce|claim|challenge|collect)$ {
+        limit_req zone=itblue_pairing burst=10 nodelay;
+        limit_req_status 429;
+        include /etc/itblue/nginx/probe-gateway-secret.conf;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-ITBLUE-Probe-Address $remote_addr;
+        proxy_set_header X-ITBLUE-Probe-Certificate "";
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:8000;
+    }
+    location / { return 404; }
+}
+
+server {
+    listen 443 ssl;
+    server_name probes.example.invalid;
+    ssl_protocols TLSv1.3;
+    ssl_early_data off;
+    ssl_certificate /etc/itblue/tls/probes-chain.pem;
+    ssl_certificate_key /etc/itblue/tls/probes-key.pem;
+    ssl_client_certificate /etc/itblue/tls/probe-client-ca.pem;
+    ssl_verify_client on;
+    ssl_verify_depth 1;
+    if ($ssl_server_name != $host) { return 421; }
+    client_max_body_size 1m;
+
+    location /api/v2/probes/ {
+        include /etc/itblue/nginx/probe-gateway-secret.conf;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-ITBLUE-Probe-Certificate $ssl_client_escaped_cert;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:8000;
+    }
+    location / { return 404; }
+}

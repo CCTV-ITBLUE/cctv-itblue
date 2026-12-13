@@ -1,0 +1,52 @@
+/* Przegląd: status banner, filter tiles, then two columns (locations | module widgets). */
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: var(--s5); align-items: start; }
+.dashboard-main { min-width: 0; }
+.dashboard-widgets { display: grid; gap: var(--s4); min-width: 0; }
+.overview-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s4); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid currentColor; border-radius: var(--r-md); padding: var(--s4) var(--s5); margin-bottom: var(--s4); }
+.overview-summary h2 { margin: 0; font-size: 21px; color: var(--text); }
+.overview-summary p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.overview-filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s3); margin: 0 0 var(--s4); }
+.overview-filter { display: flex; align-items: baseline; gap: 10px; min-height: 48px; padding: 10px var(--s4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); color: var(--text); font-size: 14px; text-align: left; }
+.overview-filter strong { font-size: 21px; font-variant-numeric: tabular-nums; }
+.overview-filter:hover { background: var(--panel2); }
+.overview-filter[aria-pressed=true] { border-color: var(--accent); background: var(--panel2); box-shadow: inset 0 -2px 0 var(--accent); }
+.overview-search { display: block; margin-bottom: var(--s3); }
+.overview-list { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--panel); }
+.overview-row { display: grid; grid-template-columns: 130px minmax(140px, 1fr) minmax(0, 1.4fr) 100px; align-items: center; gap: var(--s4); width: 100%; min-height: 54px; padding: 9px var(--s4); background: none; border: 0; border-radius: 0; color: var(--text); font-size: 14px; font-weight: 400; text-align: left; }
+.overview-row + .overview-row { border-top: 1px solid var(--line); }
+.overview-row:hover { background: var(--panel2); }
+.overview-row:focus-visible { outline-offset: -2px; }
+.overview-row > span { min-width: 0; overflow-wrap: anywhere; }
+.overview-state { font-size: 13px; white-space: nowrap; }
+.overview-name small { display: block; color: var(--muted); font-size: 12px; }
+.overview-cameras { text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.location-connection { margin-bottom: var(--s4); }
+
+@media (max-width: 1280px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-widgets { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+}
+@media (max-width: 760px) {
+  .overview-filters { grid-template-columns: 1fr 1fr; gap: var(--s2); }
+  .overview-filter { padding: 10px var(--s3); font-size: 13px; gap: var(--s2); }
+  .overview-row { grid-template-columns: 1fr auto; gap: 3px var(--s3); padding: var(--s3) 14px; }
+  .overview-name { grid-column: 1; }
+  .overview-state { grid-row: 1; grid-column: 2; }
+  .overview-reason:empty { display: none; }
+  .overview-reason { grid-column: 1; color: var(--muted); font-size: 13px; }
+  .overview-cameras { grid-column: 2; }
+  .overview-summary { padding: var(--s3) var(--s4); }
+}
+
+/* Raport SLA na papierze: 12 kolumn mieści się na poziomej stronie A4. */
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  .table-wrap { overflow: visible; max-height: none; border: 0; }
+  .table-wrap table { width: 100%; min-width: 0; font-size: 8.5pt; }
+  .table-wrap th, .table-wrap td { white-space: normal; padding: 4px 5px; overflow-wrap: break-word; }
+  .table-wrap th { font-size: 7.5pt; letter-spacing: 0; text-transform: none; }
+  .table-wrap meter { display: none; }
+  html, body, main { background: #fff; }
+  h2 { color: #111; }
+  .toast { display: none; }
+}

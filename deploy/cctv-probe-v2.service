@@ -1,0 +1,28 @@
+[Unit]
+Description=IT-BLUE CCTV certificate-authenticated outbound probe
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=cctv-probe
+Group=cctv-probe
+WorkingDirectory=/opt/itblue-probe-v2/current
+ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -m agent.probe_v2 --config /etc/cctv-probe-v2.ini run
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=cctv-probe-v2
+RuntimeDirectory=cctv-probe-v2
+RuntimeDirectoryMode=0750
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

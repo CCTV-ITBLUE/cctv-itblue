@@ -1,0 +1,6 @@
+[probe]
+server_url = https://probes.example.invalid
+enrollment_url = https://pair.example.invalid
+state_dir = /var/lib/cctv-probe-v2
+# Empty uses the OS trust store. For an internal server CA set an absolute PEM path.
+ca_file =

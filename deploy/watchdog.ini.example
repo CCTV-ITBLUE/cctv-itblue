@@ -1,0 +1,10 @@
+# Zainstaluj poza centralą i jej siecią; uprawnienia 600, właściciel cctv-watchdog.
+[watchdog]
+central_url = https://cctv.example.pl
+smtp_host = smtp.example.pl
+smtp_port = 587
+smtp_from = cctv-watchdog@example.pl
+smtp_user = CHANGE_ME
+smtp_password = CHANGE_ME
+alert_email = serwis@example.pl
+state_file = /var/lib/cctv-watchdog/state.json

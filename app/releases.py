@@ -1,0 +1,108 @@
+"""Rejestr wydań centrali: jedyne źródło numeru wersji i historii zmian.
+
+Nowe wydanie dopisz na początku RELEASES. Czas wdrożenia dopisz po pozytywnej kontroli
+do app/deployments.json, w ISO 8601 UTC, np. "2026-01-31T12:30:00Z". Plik jest czytany
+przy każdym otwarciu historii, więc nie wymaga restartu. Starsze wydania mają czas
+w polu deployed_at. Bez potwierdzonego czasu nie wpisuj niczego.
+"""
+
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+DEPLOYMENTS = Path(__file__).with_name("deployments.json")
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    changes: tuple[str, ...]
+    deployed_at: str | None = None
+
+
+# Najnowsze wydanie jest zawsze pierwsze.
+RELEASES = (
+    Release(
+        version="1.0.0",
+        changes=(
+            "Monitoring kamer przez sondy z certyfikatami: ping, port, logowanie i obraz, "
+            "szybkie sprawdzanie co 10 sekund.",
+            "Alarmy z przyjęciem, wyciszeniem i przypomnieniami, powiadomienia na telefon, "
+            "e-mailem i przez Telegram.",
+            "Podgląd na żywo, raporty SLA, rejestratory oraz prognoza zużycia internetu.",
+            "Codzienna kopia bazy z próbnym odtworzeniem i ostrzeżeniem, gdy jej brakuje.",
+            "Centrala nie uruchomi się na serwerze z niebezpiecznymi ustawieniami. "
+            "Nieudane logowania trafiają do dziennika, a seria prób na telefon.",
+        ),
+    ),
+)
+
+VERSION = RELEASES[0].version
+
+MONTHS = (
+    "stycznia",
+    "lutego",
+    "marca",
+    "kwietnia",
+    "maja",
+    "czerwca",
+    "lipca",
+    "sierpnia",
+    "września",
+    "października",
+    "listopada",
+    "grudnia",
+)
+
+
+def warsaw_time(value: str) -> str:
+    """Zamień znacznik ISO UTC na polski opis daty i godziny w Warszawie."""
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() != timedelta(0):
+        raise ValueError("Czas wdrożenia musi być podany w UTC")
+    local = moment.astimezone(ZoneInfo("Europe/Warsaw"))
+    return f"{local.day} {MONTHS[local.month - 1]} {local.year}, {local:%H:%M} czasu warszawskiego"
+
+
+def deployment_times(path: Path | None = None) -> dict:
+    """Czasy wdrożeń zapisane po starcie procesu. Uszkodzony wpis nie blokuje historii."""
+    try:
+        recorded = json.loads((path or DEPLOYMENTS).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        log.warning("Nie odczytano czasów wdrożeń (%s)", type(exc).__name__)
+        return {}
+    valid = {}
+    for version, value in recorded.items() if isinstance(recorded, dict) else ():
+        try:
+            warsaw_time(value)
+        except (ValueError, TypeError, OverflowError):
+            log.warning("Pominięto błędny czas wdrożenia wersji %s", version)
+        else:
+            valid[version] = value
+    return valid
+
+
+def public_releases(releases: tuple[Release, ...] = RELEASES) -> dict:
+    """Dane dla panelu; pierwsze wydanie w rejestrze jest wersją działającą."""
+    recorded = deployment_times()
+    items = []
+    for index, release in enumerate(releases):
+        deployed_at = release.deployed_at or recorded.get(release.version)
+        if deployed_at is not None:
+            label = warsaw_time(deployed_at)
+        else:
+            label = "oczekuje na potwierdzenie" if index == 0 else "brak danych"
+        items.append(
+            {
+                "version": release.version,
+                "current": index == 0,
+                "changes": list(release.changes),
+                "deployed_at": deployed_at,
+                "deployed_label": label,
+            }
+        )
+    return {"version": releases[0].version, "releases": items}

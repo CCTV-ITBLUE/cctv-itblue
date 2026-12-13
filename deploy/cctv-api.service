@@ -1,0 +1,25 @@
+[Unit]
+Description=IT-BLUE CCTV API and operator panel
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cctv
+Group=cctv
+WorkingDirectory=/opt/cctv-itblue/current
+EnvironmentFile=/etc/cctv-itblue.env
+EnvironmentFile=-/etc/cctv-notifications.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/cctv-itblue/current/.venv/bin/uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --workers 1 --timeout-graceful-shutdown 5 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

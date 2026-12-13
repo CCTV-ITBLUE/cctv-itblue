@@ -1,0 +1,20 @@
+[Unit]
+Description=IT-BLUE independent central watchdog (separate host)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=cctv-watchdog
+WorkingDirectory=/opt/cctv-itblue/current
+ExecStart=/usr/bin/python3 -m scripts.watchdog --config /etc/cctv-watchdog.ini
+StateDirectory=cctv-watchdog
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

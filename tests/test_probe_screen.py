@@ -1,0 +1,319 @@
+import json
+import os
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+
+from agent import screen, status
+from agent.probe_v2 import CertificateProbe
+from tests.test_agent import make_probe
+
+NOW = datetime(2026, 12, 13, 12, 0, 0, tzinfo=UTC)
+
+
+def at(seconds):
+    return (NOW + timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+def snapshot(**changes):
+    data = {
+        "agent": "running",
+        "phase": "working",
+        "agent_version": "0.6.0",
+        "identity": {
+            "lan_ip": "192.0.2.157",
+            "macs": ["02:00:00:d5:c7:56"],
+            "central_host": "192.0.2.4",
+            "central_port": 19443,
+            "enrollment_port": 18443,
+        },
+        "central": {"last_ok_at": at(-20), "failures": 0, "last_error": None},
+        "assignment": {"state": "active"},
+        "certificate": {"days_left": 300, "not_after": at(86400 * 300)},
+        "clock_ok": True,
+        "health": {"queue_pending": 3, "queue_rejected": 1},
+        "cameras": [
+            {
+                "id": "6f1c2a90",
+                "address": "192.0.2.50",
+                "port": 554,
+                "profile": "onvif",
+                "next_test_at": at(140),
+                "last": {"tested_at": at(-160), "outcome": "online", "latency_ms": 7},
+            },
+            {"id": "b7d0e211", "address": "192.0.2.51", "port": 554, "profile": "rtsp"},
+        ],
+        "batches": [
+            {
+                "batch": "9f3a1c20",
+                "sent_at": at(-4),
+                "count": 2,
+                "state": "acknowledged",
+                "ms": 182,
+                "accepted": 2,
+                "rejected": 0,
+            },
+            {
+                "batch": "1b7e55aa",
+                "sent_at": at(-300),
+                "count": 2,
+                "state": "failed",
+                "error": "ConnectError",
+            },
+            {
+                "batch": "c04d9e11",
+                "sent_at": at(-600),
+                "count": 1,
+                "state": "acknowledged",
+                "ms": 150,
+                "accepted": 0,
+                "rejected": 1,
+            },
+        ],
+        "events": [
+            {"at": at(-60), "level": "WARNING", "text": "Heartbeat nieudany (ConnectError)."}
+        ],
+    }
+    data.update(changes)
+    return data
+
+
+HOST = {
+    "hostname": "raspberrypi",
+    "cpu": 7.0,
+    "ram": 21.0,
+    "temp": 48.0,
+    "disk_gb": 22.3,
+    "uptime_s": 90000,
+    "route": ("wlan0", "192.0.2.1"),
+    "wifi": {"interface": "wlan0", "level_dbm": -52},
+}
+
+
+def text(snap, view="main", height=50, width=110, check=None):
+    return screen.render_text(snap, HOST, NOW, width, height, view, check)
+
+
+def test_main_screen_shows_cameras_packets_and_server_answers():
+    out = text(snapshot())
+    assert "POLACZONA, DO SPRAWDZENIA 1 SPRAWA" in out and "centrala odrzucila 1" in out
+    assert "192.0.2.50" in out and "Dziala" in out and "Czeka na test" in out
+    assert "Przyjeta przez centrale" in out and "182 ms" in out
+    assert "Nieudana, ponowie (ConnectError)" in out
+    assert "Przyjeta, odrzucono 1" in out
+    healthy = text(snapshot(health={"queue_pending": 0, "queue_rejected": 0}))
+    assert "POLACZONA Z CENTRALA" in healthy and "UWAGA" not in healthy
+
+
+def test_screen_names_the_failed_stage_and_says_what_to_do():
+    snap = snapshot()
+    snap["cameras"][1]["last"] = {
+        "tested_at": at(-9),
+        "outcome": "offline",
+        "ping_ok": True,
+        "tcp_rtsp_ok": False,
+    }
+    snap["central"] = {"failures": 3, "last_error": "HTTP 502", "waits": False}
+    lines = text(snap, width=140).splitlines()
+    failed = next(i for i, line in enumerate(lines) if line.startswith("  192.0.2.51"))
+    healthy = next(i for i, line in enumerate(lines) if line.startswith("  192.0.2.50"))
+    assert failed < healthy and "port 554 nie odpowiada" in lines[failed + 1]
+    out = "\n".join(lines)
+    assert "brama dziala, ale centrala za nia nie (HTTP 502), nieudane proby: 3" in out
+    weak = {**HOST, "undervoltage": True, "route": None}
+    out = screen.render_text(snapshot(), weak, NOW, 140, 50)
+    assert "za slabe zasilanie" in out and "brak polaczenia z siecia" in out
+
+
+def test_many_cameras_leave_room_for_packets_and_events():
+    snap = snapshot()
+    snap["cameras"] = [{**snap["cameras"][0], "address": f"10.0.0.{n}"} for n in range(40)]
+    out = text(snap, height=45)
+    assert "innych (klawisz 2)" in out and "OSTATNIE PACZKI" in out
+    assert "Heartbeat nieudany" in out
+    assert all(f"10.0.0.{n} " in text(snap, "cameras", height=60) for n in range(40))
+
+
+def test_each_state_has_one_readable_headline():
+    cases = {
+        "AGENT NIE DZIALA": {"agent": "missing"},
+        "CZEKA NA DODANIE": {"phase": "waiting", "waiting": {"code": "A1B2C3D4"}},
+        "USUNIETA W CENTRALI": {"phase": "removed"},
+        "BRAK LACZNOSCI Z CENTRALA": {"central": {"failures": 2, "last_error": "ConnectError"}},
+        "CERTYFIKAT WYGASL": {"certificate": {"days_left": -1}},
+        "ZEGAR ROZSTROJONY": {"clock_ok": False},
+        "BEZ LOKALIZACJI": {"assignment": {"state": "unassigned"}},
+    }
+    for headline, change in cases.items():
+        assert headline in text(snapshot(**change)), headline
+    assert "A1B2C3D4" in text(snapshot(phase="waiting", waiting={"code": "A1B2C3D4"}))
+
+
+def test_waiting_and_stopped_screens_hide_camera_and_packet_tables():
+    out = text(snapshot(phase="waiting", waiting={"code": "X"}))
+    assert "OSTATNIE PACZKI" not in out
+    assert "OSTATNIE PACZKI" not in text({"agent": "missing"})
+
+
+def test_screen_fits_small_displays_and_is_ascii_for_the_linux_console():
+    out = text(snapshot(), height=12, width=60)
+    assert len(out.splitlines()) <= 12
+    assert all(len(line) <= 60 for line in out.splitlines())
+    assert screen.ascii_text("Łączność ● żółć →") == "Lacznosc * zolc >"
+    assert all(ord(char) < 128 for char in text(snapshot()))
+
+
+def test_other_views():
+    assert "192.0.2.51" in text(snapshot(), "cameras")
+    assert "Heartbeat nieudany" in text(snapshot(), "log")
+    network = text(snapshot(), "network", check=[("Centrala (praca)", "192.0.2.4", 19443, True, 3)])
+    assert "02:00:00:d5:c7:56" in network and "odpowiada" in network
+
+
+def test_connection_check_targets_only_what_the_agent_reported():
+    snap = snapshot()
+    snap["cameras"].append({"id": "x", "address": "10.0.0.9", "port": 99999})
+    found = screen.probe_targets(snap)
+    assert ("Centrala (praca)", "192.0.2.4", 19443) in found
+    assert all(port < 65536 for _l, _h, port in found)
+    assert {h for _l, h, _p in found} == {"192.0.2.4", "192.0.2.50", "192.0.2.51"}
+
+
+def test_stale_and_missing_snapshots(tmp_path):
+    path = tmp_path / "status.json"
+    assert screen.load_snapshot(path) == {"agent": "missing"}
+    path.write_text(json.dumps({"phase": "working"}))
+    assert screen.load_snapshot(path)["agent"] == "running"
+    old = path.stat().st_mtime - screen.STALE_AFTER - 5
+    os.utime(path, (old, old))
+    assert screen.load_snapshot(path)["agent"] == "stale"
+    path.write_text("{not json")
+    assert screen.load_snapshot(path) == {"agent": "missing"}
+
+
+def test_snapshot_lists_chosen_fields_and_never_secrets():
+    secret = "haslo-kamery-123"
+    task = {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "ip_address": "192.0.2.50",
+        "rtsp_port": 554,
+        "rtsp_path": "/user:" + secret,
+        "camera_profile": "rtsp",
+        "username": "admin",
+        "password": secret,
+        "interval_s": 300,
+        "policy_starts_at": (NOW - timedelta(days=1)).isoformat(),
+    }
+    fake = SimpleNamespace(
+        lock=threading.Lock(),
+        tasks=[task],
+        assignment="a",
+        assignment_state="active",
+        last_results={task["id"]: {"tested_at": "t", "outcome": "online", "latency_ms": 4}},
+        certificate=SimpleNamespace(not_valid_after_utc=datetime.now(UTC) + timedelta(days=100)),
+        last_ok_at="x",
+        last_error=None,
+        failures=0,
+        waits=True,
+        cycle_duration_s=1.0,
+        clock_ok=True,
+        batches=[],
+        quick_interval_s=10,
+        state=SimpleNamespace(
+            count=lambda: 0,
+            rejected_count=lambda: 0,
+            rejected_reasons=dict,
+            usage=lambda *_: [],
+        ),
+        link_report=lambda: {"rtt_ms": 12.0, "clock_offset_ms": -3.0},
+    )
+    dumped = json.dumps(CertificateProbe.status_snapshot(fake))
+    assert secret not in dumped and "admin" not in dumped and "rtsp_path" not in dumped
+    assert "192.0.2.50" in dumped and "next_test_at" in dumped
+
+
+def test_publisher_writes_atomically_with_limited_permissions(tmp_path):
+    publisher = status.Publisher(tmp_path, identity=lambda: {"hostname": "x"})
+    publisher.write()
+    data = json.loads((tmp_path / "status.json").read_text())
+    assert data["schema"] == 1 and data["identity"] == {"hostname": "x"}
+    assert not (tmp_path / "status.json.tmp").exists()
+    if os.name == "posix":
+        assert (tmp_path / "status.json").stat().st_mode & 0o777 == 0o640
+
+
+def test_agent_remembers_sent_batches_and_what_the_central_answered(tmp_path):
+    probe = make_probe(tmp_path)
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    for item in ids:
+        probe.state.add({"result_id": item, "outcome": "unknown"})
+
+    def answer(request):
+        body = json.loads(request.content)
+        decisions = [
+            {"result_id": r["result_id"], "status": s}
+            for r, s in zip(body["results"], ("accepted", "duplicate", "rejected"), strict=True)
+        ]
+        return httpx.Response(200, json={"batch_id": body["batch_id"], "decisions": decisions})
+
+    probe.client.close()
+    probe.client = httpx.Client(base_url="https://test/", transport=httpx.MockTransport(answer))
+    probe.flush()
+    first = probe.batches[0]
+    assert (first["state"], first["count"], first["accepted"], first["rejected"]) == (
+        "acknowledged",
+        3,
+        2,
+        1,
+    )
+    assert first["ms"] is not None and len(first["batch"]) == 8
+    probe.state.add({"result_id": str(uuid.uuid4()), "outcome": "unknown"})
+    probe.client.close()
+    probe.client = httpx.Client(
+        base_url="https://test/", transport=httpx.MockTransport(lambda _: httpx.Response(503))
+    )
+    try:
+        probe.flush()
+    except httpx.HTTPStatusError:
+        pass
+    assert probe.batches[0]["state"] == "failed" and probe.batches[0]["error"] == "HTTP 503"
+    assert probe.failures == 1 and probe.last_error == "HTTP 503"
+    probe.client.close()
+    probe.state.close()
+
+
+def test_control_characters_from_the_network_never_reach_the_terminal():
+    hostile = snapshot(
+        events=[{"at": at(-1), "level": "INFO", "text": "ok\x1b[2J\x1b]0;x\x07 koniec"}]
+    )
+    hostile["cameras"][0]["profile"] = "rtsp\x1b[31m"
+    out = text(hostile, "log") + text(hostile)
+    assert "\x1b" not in out and "\x07" not in out
+    assert "koniec" in out
+
+
+def test_odd_snapshot_files_do_not_break_loading(tmp_path):
+    path = tmp_path / "status.json"
+    for content in ("[]", "null", '"text"', "123"):
+        path.write_text(content)
+        assert screen.load_snapshot(path) == {"agent": "missing"}
+
+
+def test_publisher_close_waits_and_a_late_write_is_harmless(tmp_path):
+    publisher = status.Publisher(tmp_path, interval=0.05)
+    publisher.start()
+    publisher.close()
+    assert not publisher.is_alive()
+    publisher.write()
+    assert json.loads((tmp_path / "status.json").read_text())["schema"] == 1
+
+
+def test_network_view_shows_link_numbers():
+    snap = snapshot()
+    snap["central"] = {"rtt_ms": 38.2, "clock_offset_ms": -4.6, "failures": 0}
+    out = text(snap, "network")
+    assert "opoznienie 38 ms" in out and "-5 ms" in out
+    assert "brak pomiaru" in text(snapshot(), "network")

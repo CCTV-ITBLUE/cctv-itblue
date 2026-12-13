@@ -1,0 +1,23 @@
+[Unit]
+Description=IT-BLUE CCTV database backup with a trial restore
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=cctv-backup
+Group=cctv-backup
+WorkingDirectory=/opt/cctv-itblue/current
+EnvironmentFile=/etc/cctv-itblue.env
+EnvironmentFile=-/etc/cctv-backup.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/cctv-itblue/current/.venv/bin/python -m scripts.backup --directory /var/backups/cctv-itblue
+StateDirectory=cctv-status
+StateDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/cctv-itblue
+LimitCORE=0

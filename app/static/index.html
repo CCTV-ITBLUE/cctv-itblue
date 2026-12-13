@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark"><meta name="theme-color" content="#171b21">
+  <title>IT-BLUE · Monitoring CCTV</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css?v=%BUILD%">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <script src="/static/app.js?v=%BUILD%" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Przejdź do treści</a>
+  <section id="login" class="login-shell">
+    <div class="login-intro">
+      <div class="brand"><span class="brand-icon">IT<span>•</span></span><span>IT-BLUE <small>CCTV MONITORING</small></span></div>
+      <div><p class="eyebrow">CENTRUM MONITORINGU</p><h1>Wiesz, kiedy<br>obraz znika.</h1><p class="intro-text">Kamery, sondy i dostępność.<br>Jeden czytelny widok całej instalacji.</p></div>
+      <p class="subtle">Kontrola lokalna. Spokojna praca.</p>
+    </div>
+    <div class="login-form-wrap">
+      <form id="login-form" class="login-card">
+        <div class="form-mark" aria-hidden="true">↗</div>
+        <p class="eyebrow">PANEL OPERATORA</p><h2>Dobrze Cię widzieć</h2><p class="muted">Zaloguj się, aby sprawdzić swoje instalacje.</p>
+        <label>Login<input name="username" autocomplete="username" required maxlength="100"></label>
+        <label>Hasło<input name="password" type="password" autocomplete="current-password" required></label>
+        <p id="login-error" class="error" role="alert"></p>
+        <button type="submit" class="primary wide">Zaloguj się <span aria-hidden="true">→</span></button>
+        <p class="login-help">Konto operatora otrzymasz od administratora centrali.</p>
+      </form>
+    </div>
+  </section>
+  <div id="application" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-icon">IT<span>•</span></span><span>IT-BLUE <small>CCTV MONITORING</small></span></div>
+      <nav aria-label="Główna nawigacja"></nav>
+      <div class="sidebar-bottom"><span class="dot accent"></span>Centrala IT-BLUE <small>Monitoring CCTV</small></div>
+    </aside>
+    <div class="main-shell">
+      <header class="topbar"><span class="breadcrumb">Monitoring <span>/</span> <strong id="breadcrumb">Przegląd</strong></span><div class="topbar-right"><button id="version" type="button" class="quiet version-button" aria-haspopup="dialog" aria-label="Wersja centrali – historia zmian" title="Historia zmian">v…</button><span class="operator" id="operator-name"></span><button id="logout" class="quiet">Wyloguj</button></div></header>
+      <div id="connection" class="connection" role="status" hidden></div>
+      <main id="content" tabindex="-1">
+        <div class="page-heading"><div><p class="eyebrow" id="page-eyebrow">TWOJE INSTALACJE</p><h1 id="page-title">Przegląd</h1><p id="page-description" class="muted">Aktualny stan monitoringu w jednym miejscu.</p></div><div class="heading-actions"><button id="refresh" class="secondary">↻ Odśwież</button><button id="create" class="primary">+ Dodaj</button></div></div>
+        <div id="page-tools" class="page-tools" hidden><input id="page-filter" data-keep-focus type="search" placeholder="Filtruj listę…" aria-label="Filtruj listę na tej stronie" autocomplete="off"><span id="page-count" class="muted" role="status"></span></div>
+        <div id="page-body" aria-busy="false"></div>
+        <footer class="page-footer"><span><span class="dot accent"></span> <span id="next-refresh">Aktualizacja co 15 sekund</span></span><span id="last-refresh">Oczekiwanie na dane</span></footer>
+      </main>
+    </div>
+  </div>
+  <dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button id="modal-close" class="icon-button" aria-label="Zamknij okno">×</button></div><div id="modal-body"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,42 @@
+[Unit]
+Description=IT-BLUE CCTV probe screen on the console (read-only)
+After=systemd-user-sessions.service cctv-probe-v2.service lightdm.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service console-setup.service
+
+[Service]
+Type=simple
+User=cctv-screen
+Group=cctv-screen
+# Reads only the status snapshot the agent writes to /run/cctv-probe-v2.
+SupplementaryGroups=cctv-probe
+WorkingDirectory=/opt/itblue-probe-v2/current
+ExecStartPre=+/bin/chvt 1
+# Large letters with Polish characters; without this font the screen still works.
+ExecStartPre=-+/usr/bin/setfont -C /dev/tty1 Uni2-TerminusBold32x16
+ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -m agent.screen --kiosk
+Environment=TERM=linux LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=/var/lib/cctv-probe-v2 /etc/cctv-probe-v2.ini
+MemoryMax=64M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

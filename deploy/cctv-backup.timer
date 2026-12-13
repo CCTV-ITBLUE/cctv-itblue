@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly IT-BLUE CCTV backup
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=cctv-backup.service
+
+[Install]
+WantedBy=timers.target

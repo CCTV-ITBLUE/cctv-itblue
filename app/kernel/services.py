@@ -1,0 +1,158 @@
+"""Transactions, schedules, incident lifecycle, and conservative SLA accounting."""
+
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from app.kernel.events import publish
+from app.kernel.models import (
+    AuditEvent,
+    DeviceStatus,
+    Location,
+    MonitoringPolicy,
+    Probe,
+    ProbeOutage,
+    ProbeStatus,
+    TestOutcome,
+    utc_now,
+)
+
+
+def audit(db, actor, action, target=None, details=None):
+    db.add(
+        AuditEvent(
+            actor=str(actor),
+            action=action,
+            target_id=str(target) if target else None,
+            details=details,
+        )
+    )
+
+
+def revise_policy(db, device, interval_s, now=None):
+    now = now or utc_now()
+    interval_s = device.scan_interval_s or interval_s
+    old = db.scalar(
+        select(MonitoringPolicy).where(
+            MonitoringPolicy.device_id == device.id, MonitoringPolicy.ends_at.is_(None)
+        )
+    )
+    enabled = device.is_active and device.archived_at is None
+    if old and old.interval_s == interval_s and old.enabled == enabled:
+        return old
+    if old:
+        old.ends_at = now
+        db.flush()
+    new = MonitoringPolicy(
+        device_id=device.id, starts_at=now, interval_s=interval_s, enabled=enabled
+    )
+    db.add(new)
+    db.flush()
+    return new
+
+
+def touch_probe(db, probe, now=None):
+    now = now or utc_now()
+    if probe.status == ProbeStatus.OFFLINE:
+        # Contact is back: close the silence that began at the last contact before it.
+        for outage in db.scalars(
+            select(ProbeOutage).where(
+                ProbeOutage.probe_id == probe.id, ProbeOutage.ended_at.is_(None)
+            )
+        ):
+            outage.ended_at = max(now, outage.started_at)
+    probe.last_seen_at = now
+    desired = ProbeStatus.ONLINE if probe.location_id else ProbeStatus.UNASSIGNED
+    if probe.status != desired:
+        probe.status = desired
+        probe.status_changed_at = now
+
+
+def silence_limit(probe, timeout_s):
+    """Three missed heartbeats of a probe that declares its pace; otherwise the configured limit."""
+    pace = ((probe.system_health or {}).get("link") or {}).get("heartbeat_s")
+    return min(timeout_s, max(90, 3 * pace)) if isinstance(pace, int) else timeout_s
+
+
+def check_stale_probes(db, timeout_s, now=None):
+    now = now or utc_now()
+    for probe in db.scalars(
+        select(Probe)
+        .where(
+            Probe.archived_at.is_(None),
+            Probe.token_revoked.is_(False),
+            Probe.status == ProbeStatus.ONLINE,
+        )
+        .with_for_update()
+    ):
+        if probe.last_seen_at and probe.last_seen_at < now - timedelta(
+            seconds=silence_limit(probe, timeout_s)
+        ):
+            probe.status = ProbeStatus.OFFLINE
+            probe.status_changed_at = now
+            if not db.scalar(
+                select(ProbeOutage.id).where(
+                    ProbeOutage.probe_id == probe.id, ProbeOutage.ended_at.is_(None)
+                )
+            ):
+                # The silence began at the last contact, not when we noticed it.
+                db.add(
+                    ProbeOutage(probe_id=probe.id, started_at=probe.last_seen_at, detected_at=now)
+                )
+
+
+def update_device_status(db, device, result, probe):
+    if device.archived_at or not device.is_active:
+        return
+    # Old replay contributes to SLA, but never rewinds live state or freezes new credentials.
+    if device.last_tested_at and result.tested_at <= device.last_tested_at:
+        return
+    if result.credential_version != device.credential_version:
+        return
+    if result.outcome in (TestOutcome.SKIPPED_AUTH_FROZEN, TestOutcome.SKIPPED_MAINTENANCE):
+        return
+    device.last_tested_at = result.tested_at
+    status = DeviceStatus(result.outcome.value)
+    if device.status != status:
+        device.status_changed_at = result.tested_at
+        device.status = status
+    if status == DeviceStatus.ONLINE:
+        device.last_success_at = result.tested_at
+        device.consecutive_auth_failures = 0
+    elif status == DeviceStatus.AUTH_ERROR:
+        device.consecutive_auth_failures += 1
+        if device.consecutive_auth_failures >= 2 and device.auth_suspended_at is None:
+            device.auth_suspended_at = utc_now()
+            location = db.get(Location, device.location_id)
+            location.config_version += 1
+    publish(
+        db,
+        "device.observed.v1",
+        str(device.id),
+        {
+            "device_id": str(device.id),
+            "location_id": str(device.location_id),
+            "probe_id": str(probe.id),
+            "outcome": result.outcome.value,
+            "tested_at": result.tested_at.isoformat(),
+        },
+    )
+
+
+def result_schedule_error(db, device, result, now):
+    if result.tested_at > now + timedelta(seconds=60):
+        return "future_timestamp"
+    if result.policy_id is None:
+        return None
+    policy = db.get(MonitoringPolicy, result.policy_id)
+    if not policy or policy.device_id != device.id or not policy.enabled:
+        return "invalid_policy"
+    slot = result.scheduled_at
+    if slot < policy.starts_at or (policy.ends_at and slot >= policy.ends_at):
+        return "outside_policy"
+    offset = (slot - policy.starts_at).total_seconds()
+    if abs(offset / policy.interval_s - round(offset / policy.interval_s)) > 0.001:
+        return "invalid_slot"
+    if result.tested_at < slot or result.tested_at >= slot + timedelta(seconds=policy.interval_s):
+        return "outside_slot"
+    return None

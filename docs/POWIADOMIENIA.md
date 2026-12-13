@@ -1,0 +1,109 @@
+# Alarmy i powiadomienia
+
+Wszystkie czasy przechowywane są w UTC. Panel pokazuje strefę przeglądarki,
+a treść alarmu strefę lokalizacji. Alarm wymienia klienta, lokalizację, kamerę lub
+sondę, polski opis przyczyny, początek, ostatni dobry pomiar i link do incydentu.
+
+## Progi i działanie
+
+| Sytuacja | Reguła domyślna |
+| --- | --- |
+| Brak kontaktu sondy | Ponad 180 s; kontrola co około 10 s |
+| Brak nowych pomiarów kamery | Ponad 2 jej interwały, niezależnie od heartbeat |
+| Diagnoza unknown | 3 kolejne pomiary lub utrzymywanie się przez co najmniej 120 s |
+| Konflikt sondy | Osobny incydent, także gdy centrala blokuje dalsze żądania sondy |
+| Sonda nigdy się nie połączyła | 10 minut od utworzenia, jeśli monitoring jest uruchomiony |
+| Telemetria | Zegar poza normą, mało dysku, zaległa/pełna kolejka, kwarantanna, za długi cykl, temperatura ≥80°C |
+| Przypomnienie | Co 10 minut, dopóki nikt nie przyjmie incydentu |
+| Eskalacja | Po 30 minutach bez przyjęcia: krytyczna ważność i oznaczenie PILNE |
+| Nowa wiadomość o awarii | Odczekanie 20 s, aby zebrać krótki powrót; worker wysyłki co około 5 s |
+
+Parametry są w `alarms/settings.py` (`ALARM_...`) i `notifications/settings.py`
+(`NOTIFY_INITIAL_DELAY_S`, `NOTIFY_MAX_ATTEMPTS`). Przykłady w `.env.example`.
+Eskalacja korzysta z obecnych odbiorców i ich filtrów; automatyczne przekazanie
+innemu dyżurnemu według grafiku oraz SMS nie są dostępne.
+
+Dwa potwierdzone błędy logowania RTSP nadal blokują kamerę. Sonda nie wykonuje
+szybkiej dodatkowej próby dla błędu hasła. Dla problemu sieci/strumienia może
+wykonać jeden dodatkowy pomiar po 3 s; pomiar jest niezależny od próbki SLA.
+Wyniki wysyła osobny wątek, także podczas badania kolejnej kamery.
+
+Dla kilku krytycznych kamer ustaw 60 s i zmierz długość cyklu. Nie obiecujemy
+alarmu w minutę: czas zależy od liczby kamer, diagnostyki, łącza i dostawcy.
+Długie cykle powodują ostrzeżenie sondy i mogą uniemożliwić dotrzymanie interwału.
+
+## Serwis i powrót
+
+- Okno serwisowe pomija testy i próbki SLA zgodnie z dotychczasową regułą.
+- Już istniejąca awaria zachowuje historię. Jej otwarcie/przypomnienia czekają
+  do końca serwisu; anulowanie okna budzi odroczone powiadomienia.
+- Przyjęcie incydentu oznacza „zajmuję się”, nie „naprawiono”; zatrzymuje przypomnienia.
+- Osobne wyciszenie ma termin. Ustawienie 0 minut wznawia odłożoną wysyłkę.
+- Świeży poprawny pomiar zamyka awarię i generuje wiadomość o przywróceniu.
+  Archiwizacja, wyłączenie i zmiana przyczyny nie są ogłaszane jako naprawa.
+- Jeżeli usterka zakończy się przed wysłaniem pierwszego alarmu, wysyłane jest
+  jedno podsumowanie „krótka przerwa”. Wiadomości o powrocie nie są wyciszane
+  przez okno serwisowe; pomagają zamknąć wcześniej zgłoszoną sprawę.
+- Utrata sondy opisuje utratę widoczności lokalizacji. Nie tworzymy wtedy nowych
+  alarmów stale dla każdej kamery, a oczekujące alarmy kamer są odraczane.
+
+## Uruchomienie kanałów
+
+Na Ubuntu uruchom interaktywny kreator, który nie pokazuje sekretów:
+
+```sh
+.venv/bin/python -m scripts.configure_notifications --output notifications.env
+sudo install -o root -g cctv -m 640 notifications.env /etc/cctv-notifications.env
+sudo systemctl restart cctv-api cctv-module@notifications
+```
+
+Usuń roboczy plik tylko po bezpiecznym przeniesieniu i zachowaniu kopii.
+Jednostki systemd automatycznie wczytują opcjonalny plik powiadomień.
+Do uruchamiania poza systemd można przenieść ustawienia do prywatnej konfiguracji
+aplikacji. Nie przesyłaj tych plików przez czat ani nie commituj ich do Git.
+
+Kreator pyta o stały adres HTTPS, SMTP STARTTLS na 587, opcjonalny token Telegrama
+i generuje klucze VAPID Web Push. Domena może być osiągalna przez VPN; sonda
+oraz telefon muszą mieć do niej dostęp. Sam program nie rozwiązuje CGNAT.
+
+W panelu **Powiadomienia**:
+
+1. Dodaj e-mail albo ID czatu Telegram. Dla bota najpierw rozpocznij rozmowę;
+   ID czatu ustal po stronie swojego bota. Token bota zostaje na serwerze.
+2. Opcjonalnie wybierz lokalizację i minimalną ważność. Puste pole oznacza
+   wszystkie lokalizacje. API obsługuje też listę wielu lokalizacji.
+3. Na telefonie wybierz „Włącz push na tym urządzeniu” i udziel zgody.
+4. Wyślij test, sprawdź historię prób oraz rzeczywisty odbiór na telefonie.
+5. Dodaj drugi kanał jako rezerwowy. Zapisz, który kanał ma odbierać alarmy nocą.
+
+Na Androidzie korzystaj z obsługującej push przeglądarki i dodaj panel do ekranu
+głównego. Na iOS Web Push wymaga aplikacji dodanej do ekranu głównego i wspieranej
+wersji systemu. Odbiór przy zablokowanym ekranie trzeba sprawdzić na danym telefonie.
+Wiadomości push mają pilność `high` i czekają na wyłączony telefon do 24 godzin.
+Nowy odbiorca dostaje trwające awarie, ale nie przerwy zakończone przed jego dodaniem.
+Service worker nie buforuje danych kamer, sesji ani incydentów offline.
+
+Opis klienta i lokalizacji przechodzi przez wybraną usługę SMTP/push/Telegram
+oraz może być widoczny na ekranie blokady. Nie wysyłamy haseł, tokenów ani obrazu.
+Web Push akceptuje tylko skonfigurowane domeny usług push, bez przekierowań.
+
+## Próby wysyłki
+
+Każdy odbiorca otrzymuje osobną pozycję kolejki. Błąd jednej wysyłki nie wycofuje
+sukcesu innej. Domyślnie najwyżej 20 prób, opóźnienie rośnie od 15 s do 1 h;
+trwały błąd trafia od razu do stanu wymagającego interwencji. Panel pozwala
+ponowić albo anulować wiadomość, zachowując historię prób. Uszkodzenie procesu
+po doręczeniu, ale przed zapisem sukcesu, nadal może skutkować duplikatem.
+
+`ALERT_EMAIL` pozostaje obsługiwany jako globalny odbiorca konfiguracji. Nowe
+wdrożenie powinno tworzyć odbiorców w panelu, aby przypisać je do konkretnego operatora. Globalny odbiorca i jego historia
+są widoczne dla wszystkich operatorów. Adres kontaktowy klienta sam nie staje się odbiorcą alarmów.
+
+`/health` będzie zdegradowane, gdy brakuje odbiorcy/kanału/adresu HTTPS,
+worker nie pracuje albo wysyłki utknęły. `/health/live` bada tylko API i bazę.
+Niedostępność samej centrali musi wykrywać osobny watchdog.
+
+Dokumentacja dostawców: [MDN Push API](https://developer.mozilla.org/en-US/docs/Web/API/Push_API),
+[MDN PWA](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable),
+[pywebpush](https://github.com/web-push-libs/pywebpush),
+[Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).

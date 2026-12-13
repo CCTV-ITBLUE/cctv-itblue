@@ -1,4 +1,23 @@
+# Sekrety i prywatna konfiguracja
 .env
+.env.*
+!.env.example
+*.env
+*.ini
+!alembic.ini
+*.pem
+*.key
+*.password
+
+# Dane i pliki robocze
+*.sqlite3
+*.sqlite3-*
+*.dump
+*.log
+.venv/
 __pycache__/
-*.pyc
-venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
