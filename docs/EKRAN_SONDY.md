@@ -39,7 +39,7 @@ jeden ekran tekstem).
 ## Podgląd w panelu
 
 Panel pyta centralę co 3 s. Centrala budzi sondę przez jej stałe połączenie (`wait`, pole `screen`), a sonda wysyła
-gotowe linie tekstu (`POST /api/v2/probes/screen`) na osobnym połączeniu. Kończy, gdy przez 15 s nikt nie ogląda.
+gotowe linie tekstu (`POST /api/v2/probes/screen`) na osobnym połączeniu. Kończy, gdy przez 15 s nikt nie ogląda. Panel sam zatrzymuje podgląd po 5 minutach.
 Centrala trzyma w pamięci tylko ostatni obraz każdej sondy. Zawsze jest to widok `Stan`, niezależnie od klawiszy
 naciśniętych na sondzie. Ruch liczy się do „Podgląd i zdjęcia".
 

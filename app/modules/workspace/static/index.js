@@ -200,19 +200,23 @@ function cameraCheck(c){
 // --- Zakładka Sondy: jedno zdanie o stanie, a po otwarciu Stan albo Ekran sondy.
 const probeUi={open:undefined,view:'state',adding:false,diagnostics:null,diagnosticsError:'',screen:null,screenError:'',expanded:new Set()};
 const probeOnline=p=>p.status==='online'&&!p.token_revoked;
-const probeFaults=['offline','auth_error','stream_error'];
 // Ta sama lista kontrolna bez dodatkowego zapytania, więc zwinięte sondy też mają swoje zdanie.
-const probeCameras=p=>state.devices.filter(d=>p.location_id&&d.location_id===p.location_id&&d.is_active)
-    .map(d=>({last:d.last_tested_at,hint:probeFaults.includes(d.status)}));
+const probeDevices=p=>state.devices.filter(d=>p.location_id&&d.location_id===p.location_id);
+const probeCameras=p=>probeDevices(p).filter(d=>d.is_active)
+    .map(d=>({last:d.last_tested_at,hint:Boolean(d.last_tested_at)&&!['online','skipped_maintenance'].includes(d.status)}));
+// O kamerach decyduje ta sama ocena co w Przeglądzie, razem z brakiem świeżych pomiarów.
+const probeLocation=p=>{const l=byId('locations',p.location_id);return l?locationHealth(l,p,probeDevices(p)):null;};
 function probeSummary(p){
-    const checks=probeChecks(p,probeCameras(p));
-    const worst=checks.find(c=>c.level==='bad')||checks.find(c=>c.level==='warn');
+    const checks=probeChecks(p,probeCameras(p)).filter(c=>c.name!=='Kamery');
+    const bad=checks.find(c=>c.level==='bad'),warn=checks.find(c=>c.level==='warn'),place=probeLocation(p);
     const contact=p.last_seen_at?'Ostatni kontakt '+ago(p.last_seen_at):'Jeszcze się nie zgłosiła';
-    if(!worst)return {rank:2,level:'ok',word:'Działa',text:'Wszystko działa. '+contact};
-    const rank=worst.level==='bad'?0:1;
-    if(worst.name==='Centrala')return {rank,level:'bad',word:'Brak łączności',text:'Sonda nie odpowiada. '+contact+'. '+esc(worst.hint)};
-    if(worst.name==='Kamery'&&!rank)return {rank,level:'bad',word:'Problem',text:esc(`Kamery z problemem: ${worst.value.replace('Problem: ','')}. Przyczyna jest w szczegółach.`)};
-    return {rank,level:worst.level,word:rank?'Uwaga':'Problem',text:esc(worst.name+': '+worst.value+'. '+worst.hint)};
+    if(bad?.name==='Centrala')return {rank:0,level:'bad',word:'Brak łączności',text:'Sonda nie odpowiada. '+contact+'. '+esc(bad.hint)};
+    const tell=c=>esc(c.name+': '+c.value+'. '+c.hint);
+    if(bad)return {rank:0,level:'bad',word:'Problem',text:tell(bad)};
+    if(place?.level==='fault')return {rank:0,level:'bad',word:'Problem',text:esc(place.reason)};
+    if(warn)return {rank:1,level:'warn',word:'Uwaga',text:tell(warn)};
+    if(place&&place.level!=='ok')return {rank:1,level:'warn',word:'Uwaga',text:esc(place.reason)};
+    return {rank:2,level:'ok',word:'Działa',text:'Wszystko działa. '+contact};
 }
 const openProbe=()=>{
     const id=probeUi.open===undefined&&state.probes.length===1?state.probes[0].id:probeUi.open;
@@ -224,11 +228,12 @@ async function loadProbeDetails(){
     if(!p){probeUi.diagnostics=null;return;}
     try{
         const data=await api(`/probes/${p.id}/diagnostics`);
+        if(openProbe()?.id!==p.id)return; // W międzyczasie otwarto inną sondę.
         probeUi.diagnostics={id:p.id,...data};probeUi.diagnosticsError='';
     }catch(error){probeUi.diagnosticsError=error.message;}
 }
 // Rozwinięte sekcje przetrwają odświeżenie strony co 15 s.
-const fold=(key,title,html)=>`<details class="probe-fold" data-fold="${esc(key)}" ${probeUi.expanded.has(key)?'open':''}><summary>${esc(title)}</summary>${html}</details>`;
+const fold=(key,title,html)=>`<details class="probe-fold" data-fold="${esc(key)}" ${probeUi.expanded.has(key)?'open':''}><summary id="fold-${esc(key)}" data-keep-focus>${esc(title)}</summary>${html}</details>`;
 document.addEventListener('toggle',e=>{
     const key=e.target.dataset?.fold;
     if(key)probeUi.expanded[e.target.open?'add':'delete'](key);
@@ -256,7 +261,7 @@ function probeState(p){
         const days=Math.floor((Date.parse(data.certificate_until)-Date.now())/86400000);
         checks.push({name:'Certyfikat',level:days<0?'bad':days<14?'warn':'ok',value:days<0?'Wygasł':`Ważny jeszcze ${days} dni`,hint:days<14?'Odnawia się sam 30 dni przed końcem. Sprawdź łączność sondy.':''});
     }
-    const good=list.filter(c=>c.last&&!c.hint).length;
+    const place=probeLocation(p);
     const tile=(label,value,foot)=>`<div class="stat"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
     const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
     const outages=data?.outages||[];
@@ -264,7 +269,7 @@ function probeState(p){
     return `${probeOnline(p)?'':'<p class="note warn">Sonda nie odpowiada. Poniżej są ostatnie znane dane.</p>'}
         ${probeUi.diagnosticsError?`<p class="note warn">Nie udało się odczytać szczegółów: ${esc(probeUi.diagnosticsError)}</p>`:''}
         <div class="stats">
-            ${tile('Kamery',`${good} z ${list.length}`,list.length?'działa prawidłowo':'brak aktywnych kamer')}
+            ${tile('Kamery',`${place?.working||0} z ${place?.total||0}`,place?.total?'działa prawidłowo':'brak aktywnych kamer')}
             ${tile('Opóźnienie łącza',link.rtt_ms==null?'—':Math.round(link.rtt_ms)+' ms','między sondą a centralą')}
             ${tile('Temperatura',h.cpu_temp_c==null?'—':Math.round(h.cpu_temp_c)+' °C','procesor sondy')}
             ${tile('Internet dziś',u?.days.length?bytesText(internetBytes(u.today)||0):'—','dane wymienione z centralą')}
@@ -279,18 +284,23 @@ const screenStyles=new Set(['dim','ok','warn','bad','title','head']);
 function probeScreen(p){
     if(!probeScreenSupported(p))return `<p class="note">Podgląd ekranu działa od wersji sondy 1.1.0${p.software_version?`, ta ma ${esc(p.software_version)}`:''}.</p>`;
     const shown=probeUi.screen?.id===p.id?probeUi.screen:null;
-    const status=probeUi.screenError?'Nie udało się odczytać ekranu: '+esc(probeUi.screenError)
+    const stopped=Date.now()>screenUntil;
+    const status=stopped?'Podgląd zatrzymany po 5 minutach, aby nie zużywać internetu sondy.'
+        :probeUi.screenError?'Nie udało się odczytać ekranu: '+esc(probeUi.screenError)
         :!shown?'Łączenie z sondą…'
         :!shown.lines.length?(probeOnline(p)?'Czekam na obraz z sondy…':'Sonda nie odpowiada, a centrala nie ma zapisanego obrazu.')
         :secondsAgo(shown.received_at)>15?`<strong class="red">Obraz nieaktualny</strong>, stan z ${esc(fmt(shown.received_at))}`
         :'Na żywo, odświeżono '+ago(shown.received_at);
     const lines=(shown?.lines||[]).map(line=>line.map(([text,style])=>`<span class="${screenStyles.has(style)?'screen-'+style:''}">${esc(text)}</span>`).join('')).join('\n');
-    return `<p class="facts-line" role="status">${status}</p>${lines?`<pre class="probe-screen" tabindex="0" aria-label="Ekran sondy ${esc(p.name)}">${lines}</pre>`:''}`;
+    return `<p class="facts-line" role="status">${status}</p>${stopped?button('Oglądam dalej','probe-screen-resume',p.id,'primary'):''}${lines?`<pre class="probe-screen" tabindex="0" aria-label="Ekran sondy ${esc(p.name)}">${lines}</pre>`:''}`;
 }
-let screenLoading=false;
+let screenLoading=false,screenUntil=0;
+const screenLimit=5*60000; // Zapomniana karta nie może bez końca zużywać internetu sondy.
+const onProbesPage=()=>/^#\/probes\b/.test(location.hash);
 async function pollProbeScreen(){
     const p=page==='probes'&&$('#probe-screen')?openProbe():null;
     if(!p||document.hidden||screenLoading||probeUi.view!=='screen'||!probeScreenSupported(p))return;
+    if(Date.now()>screenUntil)return drawProbeScreen();
     screenLoading=true;
     try{probeUi.screen={id:p.id,...await api(`/probes/${p.id}/screen`)};probeUi.screenError='';}
     catch(error){probeUi.screenError=error.message;}
@@ -317,6 +327,7 @@ function probeCard(p){
     const body=opened?`<div class="probe-body"><div class="probe-views" role="group" aria-label="Widok sondy">${view('state','Stan')}${view('screen','Ekran sondy')}</div>
         ${probeUi.view==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p)}${probeMenu(p,drained)}</div>`:'';
     return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
+        <span hidden>${esc([p.lan_ip,...(p.mac_addresses||[])].join(' '))}</span>
         <p>${esc(locationName(p.location_id))}</p><p class="probe-summary">${summary.text}</p></div>
         <div class="actions">${main}<button type="button" class="secondary" data-action="probe-open" data-id="${esc(p.id)}" aria-expanded="${opened}">${opened?'Zwiń':'Szczegóły'}</button></div></div>${body}</article>`;
 }
@@ -1247,10 +1258,12 @@ if(name==='probe-open'){
     probeUi.open=openProbe()?.id===id?null:id;
     probeUi.diagnostics=null;
     await render();
+    screenUntil=Date.now()+screenLimit;
     await loadProbeDetails();
-    return render();
+    return onProbesPage()?render():undefined;
 }
-if(name==='probe-view'){probeUi.view=id;await render();return pollProbeScreen();}
+if(name==='probe-screen-resume'){screenUntil=Date.now()+screenLimit;return pollProbeScreen();}
+if(name==='probe-view'){probeUi.view=id;screenUntil=Date.now()+screenLimit;await render();return pollProbeScreen();}
 if(name==='add-probe'){
     if(!state.probeEnrollment?.enabled)return toast('Rejestracja sond jest wyłączona w ustawieniach centrali.');
     probeUi.adding=!probeUi.adding;

@@ -63,7 +63,7 @@ function routeChanged(){
  refresh(true);
 }
 // Wstrzymuje wpisywanie w polu, a nie samo kliknięcie przycisku. Wyszukiwarka zachowuje treść i kursor.
-const refreshPaused=()=>$('#modal').open||document.activeElement===$('#page-filter')||Boolean($('#page-body').contains(document.activeElement)&&document.activeElement.matches('input:not([data-keep-focus]),select,textarea,summary'));
+const refreshPaused=()=>$('#modal').open||document.activeElement===$('#page-filter')||Boolean($('#page-body').contains(document.activeElement)&&document.activeElement.matches('input:not([data-keep-focus]),select,textarea,summary:not([data-keep-focus])'));
 function rememberFocus(){
  const el=document.activeElement;if(!$('#page-body').contains(el))return()=>{};
  const selector=el.dataset.keepFocus!==undefined&&el.id?'#'+CSS.escape(el.id):el.dataset.action?`[data-action="${CSS.escape(el.dataset.action)}"][data-id="${CSS.escape(el.dataset.id||'')}"]`:'';
