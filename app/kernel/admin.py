@@ -104,32 +104,30 @@ def device_public(device, location=None, now=None):
 @router.post("/auth/login")
 def login(body: LoginRequest, request: Request, response: Response, db=Depends(get_db)):
     now = utc_now()
-    # Bounded in-memory IP throttle, plus durable account lockout. Single API worker in MVP.
-    key = request.client.host if request.client else "local"
+    # Kept in memory: the API is a single process. One address gets 20 attempts, one name from
+    # one address 5 wrong passwords. Known and unknown names behave the same, and nobody can
+    # lock an operator out from another device.
+    address = request.client.host if request.client else "local"
+    pair = (address, body.username)
     attempts = request.app.state.login_attempts
-    attempts[key] = [t for t in attempts.get(key, []) if t > now - timedelta(minutes=5)]
-    if len(attempts[key]) >= 20:
-        raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
     if len(attempts) > 5000:
         attempts.clear()
-    attempts.setdefault(key, []).append(now)
-    user = db.scalar(select(Operator).where(Operator.username == body.username).with_for_update())
-    if not user or not user.active:
-        verify_password(body.password.get_secret_value(), request.app.state.dummy_hash)
-        login_failed(db, user, key, now)
+    for key in (address, pair):
+        attempts[key] = [t for t in attempts.get(key, []) if t > now - timedelta(minutes=5)]
+    if len(attempts[address]) >= 20:
+        raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
+    attempts[address].append(now)
+    user = db.scalar(select(Operator).where(Operator.username == body.username))
+    if len(attempts[pair]) >= 5:
+        login_failed(db, user, address, now)
+        raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
+    known = user is not None and user.active
+    stored = user.password_hash if known else request.app.state.dummy_hash
+    attempts[pair].append(now)  # before the slow check, so parallel guesses count too
+    if not verify_password(body.password.get_secret_value(), stored) or not known:
+        login_failed(db, user, address, now)
         raise HTTPException(401, "Nieprawidłowy login lub hasło")
-    if user.locked_until and user.locked_until > now:
-        login_failed(db, user, key, now)
-        raise HTTPException(429, "Konto czasowo zablokowane. Poczekaj 5 minut.")
-    if not verify_password(body.password.get_secret_value(), user.password_hash):
-        user.failed_logins += 1
-        if user.failed_logins >= 5:
-            user.locked_until = now + timedelta(minutes=5)
-            user.failed_logins = 0
-        login_failed(db, user, key, now)
-        raise HTTPException(401, "Nieprawidłowy login lub hasło")
-    user.failed_logins = 0
-    user.locked_until = None
+    attempts.pop(pair, None)
     token = secrets.token_urlsafe(32)
     session = OperatorSession(
         token_hash=digest(token),

@@ -1,10 +1,13 @@
 """Validate settings; optionally check the database without changing its state."""
 
 import argparse
+from pathlib import Path
 
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,6 +16,14 @@ from sqlalchemy.pool import NullPool
 from app.kernel.config import get_settings
 from app.kernel.models import Base
 from scripts.migrate import configuration
+
+
+def check_probe_ca(settings):
+    """Run as the service account: the central itself notices a problem only during pairing."""
+    ca = x509.load_pem_x509_certificate(Path(settings.probe_v2_ca_cert).read_bytes())
+    key = load_pem_private_key(Path(settings.probe_v2_ca_key).read_bytes(), password=None)
+    if ca.public_key() != key.public_key():
+        raise ValueError("The key belongs to another certificate")
 
 
 def check_database(settings):
@@ -64,6 +75,13 @@ def main(argv=None):
     print(f"Database port: {url.port or 5432}")
     print(f"Database name: {url.database}")
     print("Credentials and encryption key: hidden")
+    if settings.probe_v2_ca_cert:
+        try:
+            check_probe_ca(settings)
+        except (OSError, ValueError, TypeError):
+            print("PROBE_CA_INVALID: brak pliku, praw odczytu albo klucz nie pasuje.")
+            return 1
+        print("PROBE_CA_OK: urząd certyfikatów sond jest czytelny, klucz pasuje.")
     if not args.check_database:
         print("Database connectivity and migrations: not checked (use --check-database)")
         return 0

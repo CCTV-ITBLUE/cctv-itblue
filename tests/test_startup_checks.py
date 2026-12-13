@@ -41,6 +41,13 @@ def test_default_config_check_does_not_connect(database, monkeypatch, capsys):
     assert "not checked" in capsys.readouterr().out
 
 
+def test_probe_ca_is_checked_before_the_first_pairing(database, tmp_path, capsys):
+    settings, _ = database
+    settings.probe_v2_ca_cert = str(tmp_path / "brak.pem")
+    assert check_config.main([]) == 1
+    assert "PROBE_CA_INVALID" in capsys.readouterr().out
+
+
 def test_migrated_database_check_is_read_only(database, monkeypatch, capsys):
     settings, path = database
     command.upgrade(configuration(), "heads")

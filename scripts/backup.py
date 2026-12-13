@@ -282,7 +282,7 @@ def send(path, target):
     if not program:
         raise BackupError("brak programu rsync")
     run(
-        Path(program).parent, "rsync", "--protect-args", "--chmod=F600", "-e", ssh, "--",
+        Path(program).parent, "rsync", "--chmod=F600", "-e", ssh, "--",
         path, path.with_suffix(".dump.sha256"), target,
     )  # fmt: skip
     return True

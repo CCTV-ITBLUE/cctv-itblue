@@ -15,7 +15,7 @@ z wersji 17, a PostgreSQL 16 nie odczyta jej kopii. W Ubuntu 24.04 wersję 17 da
 | `/opt/cctv-itblue/releases/WERSJA` | Wydania z własnym `.venv` | root, reszta tylko czyta |
 | `/opt/cctv-itblue/current` | Dowiązanie do działającego wydania | root |
 | `/etc/cctv-itblue.env`, `/etc/cctv-notifications.env` | Konfiguracja i sekrety | root:cctv, 640 |
-| `/etc/itblue/` | Certyfikaty bramy i urząd sond | root, klucze 600 (klucz urzędu: root:cctv, 640) |
+| `/etc/itblue/` | Certyfikaty bramy i urząd sond | Tworzy `prepare-gateway.sh` |
 | `/var/backups/cctv-itblue` | Kopie bazy | cctv-backup, 700 |
 
 ```sh
@@ -59,14 +59,14 @@ sudo chown root:cctv /etc/cctv-itblue.env && sudo chmod 640 /etc/cctv-itblue.env
 Program tworzy **nowy** klucz Fernet. Przy przenoszeniu istniejącej bazy trzeba użyć klucza, którym zaszyfrowano
 hasła kamer. Właściciel wpisuje go sam. Kopię klucza trzymaj poza serwerem, osobno od kopii bazy.
 
-Do obsługi sond dopisz w tym pliku komplet czterech ustawień:
+Certyfikaty, sekret bramy i cztery ustawienia `PROBE_V2_*` przygotowuje jeden skrypt. Niczego nie nadpisuje
+i nie wypisuje sekretu. Podaj dwie różne nazwy, np. `parowanie.itblue.internal` i `sondy.itblue.internal`.
 
-```ini
-PROBE_V2_CA_CERT=/etc/itblue/probe-ca/probe-client-ca.pem
-PROBE_V2_CA_KEY=/etc/itblue/probe-ca/probe-client-ca.key
-PROBE_V2_ENROLLMENT_URL=https://ADRES_PAROWANIA
-PROBE_V2_GATEWAY_SECRET=LOSOWE_43_ZNAKI_BASE64URL
+```sh
+sudo bash deploy/prepare-gateway.sh NAZWA_PAROWANIA NAZWA_PRACY
 ```
+
+Zapisz w kalendarzu datę końca certyfikatu, którą pokaże skrypt.
 
 Centrala odmówi startu w produkcji, gdy ciasteczka nie wymagają HTTPS, brakuje `PUBLIC_BASE_URL`, baza jest na innym
 komputerze, hasło bazy jest krótkie albo włączone jest wypisywanie SQL. Pozostałe ustawienia: `.env.example`.
@@ -76,29 +76,44 @@ komputerze, hasło bazy jest krótkie albo włączone jest wypisywanie SQL. Pozo
 Najpierw zapisz SQL i pokaż właścicielowi. Przełącznik ochronny podaj tylko dla tego jednego polecenia.
 
 ```sh
-sudo env CCTV_ENV_FILE=/etc/cctv-itblue.env ALLOW_PRODUCTION_MIGRATIONS=true .venv/bin/python -m scripts.migrate upgrade heads --sql > ~/migracje.sql
-sudo env CCTV_ENV_FILE=/etc/cctv-itblue.env ALLOW_PRODUCTION_MIGRATIONS=true .venv/bin/python -m scripts.migrate upgrade heads
-sudo env CCTV_ENV_FILE=/etc/cctv-itblue.env .venv/bin/python -m scripts.check_config --check-database
-sudo env CCTV_ENV_FILE=/etc/cctv-itblue.env .venv/bin/python -m scripts.manage create-admin --username LOGIN
+as_cctv() { sudo -u cctv env CCTV_ENV_FILE=/etc/cctv-itblue.env PYTHONDONTWRITEBYTECODE=1 "$@"; }
+as_cctv ALLOW_PRODUCTION_MIGRATIONS=true .venv/bin/python -m scripts.migrate upgrade heads --sql > ~/migracje.sql
+as_cctv ALLOW_PRODUCTION_MIGRATIONS=true .venv/bin/python -m scripts.migrate upgrade heads
+as_cctv .venv/bin/python -m scripts.check_config --check-database
+as_cctv .venv/bin/python -m scripts.manage create-admin --username LOGIN
 ```
 
+`check_config` uruchamiaj zawsze jako `cctv`, bo sprawdza też, czy usługa odczyta klucz urzędu sond.
 Polecenia `reset-password` i `disable-user` tego samego programu zmieniają hasło i wyłączają konto.
 Reset kończy wszystkie sesje konta.
 
-## 6. Brama NGINX
+## 6. Sieć i NGINX
 
-Urząd certyfikatów sond utwórz raz. Klucz zostaje na centrali, NGINX potrzebuje tylko pliku `.pem`.
+Serwer ma publiczny adres, dlatego brama i panel słuchają tylko na adresach prywatnych.
+
+| Ruch | Droga |
+| --- | --- |
+| Sonda | WireGuard `wg0` → NGINX 10.66.0.1:443 → 127.0.0.1:8000 |
+| Operator | Tailscale HTTPS → NGINX 127.0.0.1:8080 → 127.0.0.1:8000 |
+| Internet | Tylko SSH i port UDP WireGuard |
+
+Tailscale domyślnie omija zaporę serwera. Uruchom je z `--netfilter-mode=off`, żeby decydowały reguły ufw.
+Reguły wiążą port z interfejsem. Nie używaj ogólnego `ufw allow 443`, bo otworzyłoby panel sondom i internetowi.
 
 ```sh
-umask 077
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 730 -sha256 -subj '/CN=ITBLUE Probe Client CA' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout probe-client-ca.key -out probe-client-ca.pem
+sudo ufw allow in on wg0 to 10.66.0.1 port 443 proto tcp
+sudo ufw allow in on tailscale0 to any port 443 proto tcp
+sudo install -d /etc/systemd/system/nginx.service.d
+sudo install -m 644 deploy/nginx-itblue.conf /etc/systemd/system/nginx.service.d/itblue.conf
+sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
 ```
 
-- [Brama sond](../deploy/nginx-probe-v2.conf.example): osobne nazwy do parowania i pracy. Sekret bramy wpisz w pliku
-  dołączanym jako `proxy_set_header X-ITBLUE-Probe-Gateway "SEKRET";` (root, 600).
-- [Panel](../deploy/nginx-panel.conf.example): nazwa z `PUBLIC_BASE_URL`, tylko adres sieci administracyjnej.
+Wzory [bramy sond](../deploy/nginx-probe-v2.conf.example) i [panelu](../deploy/nginx-panel.conf.example) skopiuj do
+`/etc/nginx/conf.d/` i wpisz własne nazwy. Usuń stronę domyślną NGINX, sprawdź `sudo nginx -t`.
+Każda sonda dostaje w `wg0` osobny `[Peer]` z jednym adresem `/32`. Przekazywanie pakietów pozostaje wyłączone.
 
-W obu plikach zmień `listen` na konkretne adresy prywatne. Sprawdź `sudo nginx -t`.
+Po konfiguracji zrestartuj serwer i sprawdź, że NGINX, panel i brama wstają same, a z adresu sondy panel jest
+niedostępny.
 
 ## 7. Usługi
 
@@ -128,7 +143,7 @@ jest kopia bazy i osobny plan. Nie używaj `alembic downgrade`, bo może usuną�
 Dopiero po odbiorze serwera i osobnej zgodzie. Tylko jedna centrala może obsługiwać daną sondę i wysyłać alarmy.
 
 1. Zatrzymaj starą centralę i wykonaj końcową kopię.
-2. Odtwórz ją do pustej bazy: `pg_restore --no-owner --no-acl --exit-on-error`.
+2. Odtwórz ją do pustej bazy: `pg_restore --no-owner --no-acl --exit-on-error --role=cctv_user`.
 3. Użyj dotychczasowego klucza Fernet. Usuń konta próbne.
 4. Sondy sparuj z nową centralą, bo zmienia się adres i urząd certyfikatów.
 5. Sprawdź wersję schematu, liczbę kamer, świeże pomiary, podgląd i odbiór alarmu. Telefony mogą wymagać ponownego

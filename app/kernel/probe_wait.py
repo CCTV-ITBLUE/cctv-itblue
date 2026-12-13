@@ -40,9 +40,11 @@ class ProbeWaits:
         preview, control = self.rings.get(probe_id, (0, 0))
         return f"{self.epoch}:{preview}:{control}"
 
-    def ring(self, probe_id, kind):
+    def ring(self, probe_id, *kinds):
         with self.lock:
-            self.rings.setdefault(probe_id, [0, 0])[kind] += 1
+            rings = self.rings.setdefault(probe_id, [0, 0])
+            for kind in kinds:
+                rings[kind] += 1
             waiter = self.waiting.get(probe_id)
         self.release(waiter)
 
@@ -122,10 +124,11 @@ def watch_commits(sessions, waits):
 
     @event.listens_for(sessions, "after_commit")
     def ring(session):
-        for probe_id in session.info.pop("ring_probes", ()):
-            waits.ring(probe_id, CONTROL)
-        for probe_id in session.info.pop("ring_previews", ()):
-            waits.ring(probe_id, PREVIEW)
+        probes = session.info.pop("ring_probes", set())
+        previews = session.info.pop("ring_previews", set())
+        for probe_id in probes | previews:  # together, so one answer carries both
+            kinds = [CONTROL] * (probe_id in probes) + [PREVIEW] * (probe_id in previews)
+            waits.ring(probe_id, *kinds)
 
     @event.listens_for(sessions, "after_rollback")
     def forget(session):

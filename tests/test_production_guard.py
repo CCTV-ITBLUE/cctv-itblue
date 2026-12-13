@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.kernel.config import AppEnvironment, Settings
 from app.kernel.contracts import Context
-from app.kernel.models import AuditEvent, KernelEvent, Operator
+from app.kernel.models import AuditEvent, KernelEvent
 from app.kernel.runtime import consume
 from app.main import create_app
 from app.modules.notifications.service import dispatch
@@ -78,6 +78,11 @@ def test_development_copy_is_labelled(env):
         assert client.get("/manifest.webmanifest").json()["short_name"] == "TEST IT-BLUE"
 
 
+def test_database_address_cannot_be_moved_by_a_parameter():
+    with pytest.raises(ValidationError):
+        settings(database_url=SAFE["database_url"] + "?host=192.0.2.5")
+
+
 # ---------------------------------------------------------------- failed logins
 def attempt(env, name="operator", password="wrong"):
     body = {"username": name, "password": password}
@@ -110,10 +115,20 @@ def test_series_of_failures_warns_once_an_hour(env):
     }  # fmt: skip
     with env.sessions() as db:
         db.scalar(select(KernelEvent)).occurred_at -= timedelta(minutes=61)
-        db.scalar(select(Operator)).locked_until = None
         db.commit()
     attempt(env)
     assert len(recorded(env)[1]) == 2
+
+
+def test_lock_does_not_reveal_accounts_or_reach_other_devices(env):
+    answers = {}
+    for name in ("operator", "nobody"):
+        answers[name] = [attempt(env, name) for _ in range(6)]
+    assert answers["operator"] == answers["nobody"] == [401] * 5 + [429]
+    good = {"username": "operator", "password": "test-passphrase-long"}
+    assert env.client.post("/api/v1/auth/login", json=good).status_code == 429
+    other = TestClient(env.app, client=("192.0.2.9", 5000))
+    assert other.post("/api/v1/auth/login", json=good).status_code == 200
 
 
 def test_slow_guessing_is_noticed_too(env):

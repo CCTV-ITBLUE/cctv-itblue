@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from app.kernel.models import Device, Location, OperatorSession, TestLog, utc_now
+from app.kernel.models import AuditEvent, Device, Location, OperatorSession, TestLog, utc_now
 from app.modules.reports.models import DailyStat
 from app.modules.reports.service import compute_sla
 
@@ -55,6 +55,8 @@ def retain(db, settings, now=None):
         delete(TestLog).where(TestLog.tested_at < now - timedelta(days=settings.raw_retention_days))
     ).rowcount
     db.execute(delete(OperatorSession).where(OperatorSession.expires_at < now))
+    old = AuditEvent.occurred_at < now - timedelta(days=90)
+    db.execute(delete(AuditEvent).where(AuditEvent.action == "login_failed", old))
     # Receipt IDs, compact observations, policies, maintenance and incidents are never pruned.
     return count
 

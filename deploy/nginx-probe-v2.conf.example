@@ -1,14 +1,15 @@
-# Include within http {}. Replace sample hostnames and certificate paths.
+# Include within http {}. Replace sample hostnames. 10.66.0.1 is the server inside the probe
+# tunnel: never listen on every address here.
 # Endpoint-specific gateway headers are overwritten. Keep this upstream on loopback.
 limit_req_zone $binary_remote_addr zone=itblue_pairing:10m rate=2r/s;
 
 server {
-    listen 443 ssl;
+    listen 10.66.0.1:443 ssl;
     server_name pair.example.invalid;
     ssl_protocols TLSv1.3;
     ssl_early_data off;
-    ssl_certificate /etc/itblue/tls/pair-chain.pem;
-    ssl_certificate_key /etc/itblue/tls/pair-key.pem;
+    ssl_certificate /etc/itblue/tls/gateway.pem;
+    ssl_certificate_key /etc/itblue/tls/gateway.key;
     if ($ssl_server_name != $host) { return 421; }
     client_max_body_size 16k;
 
@@ -27,17 +28,20 @@ server {
 }
 
 server {
-    listen 443 ssl;
+    listen 10.66.0.1:443 ssl;
     server_name probes.example.invalid;
     ssl_protocols TLSv1.3;
     ssl_early_data off;
-    ssl_certificate /etc/itblue/tls/probes-chain.pem;
-    ssl_certificate_key /etc/itblue/tls/probes-key.pem;
+    ssl_certificate /etc/itblue/tls/gateway.pem;
+    ssl_certificate_key /etc/itblue/tls/gateway.key;
     ssl_client_certificate /etc/itblue/tls/probe-client-ca.pem;
     ssl_verify_client on;
     ssl_verify_depth 1;
     if ($ssl_server_name != $host) { return 421; }
     client_max_body_size 1m;
+    # Camera frames stay in memory, never in temporary files.
+    client_body_buffer_size 1m;
+    proxy_buffering off;
 
     location /api/v2/probes/ {
         include /etc/itblue/nginx/probe-gateway-secret.conf;
