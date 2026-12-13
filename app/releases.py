@@ -27,6 +27,10 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.0.1",
+        changes=("Naprawione „Wykryj połączenie” przy dodawaniu kamery.",),
+    ),
+    Release(
         version="1.0.0",
         changes=(
             "Monitoring kamer przez sondy z certyfikatami: ping, port, logowanie i obraz, "

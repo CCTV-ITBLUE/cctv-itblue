@@ -1,8 +1,8 @@
 # Zmiany
 
-## Poprawka 13.12.2026
+## 1.0.1 (agent bez zmian, 1.0.0)
 
-- „Znajdź połączenia" przy dodawaniu kamery działa także na Pythonie 3.12 serwera (kończyło się błędem 500).
+- „Wykryj połączenie" przy dodawaniu kamery działa także na Pythonie 3.12 serwera (kończyło się błędem 500).
 
 ## Przed pierwszym uruchomieniem — po niezależnej kontroli
 
