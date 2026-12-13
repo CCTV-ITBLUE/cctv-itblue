@@ -98,9 +98,14 @@ Serwer ma publiczny adres, dlatego brama i panel słuchają tylko na adresach pr
 | Internet | Tylko SSH i port UDP WireGuard |
 
 Tailscale domyślnie omija zaporę serwera. Uruchom je z `--netfilter-mode=off`, żeby decydowały reguły ufw.
-Reguły wiążą port z interfejsem. Nie używaj ogólnego `ufw allow 443`, bo otworzyłoby panel sondom i internetowi.
+Regułę SSH dodaj przed `ufw enable`, inaczej odetniesz sobie dostęp. Reguły wiążą port z interfejsem. Nie używaj ogólnego `ufw allow 443`, bo otworzyłoby panel sondom i internetowi.
 
 ```sh
+sudo ufw default deny incoming
+sudo ufw default deny routed
+sudo ufw allow PORT_SSH/tcp
+sudo ufw allow 51820/udp
+sudo ufw enable
 sudo ufw allow in on wg0 to 10.66.0.1 port 443 proto tcp
 sudo ufw allow in on tailscale0 to any port 443 proto tcp
 sudo install -d /etc/systemd/system/nginx.service.d

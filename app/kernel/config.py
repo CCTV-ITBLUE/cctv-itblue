@@ -111,7 +111,9 @@ class Settings(BaseSettings):
             raise ValueError("Produkcja wymaga COOKIE_SECURE=true i SQL_ECHO=false")
         if not self.public_base_url:
             raise ValueError("Produkcja wymaga PUBLIC_BASE_URL z adresem HTTPS panelu")
-        if url.host not in LOOPBACK or {"host", "hostaddr", "service"} & set(url.query):
+        if url.host not in LOOPBACK or {"host", "hostaddr", "service", "dbname", "port"} & set(
+            url.query
+        ):
             raise ValueError("Produkcja wymaga bazy na tym samym serwerze (127.0.0.1)")
         if len(url.password or "") < 16 or url.password == "CHANGE_ME":
             raise ValueError("Produkcja wymaga hasła bazy o długości co najmniej 16 znaków")

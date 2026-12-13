@@ -1,6 +1,7 @@
 """Authenticated operator API. All mutations require a per-session CSRF token."""
 
 import secrets
+import threading
 import uuid
 from datetime import timedelta
 
@@ -44,6 +45,8 @@ from app.kernel.security import cipher, digest, require_operator, verify_passwor
 from app.kernel.services import audit, check_stale_probes, revise_policy
 
 router = APIRouter(prefix="/api/v1")
+LOGIN_WINDOW = timedelta(minutes=5)
+login_lock = threading.Lock()
 
 
 def get_item(db, model, id, lock=False):
@@ -110,24 +113,28 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
     address = request.client.host if request.client else "local"
     pair = (address, body.username)
     attempts = request.app.state.login_attempts
-    if len(attempts) > 5000:
-        attempts.clear()
-    for key in (address, pair):
-        attempts[key] = [t for t in attempts.get(key, []) if t > now - timedelta(minutes=5)]
-    if len(attempts[address]) >= 20:
-        raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
-    attempts[address].append(now)
+    with login_lock:
+        for key in [k for k, t in attempts.items() if t[-1] <= now - LOGIN_WINDOW]:
+            del attempts[key]
+        recent = [t for t in attempts.get(address, []) if t > now - LOGIN_WINDOW]
+        if len(recent) >= 20:
+            raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
+        attempts[address] = [*recent, now]
+        tried = [t for t in attempts.get(pair, []) if t > now - LOGIN_WINDOW]
+        blocked = len(tried) >= 5
+        if not blocked:  # counted before the slow check, so parallel guesses count too
+            attempts[pair] = [*tried, now]
     user = db.scalar(select(Operator).where(Operator.username == body.username))
-    if len(attempts[pair]) >= 5:
+    if blocked:
         login_failed(db, user, address, now)
         raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
     known = user is not None and user.active
     stored = user.password_hash if known else request.app.state.dummy_hash
-    attempts[pair].append(now)  # before the slow check, so parallel guesses count too
     if not verify_password(body.password.get_secret_value(), stored) or not known:
         login_failed(db, user, address, now)
         raise HTTPException(401, "Nieprawidłowy login lub hasło")
-    attempts.pop(pair, None)
+    with login_lock:
+        attempts.pop(pair, None)
     token = secrets.token_urlsafe(32)
     session = OperatorSession(
         token_hash=digest(token),
