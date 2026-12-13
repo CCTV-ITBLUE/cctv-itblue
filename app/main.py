@@ -23,6 +23,7 @@ from app.kernel.config import LOOPBACK, AppEnvironment, get_settings
 from app.kernel.database import make_engine, make_sessions
 from app.kernel.health import operational_health
 from app.kernel.probe_discovery import Discovery
+from app.kernel.probe_screen import ProbeScreens
 from app.kernel.probe_wait import ProbeWaits, watch_commits
 from app.kernel.registry import Registry
 from app.kernel.security import hash_password, require_operator
@@ -43,6 +44,7 @@ def create_app(settings=None, engine=None):
     app.state.sessions = make_sessions(app.state.engine)
     app.state.probe_waits = ProbeWaits()
     watch_commits(app.state.sessions, app.state.probe_waits)
+    app.state.probe_screens = ProbeScreens(app.state.probe_waits)
     app.state.login_attempts = {}
     app.state.probe_discovery = Discovery()
     app.state.dummy_hash = hash_password("dummy-password-never-used-for-login")

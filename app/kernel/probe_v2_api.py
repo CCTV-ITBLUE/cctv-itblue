@@ -15,6 +15,7 @@ from app.kernel import camera_preview, probes, recorders
 from app.kernel.database import get_db
 from app.kernel.models import Probe, ProbeInvitation, ProbeStatus, utc_now
 from app.kernel.probe_enrollment import PEM, issue_certificate
+from app.kernel.probe_screen import ScreenPicture
 from app.kernel.schemas import (
     ApiModel,
     CommandAck,
@@ -190,6 +191,11 @@ def waiting_probe(probe=Depends(require_certificate), db=Depends(get_db)):
 @router.post("/wait")
 async def wait(body: WaitRequest, request: Request, probe_id=Depends(waiting_probe)):
     return await request.app.state.probe_waits.wait(probe_id, body.cursor)
+
+
+@router.post("/screen")
+def show_screen(body: ScreenPicture, request: Request, probe_id=Depends(waiting_probe)):
+    return {"watched": request.app.state.probe_screens.put(probe_id, body.lines)}
 
 
 # Operator-initiated camera work needs an assigned location, not running monitoring:

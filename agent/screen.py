@@ -643,6 +643,21 @@ def _event(event):
     )
 
 
+def picture(snap, host, now, width=160, height=45):
+    """The same main view for the panel: lines of [text, style], without the key hints."""
+    lines = build(snap, host, now, width, height) + [[], row((system_line(snap, host, now), "dim"))]
+    out = []
+    for segments in lines:
+        left, cells = width, []
+        for text, style in segments:
+            text = clean(text)[:left]
+            left -= len(text)
+            if text:
+                cells.append([text, style])
+        out.append(cells)
+    return out
+
+
 def footer(view, kiosk):
     keys = "  ".join(f"{i + 1} {VIEW_NAMES[v]}" for i, v in enumerate(VIEWS))
     return f" {keys}  c test połączeń" + ("" if kiosk else "  q wyjście")

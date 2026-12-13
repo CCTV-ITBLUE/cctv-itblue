@@ -3,6 +3,7 @@
 import base64
 import collections
 import hashlib
+import ipaddress
 import logging
 import math
 import os
@@ -27,8 +28,33 @@ from agent.onvif import OnvifError, read_parameters
 from agent.queue import State
 from agent.quick import QuickChecks
 from agent.recorder import inspect_recorder
+from agent.screen import default_route
 
 log = logging.getLogger("cctv.probe")
+
+
+def local_address(family, target):
+    """Address of the interface used to reach the target; connecting UDP sends nothing."""
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.connect(target)
+        return sock.getsockname()[0].split("%")[0]
+
+
+def lan_address(url):
+    """The probe's address in the customer's network, not inside a tunnel to the central."""
+    try:
+        target = urlsplit(url)
+        if not target.hostname:
+            return None
+        found = socket.getaddrinfo(target.hostname, target.port or 443)[0]
+        address = local_address(found[0], found[4])
+        route = default_route()
+        if route and not ipaddress.ip_address(address).is_loopback:
+            address = local_address(socket.AF_INET, (route[1], 9))
+        return address
+    except (OSError, ValueError):  # Informational: never block a heartbeat.
+        return None
+
 
 # Wire protocol of this agent; the central stores both so a mixed fleet stays understandable.
 PROTOCOL = 3
@@ -333,15 +359,7 @@ class Probe:
         return any(r[1] == "test_pending" for r in self.state.unacknowledged())
 
     def lan_ip(self):
-        """Address of the interface used to reach the central; connecting UDP sends nothing."""
-        try:
-            target = urlsplit(self.cfg["server_url"])
-            address = socket.getaddrinfo(target.hostname, target.port or 443)[0]
-            with socket.socket(address[0], socket.SOCK_DGRAM) as sock:
-                sock.connect(address[4])
-                return sock.getsockname()[0].split("%")[0]
-        except (OSError, KeyError, ValueError):  # Informational: never block a heartbeat.
-            return None
+        return lan_address(self.cfg.get("server_url", ""))
 
     def save_usage(self):
         if not self.clock_ok:

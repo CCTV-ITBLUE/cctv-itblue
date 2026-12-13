@@ -5,6 +5,7 @@ import threading
 import uuid
 from datetime import timedelta
 
+from cryptography import x509
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 
@@ -26,6 +27,7 @@ from app.kernel.models import (
     Probe,
     ProbeAssignmentPeriod,
     ProbeCommand,
+    ProbeInvitation,
     ProbeOutage,
     ProbeStatus,
     Recorder,
@@ -711,9 +713,30 @@ def probe_diagnostics(id: uuid.UUID, user=Depends(require_operator), db=Depends(
         .order_by(ProbeOutage.started_at.desc())
         .limit(10)
     )
+    pem = db.scalar(select(ProbeInvitation.certificate_pem).where(ProbeInvitation.probe_id == id))
+    until = x509.load_pem_x509_certificate(pem.encode()).not_valid_after_utc if pem else None
     return {
+        "certificate_until": until,
         "cameras": cameras,
         "outages": [public(x, "started_at", "ended_at") for x in outages],
+    }
+
+
+@router.get("/probes/{id}/screen")
+def probe_screen(
+    id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    """The probe's own screen. Asking keeps it coming for a few more seconds."""
+    probe = get_item(db, Probe, id)
+    if probe.archived_at:
+        raise HTTPException(409, "Obiekt jest zarchiwizowany")
+    link = (probe.system_health or {}).get("link") or {}
+    supported = "screen" in link.get("capabilities", [])
+    picture = request.app.state.probe_screens.look(probe.id) if supported else None
+    return {
+        "supported": supported,
+        "received_at": picture and picture["received_at"],
+        "lines": picture["lines"] if picture else [],
     }
 
 

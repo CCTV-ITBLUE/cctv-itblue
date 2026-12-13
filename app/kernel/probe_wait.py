@@ -34,6 +34,7 @@ class ProbeWaits:
         self.lock = threading.Lock()
         self.epoch = secrets.token_hex(8)
         self.rings: dict[uuid.UUID, list[int]] = {}
+        self.screens: set[uuid.UUID] = set()  # asked to show its screen; told once
         self.waiting: dict[uuid.UUID, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 
     def cursor(self, probe_id):
@@ -45,6 +46,12 @@ class ProbeWaits:
             rings = self.rings.setdefault(probe_id, [0, 0])
             for kind in kinds:
                 rings[kind] += 1
+            waiter = self.waiting.get(probe_id)
+        self.release(waiter)
+
+    def ask_screen(self, probe_id):
+        with self.lock:
+            self.screens.add(probe_id)
             waiter = self.waiting.get(probe_id)
         self.release(waiter)
 
@@ -61,13 +68,13 @@ class ProbeWaits:
         """What rang since the cursor; an unknown cursor (restart) means: check everything."""
         with self.lock:
             rings = self.rings.get(probe_id, (0, 0))
-            cursor = self.cursor(probe_id)
+            answer = {"cursor": self.cursor(probe_id), "screen": probe_id in self.screens}
+            self.screens.discard(probe_id)
         epoch, _, counters = (seen or "").partition(":")
         if epoch != self.epoch:
-            return {"cursor": cursor, "preview": True, "control": True}
+            return answer | {"preview": True, "control": True}
         preview, control = (int(x) for x in counters.split(":"))
-        return {
-            "cursor": cursor,
+        return answer | {
             "preview": preview != rings[PREVIEW],
             "control": control != rings[CONTROL],
         }
@@ -81,7 +88,7 @@ class ProbeWaits:
         try:
             # Registered first, then compared, so a ring in between cannot be missed.
             result = self.answer(probe_id, seen)
-            if not result["preview"] and not result["control"]:
+            if not any(result[key] for key in ("preview", "control", "screen")):
                 try:
                     await asyncio.wait_for(entry[1].wait(), HOLD_S if hold is None else hold)
                 except TimeoutError:

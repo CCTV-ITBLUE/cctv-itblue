@@ -27,11 +27,22 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from agent import __version__, usage
+from agent import screen as own_screen
 from agent import status as panel_status
-from agent.main import HEARTBEAT_S, KEEPALIVE, Probe, backoff, identity, parse_time, utcnow
+from agent.main import (
+    HEARTBEAT_S,
+    KEEPALIVE,
+    Probe,
+    backoff,
+    identity,
+    lan_address,
+    parse_time,
+    utcnow,
+)
 from agent.state_lock import DirectoryLock
 
 PEM = serialization.Encoding.PEM
+SCREEN_EVERY_S = 3
 log = logging.getLogger("cctv.probe")
 
 
@@ -257,6 +268,7 @@ class CertificateProbe(Probe):
         self.assignment_state = "unassigned"
         self.cycling = False
         self.control_rang = False
+        self.screen_thread = None
         self.tasks_version = self.next_version = None
         self.wait_wake = threading.Event()
         self.client_lock = threading.Lock()
@@ -303,7 +315,50 @@ class CertificateProbe(Probe):
         if answer["control"]:
             self.control_rang = True
             self.heartbeat_ready.set()
+        if answer.get("screen"):  # An older central does not know this.
+            self.show_screen()
         return str(answer["cursor"])
+
+    def link_report(self):
+        report = super().link_report()
+        if status_directory(self.cfg).is_dir():
+            report["capabilities"].append("screen")
+        return report
+
+    def show_screen(self):
+        """An operator opened this probe's screen in the panel."""
+        if self.screen_thread is None or not self.screen_thread.is_alive():
+            self.screen_thread = threading.Thread(
+                target=self.send_screen, name="screen-sender", daemon=True
+            )
+            self.screen_thread.start()
+
+    def send_screen(self):
+        """Send the screen every few seconds until the central says that nobody is watching."""
+        path = status_directory(self.cfg) / "status.json"
+        device = own_screen.Host()
+        own_screen.safe_read(device)  # The processor load needs two samples.
+        sending = None
+        try:
+            sending = self.stream_client()  # Its own connection, counted as preview.
+            while not self.closing():
+                lines = own_screen.picture(
+                    own_screen.load_snapshot(path), own_screen.safe_read(device), utcnow()
+                )
+                try:
+                    response = sending.post("screen", json={"lines": lines}, timeout=8)
+                finally:
+                    usage.settle(sending, usage.PREVIEW)
+                if response.status_code in {401, 403, 409}:
+                    self.heartbeat_ready.set()  # The heartbeat judges access, not this.
+                response.raise_for_status()
+                if not response.json()["watched"] or self.stop.wait(SCREEN_EVERY_S):
+                    return
+        except Exception as exc:  # The central asks again while somebody is watching.
+            log.debug("Ekran niewysłany (%s).", type(exc).__name__)
+        finally:
+            if sending is not None:
+                sending.close()
 
     def wait_loop(self):
         waiting = certificate = cursor = None
@@ -574,21 +629,13 @@ class CertificateProbe(Probe):
                 self.cycling = False
 
 
-def lan_address(url):
-    """Address of the interface used to reach the central; connecting UDP sends nothing."""
-    try:
-        target = urlsplit(url)
-        address = socket.getaddrinfo(target.hostname, target.port or 443)[0]
-        with socket.socket(address[0], socket.SOCK_DGRAM) as sock:
-            sock.connect(address[4])
-            return sock.getsockname()[0].split("%")[0]
-    except (OSError, ValueError):
-        return None
+def status_directory(cfg):
+    return Path(cfg.get("status_dir", "/run/cctv-probe-v2"))
 
 
 def start_status(cfg, enrollment):
     """Publish the panel snapshot when the runtime directory exists (systemd creates it)."""
-    directory = Path(cfg.get("status_dir", "/run/cctv-probe-v2"))
+    directory = status_directory(cfg)
     if not directory.is_dir():
         return None
     logging.getLogger().addHandler(panel_status.EventHandler(level=logging.INFO))
