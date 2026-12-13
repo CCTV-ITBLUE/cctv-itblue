@@ -1,5 +1,9 @@
 # Zmiany
 
+## Poprawka 13.12.2026
+
+- „Znajdź połączenia" przy dodawaniu kamery działa także na Pythonie 3.12 serwera (kończyło się błędem 500).
+
 ## Przed pierwszym uruchomieniem — po niezależnej kontroli
 
 - Blokada logowania dotyczy konta i urządzenia. Nie zdradza, które konta istnieją, i nie blokuje innych urządzeń.

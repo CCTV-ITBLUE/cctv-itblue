@@ -20,7 +20,7 @@ from agent.image_limits import MAX_JPEG_BASE64, MAX_JPEG_BYTES
 from app.kernel.database import get_db
 from app.kernel.models import Device, Location, Operator, Probe, ProbeStatus
 from app.kernel.probe_wait import PREVIEW, ProbeWaits
-from app.kernel.schemas import ApiModel, CameraConnection, valid_ip
+from app.kernel.schemas import ApiModel, CameraConnection, valid_ip, valid_rtsp_path
 from app.kernel.security import cipher, require_operator
 
 router = APIRouter(prefix="/api/v1")
@@ -49,7 +49,7 @@ class DiscoveryRequest(ApiModel):
     onvif_port: int = Field(default=80, ge=1, le=65535)
     onvif_tls: bool = False
     _ip = field_validator("ip_address")(valid_ip)
-    _path = field_validator("rtsp_path")(CameraConnection.valid_path)
+    _path = field_validator("rtsp_path")(valid_rtsp_path)
 
 
 class DetectedConnection(ApiModel):
@@ -61,10 +61,7 @@ class DetectedConnection(ApiModel):
     requires_login: bool | None = None
     suggested_kind: Literal["recorder"] | None = None
 
-    @field_validator("path")
-    @classmethod
-    def valid_path(cls, value):
-        return CameraConnection.valid_path(value) if value is not None else None
+    _path = field_validator("path")(valid_rtsp_path)
 
 
 class LiveOptions(ApiModel):

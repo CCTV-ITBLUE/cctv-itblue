@@ -62,8 +62,16 @@ def outcome(site, job):
 
 
 def discover(site):
-    body = {"location_id": site.location, "ip_address": "192.0.2.10"}
+    # Every field the panel sends, so its validators run too.
+    body = {"location_id": site.location, "ip_address": "192.0.2.10", "rtsp_port": 554}
+    body |= {"rtsp_path": "/", "onvif_port": 80, "onvif_tls": False}
     return site.client.post(f"{OPERATOR}/camera-previews/discover", json=body)
+
+
+def test_discovery_refuses_a_wrong_stream_path(site):
+    body = {"location_id": site.location, "ip_address": "192.0.2.10", "rtsp_path": "zla sciezka"}
+    answer = site.client.post(f"{OPERATOR}/camera-previews/discover", json=body)
+    assert answer.status_code == 422
 
 
 def camera(site):

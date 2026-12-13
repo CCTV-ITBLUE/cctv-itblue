@@ -41,6 +41,14 @@ def valid_ip(value):
         raise ValueError("Nieprawidłowy adres IP") from exc
 
 
+def valid_rtsp_path(value):
+    if value is None:
+        return None
+    if not value.startswith("/") or any(ord(c) < 33 for c in value) or "#" in value:
+        raise ValueError("Ścieżka RTSP musi zaczynać się / i nie może zawierać białych znaków")
+    return value
+
+
 class ApiModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
 
@@ -94,13 +102,7 @@ class CameraConnection(ApiModel):
     username: str | None = Field(default=None, max_length=100)
     password: SecretStr | None = None
     _ip = field_validator("ip_address")(valid_ip)
-
-    @field_validator("rtsp_path")
-    @classmethod
-    def valid_path(cls, value):
-        if not value.startswith("/") or any(ord(c) < 33 for c in value) or "#" in value:
-            raise ValueError("Ścieżka RTSP musi zaczynać się / i nie może zawierać białych znaków")
-        return value
+    _path = field_validator("rtsp_path")(valid_rtsp_path)
 
     @model_validator(mode="after")
     def apply_profile_path(self):
