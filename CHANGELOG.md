@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.1.0 (agent 1.1.0)
+
+- Zakładka Sondy: stan jednym zdaniem, problemy na górze, szczegóły zamiast okna Diagnostyka, czynności pod „Więcej".
+- Ekran sondy w panelu, wysyłany tylko podczas oglądania. Bez zapisu w bazie i bez nowych portów.
+- Sonda podaje adres z sieci lokalnej, a nie z tunelu do centrali.
+- Kolejność wdrożenia: centrala, potem sondy. Starsze sondy działają bez podglądu ekranu.
+
 ## 1.0.1 (agent bez zmian, 1.0.0)
 
 - „Wykryj połączenie" przy dodawaniu kamery działa także na Pythonie 3.12 serwera (kończyło się błędem 500).

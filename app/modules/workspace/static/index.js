@@ -180,7 +180,7 @@ function probeChecks(p,cameras){
         p.draining_at?'Sonda kończy pracę w tej lokalizacji.':p.location_id?'Kliknij Uruchom monitoring.':'Kliknij Przypisz.');
     const failed=cameras.filter(c=>c.hint).length,tested=cameras.filter(c=>c.last).length;
     if(!cameras.length)add('Kamery',p.activated_at?'warn':'none','Brak aktywnych kamer','Dodaj kamerę w tej lokalizacji albo ją włącz.');
-    else if(failed)add('Kamery','bad','Problem: '+failed+' z '+cameras.length,'Przyczyna i rada są przy kamerze poniżej.');
+    else if(failed)add('Kamery','bad','Problem: '+failed+' z '+cameras.length,'Przyczyna i rada są przy kamerze.');
     else add('Kamery',tested?'ok':'none','Działa '+tested+' z '+cameras.length+(tested<cameras.length?', reszta czeka na pierwszy test':''));
     if(h.queue_rejected)add('Wysyłka wyników','warn','Odrzucone: '+h.queue_rejected,'Powód odrzucenia jest na ekranie sondy. Nowe wyniki są wysyłane normalnie.');
     else if(h.queue_pending!=null)add('Wysyłka wyników',h.queue_full?'bad':h.queue_pending>20?'warn':'ok','Czeka '+h.queue_pending,h.queue_full?'Kolejka na sondzie jest pełna. Przywróć łączność.':'Wyniki są bezpieczne na sondzie i zostaną wysłane.');
@@ -197,20 +197,137 @@ function cameraCheck(c){
     return `<li>${c.last?badge(t.outcome):badge('unknown','Czeka na test')}<strong>${esc(c.name)}<small>${esc(c.ip_address)}</small></strong>
         <span>${c.last?stages+`<small>Test ${esc(agoText(t.tested_at))}${t.latency_ms==null?'':', '+Math.round(t.latency_ms)+' ms'}</small>`:'Jeszcze bez pomiaru'}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`;
 }
-async function showDiagnostics(id){
-    const [data,commands,probes]=await Promise.all([api(`/probes/${id}/diagnostics`),api(`/probes/${id}/commands`),api('/probes')]);
-    const p=probes.find(x=>x.id===id);
-    if(!p)throw new Error('Tej sondy nie ma już w centrali.');
-    const online=p.status==='online'&&!p.token_revoked;
-    const checks=probeChecks(p,data.cameras);
-    const cameras=[...data.cameras].sort((a,b)=>Boolean(b.hint)-Boolean(a.hint));
-    const waiting=commands.filter(c=>['pending','delivered'].includes(c.status)).length;
+// --- Zakładka Sondy: jedno zdanie o stanie, a po otwarciu Stan albo Ekran sondy.
+const probeUi={open:undefined,view:'state',adding:false,diagnostics:null,diagnosticsError:'',screen:null,screenError:'',expanded:new Set()};
+const probeOnline=p=>p.status==='online'&&!p.token_revoked;
+const probeFaults=['offline','auth_error','stream_error'];
+// Ta sama lista kontrolna bez dodatkowego zapytania, więc zwinięte sondy też mają swoje zdanie.
+const probeCameras=p=>state.devices.filter(d=>p.location_id&&d.location_id===p.location_id&&d.is_active)
+    .map(d=>({last:d.last_tested_at,hint:probeFaults.includes(d.status)}));
+function probeSummary(p){
+    const checks=probeChecks(p,probeCameras(p));
+    const worst=checks.find(c=>c.level==='bad')||checks.find(c=>c.level==='warn');
+    const contact=p.last_seen_at?'Ostatni kontakt '+ago(p.last_seen_at):'Jeszcze się nie zgłosiła';
+    if(!worst)return {rank:2,level:'ok',word:'Działa',text:'Wszystko działa. '+contact};
+    const rank=worst.level==='bad'?0:1;
+    if(worst.name==='Centrala')return {rank,level:'bad',word:'Brak łączności',text:'Sonda nie odpowiada. '+contact+'. '+esc(worst.hint)};
+    if(worst.name==='Kamery'&&!rank)return {rank,level:'bad',word:'Problem',text:esc(`Kamery z problemem: ${worst.value.replace('Problem: ','')}. Przyczyna jest w szczegółach.`)};
+    return {rank,level:worst.level,word:rank?'Uwaga':'Problem',text:esc(worst.name+': '+worst.value+'. '+worst.hint)};
+}
+const openProbe=()=>{
+    const id=probeUi.open===undefined&&state.probes.length===1?state.probes[0].id:probeUi.open;
+    return state.probes.find(p=>p.id===id);
+};
+const probeScreenSupported=p=>(p.system_health?.link?.capabilities||[]).includes('screen');
+async function loadProbeDetails(){
+    const p=openProbe();
+    if(!p){probeUi.diagnostics=null;return;}
+    try{
+        const data=await api(`/probes/${p.id}/diagnostics`);
+        probeUi.diagnostics={id:p.id,...data};probeUi.diagnosticsError='';
+    }catch(error){probeUi.diagnosticsError=error.message;}
+}
+// Rozwinięte sekcje przetrwają odświeżenie strony co 15 s.
+const fold=(key,title,html)=>`<details class="probe-fold" data-fold="${esc(key)}" ${probeUi.expanded.has(key)?'open':''}><summary>${esc(title)}</summary>${html}</details>`;
+document.addEventListener('toggle',e=>{
+    const key=e.target.dataset?.fold;
+    if(key)probeUi.expanded[e.target.open?'add':'delete'](key);
+},true);
+function probeMenu(p,drained){
+    const safe=[
+        p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
+        button('Zużycie internetu','probe-usage',p.id),
+        button('Historia poleceń','commands',p.id),
+        !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',
+    ].join('');
+    const risky=[
+        !p.token_revoked&&p.activated_at&&!p.draining_at?button('Wstrzymaj monitoring','drain-probe-v2',p.id):'',
+        p.token_revoked?'':button('Unieważnij certyfikat','revoke-probe-v2',p.id,'danger'),
+        button('Usuń sondę','archive-probe',p.id,'danger'),
+    ].join('');
+    return fold('menu:'+p.id,'Więcej',`<div class="actions">${safe}</div><div class="actions probe-risky">${risky}</div>`);
+}
+function probeState(p){
+    const data=probeUi.diagnostics?.id===p.id?probeUi.diagnostics:null;
+    const h=p.system_health||{},link=h.link||{},u=usageOf(p.id);
+    const list=data?data.cameras:probeCameras(p);
+    const checks=probeChecks(p,list);
+    if(data?.certificate_until&&!p.token_revoked){
+        const days=Math.floor((Date.parse(data.certificate_until)-Date.now())/86400000);
+        checks.push({name:'Certyfikat',level:days<0?'bad':days<14?'warn':'ok',value:days<0?'Wygasł':`Ważny jeszcze ${days} dni`,hint:days<14?'Odnawia się sam 30 dni przed końcem. Sprawdź łączność sondy.':''});
+    }
+    const good=list.filter(c=>c.last&&!c.hint).length;
+    const tile=(label,value,foot)=>`<div class="stat"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
     const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
-    modal('Diagnostyka: '+p.name,`<p class="subtle">${online?'Dane z ostatniego kontaktu sondy.':'Sonda nie odpowiada. Poniżej są ostatnie znane dane.'} Agent ${esc(p.software_version||'—')}${waiting?' · Polecenia w toku: '+waiting:''}</p>
-        <ul class="checks">${checks.map(c=>`<li><span class="badge ${checkLevels[c.level][1]}">${checkLevels[c.level][0]}</span><strong>${esc(c.name)}</strong><span>${esc(c.value)}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`).join('')}</ul>
-        <h3>Kamery</h3>${cameras.length?`<ul class="checks">${cameras.map(cameraCheck).join('')}</ul>`:'<p>Brak aktywnych kamer.</p>'}
-        <h3>Przerwy w łączności sondy</h3>${data.outages.length?table(['Początek','Koniec','Czas trwania'],data.outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p>Nie zapisano żadnej przerwy.</p>'}
-        <div class="modal-actions">${p.activated_at&&!p.draining_at&&online?button('Testuj teraz','run-tests',p.id):''}${button('Odśwież','probe-diagnostics',p.id,'primary')}</div>`);
+    const outages=data?.outages||[];
+    const cameras=[...(data?.cameras||[])].sort((a,b)=>Boolean(b.hint)-Boolean(a.hint));
+    return `${probeOnline(p)?'':'<p class="note warn">Sonda nie odpowiada. Poniżej są ostatnie znane dane.</p>'}
+        ${probeUi.diagnosticsError?`<p class="note warn">Nie udało się odczytać szczegółów: ${esc(probeUi.diagnosticsError)}</p>`:''}
+        <div class="stats">
+            ${tile('Kamery',`${good} z ${list.length}`,list.length?'działa prawidłowo':'brak aktywnych kamer')}
+            ${tile('Opóźnienie łącza',link.rtt_ms==null?'—':Math.round(link.rtt_ms)+' ms','między sondą a centralą')}
+            ${tile('Temperatura',h.cpu_temp_c==null?'—':Math.round(h.cpu_temp_c)+' °C','procesor sondy')}
+            ${tile('Internet dziś',u?.days.length?bytesText(internetBytes(u.today)||0):'—','dane wymienione z centralą')}
+        </div>
+        <h3>Kamery</h3>${!data?'<p class="muted">Wczytywanie…</p>':cameras.length?`<ul class="checks">${cameras.map(cameraCheck).join('')}</ul>`:'<p class="muted">Brak aktywnych kamer.</p>'}
+        <p class="facts-line">Następny test kamery: ${probeOnline(p)?nextCameraTest(p):'—'}</p>
+        <h3>Sprawdzenie sondy</h3><ul class="checks">${checks.map(c=>`<li><span class="badge ${checkLevels[c.level][1]}">${checkLevels[c.level][0]}</span><strong>${esc(c.name)}</strong><span>${esc(c.value)}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`).join('')}</ul>
+        ${fold('outages:'+p.id,`Przerwy w łączności (${outages.length})`,outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p>Nie zapisano żadnej przerwy.</p>')}
+        ${fold('technical:'+p.id,'Dane techniczne',`<div class="facts"><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja programu</span>${esc(p.software_version||'—')}</p><p><span>Odrzucone wyniki</span>${esc(h.queue_rejected??'—')}</p></div>${usageLine(p.id)}`)}`;
+}
+const screenStyles=new Set(['dim','ok','warn','bad','title','head']);
+function probeScreen(p){
+    if(!probeScreenSupported(p))return `<p class="note">Podgląd ekranu działa od wersji sondy 1.1.0${p.software_version?`, ta ma ${esc(p.software_version)}`:''}.</p>`;
+    const shown=probeUi.screen?.id===p.id?probeUi.screen:null;
+    const status=probeUi.screenError?'Nie udało się odczytać ekranu: '+esc(probeUi.screenError)
+        :!shown?'Łączenie z sondą…'
+        :!shown.lines.length?(probeOnline(p)?'Czekam na obraz z sondy…':'Sonda nie odpowiada, a centrala nie ma zapisanego obrazu.')
+        :secondsAgo(shown.received_at)>15?`<strong class="red">Obraz nieaktualny</strong>, stan z ${esc(fmt(shown.received_at))}`
+        :'Na żywo, odświeżono '+ago(shown.received_at);
+    const lines=(shown?.lines||[]).map(line=>line.map(([text,style])=>`<span class="${screenStyles.has(style)?'screen-'+style:''}">${esc(text)}</span>`).join('')).join('\n');
+    return `<p class="facts-line" role="status">${status}</p>${lines?`<pre class="probe-screen" tabindex="0" aria-label="Ekran sondy ${esc(p.name)}">${lines}</pre>`:''}`;
+}
+let screenLoading=false;
+async function pollProbeScreen(){
+    const p=page==='probes'&&$('#probe-screen')?openProbe():null;
+    if(!p||document.hidden||screenLoading||probeUi.view!=='screen'||!probeScreenSupported(p))return;
+    screenLoading=true;
+    try{probeUi.screen={id:p.id,...await api(`/probes/${p.id}/screen`)};probeUi.screenError='';}
+    catch(error){probeUi.screenError=error.message;}
+    finally{screenLoading=false;}
+    drawProbeScreen();
+}
+function drawProbeScreen(){
+    const host=$('#probe-screen'),p=openProbe();
+    // Zaznaczony tekst zostaje do skopiowania.
+    if(!host||!p||host.dataset.id!==p.id||(!getSelection().isCollapsed&&host.contains(getSelection().anchorNode)))return;
+    const old=$('.probe-screen',host),left=old?.scrollLeft||0,focused=old&&old===document.activeElement;
+    host.innerHTML=probeScreen(p);
+    const next=$('.probe-screen',host);
+    if(next){next.scrollLeft=left;if(focused)next.focus({preventScroll:true});}
+}
+function probeCard(p){
+    const drained=p.drained_at&&Date.now()-Date.parse(p.drained_at)<180000;
+    const summary=probeSummary(p),opened=openProbe()?.id===p.id;
+    const main=p.token_revoked?'':!p.location_id?button('Przypisz','assign-probe-v2',p.id,'primary')
+        :!p.activated_at?button('Uruchom monitoring','activate-probe',p.id,'primary')
+        :p.draining_at?(drained?button('Przypisz','assign-probe-v2',p.id,'primary'):'')
+        :probeOnline(p)?button('Testuj teraz','run-tests',p.id,'primary'):'';
+    const view=(id,label)=>`<button type="button" class="secondary" data-action="probe-view" data-id="${id}" aria-pressed="${probeUi.view===id}">${label}</button>`;
+    const body=opened?`<div class="probe-body"><div class="probe-views" role="group" aria-label="Widok sondy">${view('state','Stan')}${view('screen','Ekran sondy')}</div>
+        ${probeUi.view==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p)}${probeMenu(p,drained)}</div>`:'';
+    return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
+        <p>${esc(locationName(p.location_id))}</p><p class="probe-summary">${summary.text}</p></div>
+        <div class="actions">${main}<button type="button" class="secondary" data-action="probe-open" data-id="${esc(p.id)}" aria-expanded="${opened}">${opened?'Zwiń':'Szczegóły'}</button></div></div>${body}</article>`;
+}
+function probesPage(){
+    const info=state.probeEnrollment;
+    const waiting=(info?.discovered||[]).length+(info?.pending||[]).length;
+    const adding=info?.enabled&&(probeUi.adding||waiting||!state.probes.length);
+    const ranked=state.probes.map(p=>[probeSummary(p).rank,p]).sort((a,b)=>a[0]-b[0]||a[1].name.localeCompare(b[1].name,'pl')).map(x=>x[1]);
+    return (adding?'<div class="card-list enrollment">'+probeV2Enrollment()+'</div>':'')
+        +'<div class="section-title"><h2>Sondy w systemie</h2>'+button('Archiwum sond','probe-archive-history','','quiet')+'</div>'
+        +(ranked.length?'<div class="card-list">'+ranked.map(probeCard).join('')+'</div>':info?.enabled?'':empty('Rejestracja sond jest wyłączona','Skonfiguruj bramę sond w ustawieniach centrali.'));
 }
 async function waitForPreview(id, current){
     const deadline = Date.now()+75000;
@@ -705,29 +822,6 @@ function filterFoundProbes(value){
     none.hidden=found.some(probeMatches);
     if(found.length)none.textContent='Żadna znaleziona sonda nie pasuje do wyszukiwania.';
 }
-function probeV2Row(p){
-    const drained=p.drained_at&&Date.now()-Date.parse(p.drained_at)<180000;
-    const deployment=p.draining_at?(drained?'Kolejka opróżniona':'Oczekuje na potwierdzenie kolejki'):
-        p.activated_at?'Aktywna':p.location_id?'Przygotowana':'Nieprzypisana';
-    const health=p.system_health||{};
-    const actions=p.token_revoked?'':[
-        !p.activated_at||drained?button('Przypisz','assign-probe-v2',p.id):'',
-        p.location_id&&!p.activated_at?button('Uruchom monitoring','activate-probe',p.id,'primary'):'',
-        p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
-        p.activated_at&&!p.draining_at?button('Testuj teraz','run-tests',p.id):'',
-        button('Diagnostyka','probe-diagnostics',p.id),
-        button('Zużycie internetu','probe-usage',p.id),
-        button('Komendy','commands',p.id,'quiet'),
-        p.activated_at&&!p.draining_at?button('Wstrzymaj i opróżnij kolejkę','drain-probe-v2',p.id):'',
-        button('Unieważnij certyfikat','revoke-probe-v2',p.id,'quiet'),
-    ].join('');
-    return `<article class="row-card"><div><h3>${esc(p.name)} ${badge(p.status,p.token_revoked?'Certyfikat unieważniony':undefined)} ${badge('unknown',deployment)}</h3>
-        <div class="facts"><p><span>Lokalizacja</span>${esc(locationName(p.location_id))}</p><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja</span>${esc(p.software_version||'—')}</p></div>
-        ${probeContact(p)}
-        <p class="facts-line">Wyniki do wysłania: ${esc(health.queue_pending??'—')} · Odrzucone: ${esc(health.queue_rejected??'—')}${health.clock_ok===false?' · <span class="red">Zegar sondy jest rozregulowany</span>':''}${health.cycle_overdue?' · <span class="red">Cykl testów zbyt długi</span>':''}</p>
-        ${usageLine(p.id)}</div>
-        <div class="actions">${actions}${button('Usuń sondę','archive-probe',p.id,'quiet')}</div></article>`;
-}
 function edit(kind,id){const item=id?byId(kind,id):{};
 if(kind==='organizations')formDialog(id?'Edytuj klienta':'Nowy klient',field('Nazwa firmy','name',item.name,'text','',true)+field('E-mail kontaktowy','contact_email',item.contact_email,'email')+field('Telefon','contact_phone',item.contact_phone)+field('Docelowe SLA (%)','sla_uptime_target',item.sla_uptime_target??99.5,'number'),async b=>{b.sla_uptime_target=Number(b.sla_uptime_target);await api('/organizations'+(id?'/'+id:''),id?'PUT':'POST',b);await saved('Klient zapisany');});
 if(kind==='locations'){if(!state.organizations.length){toast('Najpierw dodaj klienta.');return edit('organizations');}formDialog(id?'Edytuj lokalizację':'Nowa lokalizacja',selectField('Klient','organization_id',state.organizations,item.organization_id)+field('Nazwa obiektu','name',item.name,'text','',true)+field('Adres','address',item.address)+field('Strefa czasowa','timezone_name',item.timezone_name||'Europe/Warsaw','text',id?'Klient i strefa są stałe, aby zachować historię raportów.':'Np. Europe/Warsaw',true)+field('Pełny test kamer co (sekundy)','scan_interval_s',item.scan_interval_s||300,'number','Pełny test: logowanie i obraz. Od 30 do 86400 sekund.',true)+field('Szybkie sprawdzanie kamer (sekundy)','quick_interval_s',item.quick_interval_s??10,'number','Czy kamera odpowiada w sieci. Od 5 do 300 sekund, 0 wyłącza. Nie zużywa internetu.',true),async b=>{b.scan_interval_s=Number(b.scan_interval_s);b.quick_interval_s=Number(b.quick_interval_s);await api('/locations'+(id?'/'+id:''),id?'PUT':'POST',b);await saved('Lokalizacja zapisana');});if(id){$('[name="organization_id"]').disabled=true;$('[name="timezone_name"]').readOnly=true;$('#edit-form').addEventListener('formdata',e=>e.formData.set('organization_id',item.organization_id));}}
@@ -1149,7 +1243,20 @@ if(name.startsWith('archive-')){const kind=mapping[name.split('-')[1]],item=byId
 if(name==='unfreeze')return confirmAction('Wznów testy kamery','Upewnij się, że dane logowania są poprawne. Ponowne dwa odrzucenia autoryzacji znów zawieszą testy.',()=>api(`/devices/${id}/unfreeze`,'POST'));
 if(name==='location-maintenance-plan')return formDialog('Zaplanuj serwis · '+locationName(id),field('Początek','starts_at','','datetime-local','Czas według strefy tej przeglądarki.',true)+field('Koniec','ends_at','','datetime-local','',true)+field('Powód','reason','','text','',true)+'<p class="note">Okno obejmuje wszystkie kamery w lokalizacji. Zaplanowane pomiary pokrywające się z serwisem są wyłączane z SLA.</p>',async b=>{b.starts_at=new Date(b.starts_at).toISOString();b.ends_at=new Date(b.ends_at).toISOString();await api(`/locations/${id}/maintenance`,'POST',b);await saved('Zaplanowano serwis lokalizacji');});
 if(name==='history'){const rows=await api(`/devices/${id}/history`);return modal('Historia: '+byId('devices',id).name,`<p class="subtle">Ostatnie 200 pomiarów; czas według strefy przeglądarki.</p>`+(rows.length?table(['Czas','Diagnoza','Ping','TCP','RTSP','Klatka'],rows.map(r=>[esc(fmt(r.tested_at)),badge(r.outcome),...[r.ping_ok,r.tcp_rtsp_ok,r.auth_ok,r.frame_ok].map(x=>x===null?'—':x?'✓':'×')])):empty('Czekamy na pierwszy pomiar','Sprawdź, czy sonda jest połączona i przypisana do lokalizacji.')));}
-if(name==='probe-diagnostics')return showDiagnostics(id);
+if(name==='probe-open'){
+    probeUi.open=openProbe()?.id===id?null:id;
+    probeUi.diagnostics=null;
+    await render();
+    await loadProbeDetails();
+    return render();
+}
+if(name==='probe-view'){probeUi.view=id;await render();return pollProbeScreen();}
+if(name==='add-probe'){
+    if(!state.probeEnrollment?.enabled)return toast('Rejestracja sond jest wyłączona w ustawieniach centrali.');
+    probeUi.adding=!probeUi.adding;
+    await render();
+    return $('#probe-search')?.focus();
+}
 if(name==='probe-usage')return showUsage(id);
 if(name==='commands'){const rows=await api(`/probes/${id}/commands`);const c={run_tests:'Testy kamer'};const s={pending:'W kolejce',delivered:'Doręczona',completed:'Wykonana',failed:'Nieudana'};return modal('Zadania sondy',rows.length?table(['Polecenie','Stan','Utworzono','Wynik'],rows.map(r=>[esc(c[r.command]||r.command),esc(s[r.status]||r.status),esc(fmt(r.created_at)),esc(commandDetails[r.result_detail]||r.result_detail||'—')])):empty('Brak zdalnych zadań','Wysłane polecenia pojawią się tutaj.'));
 }
@@ -1204,7 +1311,7 @@ async function render(){
         +(byId('locations',locationFilter)?`<section class="incident-detail location-connection"><h2>Połączenie: ${esc(locationName(locationFilter))}</h2>${locationConnection(locationFilter)}${liveCameras(locationFilter).length>1?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',locationFilter)}</div>`:''}</section>`:'')
         +(cards.length?'<div class="device-grid">'+cards.join('')+'</div>':empty('Brak urządzeń','Dodaj kamerę lub rejestrator do lokalizacji.','Dodaj urządzenie','new-device'));
  }
- if(page==='probes') html=(probeV2Enrollment()?'<div class="card-list enrollment">'+probeV2Enrollment()+'</div>':'')+'<div class="section-title"><h2>Sondy w systemie</h2>'+button('Archiwum sond','probe-archive-history','','quiet')+'</div><div class="card-list">'+state.probes.map(probeV2Row).join('')+'</div>'+(state.probes.length||state.probeEnrollment?.enabled?'':empty('Rejestracja sond jest wyłączona','Skonfiguruj bramę sond w ustawieniach centrali.'));
+ if(page==='probes') html=probesPage();
  if(page==='events') html=state.events.length?table(['Czas','Operator','Działanie','Obiekt'],state.events.map(x=>[esc(fmt(x.occurred_at)),esc(x.actor),esc(eventLabels[x.action]||x.action),esc(x.target_id?.slice(0,8)||'—')])):empty('Dziennik jest pusty','Tu pojawią się działania operatorów i sond.');
  $('#page-body').innerHTML=html;
  $('#overview-search')?.addEventListener('input',e=>{overviewSearch=e.target.value;overviewLimit=overviewPage;$('#overview-results').innerHTML=overviewList(overviewHealth());});
@@ -1215,9 +1322,9 @@ async function render(){
 const titles={dashboard:'Przegląd',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',events:'Dziennik działań'};
 for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,organizations:10,locations:20,devices:30,probes:40,events:90}[id],
  description:{dashboard:'Które lokalizacje działają, a które wymagają uwagi.'}[id]||'Dane i obsługa monitoringu.',
- create:id==='probes'?()=>action('find-probes'):
+ create:id==='probes'?()=>action('add-probe'):
     ['organizations','locations','devices'].includes(id)?()=>edit(id):null,
- createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'Szukaj sond'}[id],
+ createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],
  async render(args=[]){
     page=id;
     if(id==='dashboard')overviewFilter=overviewLevels.some(level=>level.id===args[0])?args[0]:'';
@@ -1230,7 +1337,9 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     const values=await Promise.all(keys.map(k=>api('/'+k)));
     await usage;
     keys.forEach((k,i)=>state[k==='probe-enrollment'?'probeEnrollment':k]=values[i]);
+    if(id==='probes')await loadProbeDetails();
     await render();
  }, action});
 setInterval(tickCountdowns,1000);
+setInterval(pollProbeScreen,3000);
 }

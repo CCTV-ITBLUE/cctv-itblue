@@ -1,6 +1,6 @@
 # Stan projektu
 
-Wersja 1.0.1, 13.12.2026.
+Wersja 1.1.0, 13.12.2026.
 
 To repozytorium nie zawiera informacji o konkretnej instalacji. Adresów, nazw kont, danych o łączu i stanu zabezpieczeń
 nie zapisuj w nim. Przechowuj je w prywatnych notatkach poza Git.

@@ -24,8 +24,8 @@ Sonda (Raspberry Pi) pokazuje swój stan na podłączonym monitorze. To zwykły 
 3. Kamery z etapami testu Ping, Port, Hasło, Obraz. Kamery z problemem są na górze, z przyczyną.
 4. Ostatnie paczki z wynikami i odpowiedź centrali, potem zdarzenia od najnowszych.
 
-W panelu to samo pokazuje przycisk **Diagnostyka** przy sondzie (te same nazwy wierszy), dodatkowo
-z przerwami w łączności. Treść rad przy kamerach jest wspólna: `agent/hints.py`.
+W panelu, w zakładce **Sondy**, widok **Stan** pokazuje te same nazwy wierszy i przerwy w łączności,
+a widok **Ekran sondy** ten sam ekran na żywo. Treść rad przy kamerach jest wspólna: `agent/hints.py`.
 
 Usługa ustawia na konsoli czcionkę `Uni2-TerminusBold32x16` (polskie znaki). Na monitorze 2560×1440
 daje to 160×45 znaków. Bez tej czcionki ekran działa z czcionką systemową. Opcja `--ascii` usuwa
@@ -35,6 +35,13 @@ Klawisze (opcjonalne, ekran działa bez klawiatury): `1` Stan, `2` Kamery, `3` D
 `c` test połączeń z centralą i kamerami (tylko adresy z migawki). Na konsoli (`--kiosk`) nie ma klawisza
 wyjścia i ekran nie wygasa. Zdalnie: `python -m agent.screen` przez SSH (`q` kończy, `--once` drukuje
 jeden ekran tekstem).
+
+## Podgląd w panelu
+
+Panel pyta centralę co 3 s. Centrala budzi sondę przez jej stałe połączenie (`wait`, pole `screen`), a sonda wysyła
+gotowe linie tekstu (`POST /api/v2/probes/screen`) na osobnym połączeniu. Kończy, gdy przez 15 s nikt nie ogląda.
+Centrala trzyma w pamięci tylko ostatni obraz każdej sondy. Zawsze jest to widok `Stan`, niezależnie od klawiszy
+naciśniętych na sondzie. Ruch liczy się do „Podgląd i zdjęcia".
 
 ## Instalacja i cofnięcie
 

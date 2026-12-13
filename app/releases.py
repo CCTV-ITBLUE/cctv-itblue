@@ -27,6 +27,14 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.1.0",
+        changes=(
+            "Nowa zakładka Sondy: jedno zdanie o stanie każdej sondy, problemy na górze, "
+            "szczegóły po rozwinięciu.",
+            "Podgląd ekranu sondy na żywo w panelu (wymaga programu sondy 1.1.0).",
+        ),
+    ),
+    Release(
         version="1.0.1",
         changes=("Naprawione „Wykryj połączenie” przy dodawaniu kamery.",),
     ),

@@ -38,6 +38,35 @@
   .overview-summary { padding: var(--s3) var(--s4); }
 }
 
+/* Sondy: jedno zdanie o stanie, a po otwarciu Stan albo Ekran sondy. */
+.probe-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s4) var(--s5); }
+.probe-title { min-width: 0; }
+.probe-title h3 { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.probe-title p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.probe-title .probe-summary { margin-top: var(--s2); font-size: 14px; color: var(--text); }
+.probe-body { padding: var(--s4) var(--s5); border-top: 1px solid var(--line); }
+.probe-body h3 { margin: var(--s5) 0 0; font-size: 14px; }
+.probe-body .stats { margin: 0; }
+.probe-body .stat { background: var(--panel2); min-height: 0; padding: var(--s3) var(--s4); }
+.probe-body .stat-number { font-size: 21px; margin-top: 2px; }
+.probe-views { display: flex; gap: var(--s2); margin-bottom: var(--s4); }
+.probe-views [aria-pressed=true] { border-color: var(--accent); color: var(--accent-text); background: var(--accent-bg); }
+.probe-fold { margin-top: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); padding: 0 var(--s4); }
+.probe-fold summary { padding: var(--s3) 0; cursor: pointer; font-size: 13px; }
+.probe-fold[open] { padding-bottom: var(--s3); }
+.probe-risky { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.probe-screen { margin: var(--s2) 0 0; padding: var(--s4); overflow-x: auto; background: #0c1016; border: 1px solid var(--line); border-radius: var(--r-md); font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
+.screen-dim { color: var(--muted); }
+.screen-ok { color: var(--ok); }
+.screen-warn { color: var(--warn); }
+.screen-bad { color: var(--bad); font-weight: 700; }
+.screen-title, .screen-head { color: var(--accent-text); }
+@media (max-width: 760px) {
+  .probe-head { flex-direction: column; align-items: stretch; padding: var(--s3) var(--s4); }
+  .probe-body { padding: var(--s3) var(--s4); }
+  .probe-screen { font-size: 11px; padding: var(--s3); }
+}
+
 /* Raport SLA na papierze: 12 kolumn mieści się na poziomej stronie A4. */
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
