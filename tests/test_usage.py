@@ -240,7 +240,9 @@ def test_usage_is_sent_every_ten_minutes_not_with_every_heartbeat(probe):
     assert ["usage" in body for body in probe.bodies] == [False, True, False, False]
     probe.usage_sent_at -= 601
     probe.heartbeat_once()
-    assert probe.bodies[-1]["usage"][0]["sent"] == 9
+    # A computer with a real network card also reports the category "network".
+    sent = {row["category"]: row["sent"] for row in probe.bodies[-1]["usage"]}
+    assert sent["monitoring"] == 9
 
 
 def test_refused_report_does_not_block_the_next_heartbeat(probe):
