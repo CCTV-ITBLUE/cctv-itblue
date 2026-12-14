@@ -70,6 +70,7 @@ def concerns(db, target, incident):
     return bool(
         probe
         and not incident.device_id
+        and probe.location_id == incident.location_id
         and any(in_scope(target, x.id) for x in served_locations(db, probe))
     )
 

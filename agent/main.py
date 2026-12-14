@@ -428,10 +428,17 @@ class Probe:
         except (KeyError, TypeError, AttributeError) as exc:
             log.warning("Rejestratora nie pokazano na ekranie (%s).", type(exc).__name__)
             return
-        # Read every five minutes, or once an hour after a refused password.
-        oldest = (utcnow() - timedelta(minutes=130)).isoformat(timespec="seconds")
-        kept = {key: value for key, value in views.items() if value["at"] > oldest}
-        self.recorder_views = kept | {task["id"]: view}  # replaced whole: the screen reads it
+        # Replaced whole: another thread reads it for the screen.
+        self.recorder_views = self.recent_recorders() | {task["id"]: view}
+
+    def recent_recorders(self):
+        """A removed recorder disappears. Read every 5 minutes, or 1 hour after a bad password."""
+
+        def recent(view):
+            limit = timedelta(minutes=130 if view["state"] == "onvif_auth" else 30)
+            return utcnow() - datetime.fromisoformat(view["at"]) < limit
+
+        return {key: view for key, view in self.recorder_views.items() if recent(view)}
 
     def recorder_loop(self):
         while not self.closing():

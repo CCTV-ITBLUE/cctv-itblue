@@ -106,7 +106,7 @@ class Publisher(threading.Thread):
             try:
                 self.write()
                 self.failed = False
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 if not self.failed:
                     log.warning("Migawka stanu nie jest zapisywana (%s).", type(exc).__name__)
                 self.failed = True

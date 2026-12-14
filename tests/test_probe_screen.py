@@ -222,7 +222,7 @@ def test_snapshot_lists_chosen_fields_and_never_secrets():
         clock_ok=True,
         batches=[],
         quick_interval_s=10,
-        recorder_views={},
+        recent_recorders=dict,
         state=SimpleNamespace(
             count=lambda: 0,
             rejected_count=lambda: 0,

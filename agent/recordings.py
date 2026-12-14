@@ -93,7 +93,7 @@ def read_channels(lapi):
         found.append(
             {
                 "id": number,
-                "name": str(row.get("Name") or "").strip()[:100],
+                "name": plain(row.get("Name")).strip()[:100],
                 "address": address.strip()[:128] if isinstance(address, str) else "",
                 "online": {0: False, 1: True}.get(status),
                 "recording": None,
@@ -270,6 +270,11 @@ def read_recordings(lapi, task, report, stopping=lambda: False):
             report["coverage"] = {"channel": tested, **days}
 
 
+def plain(value):
+    """A broken character from the device must not stop the report or the screen."""
+    return str(value or "").encode("utf-8", "ignore").decode("utf-8")
+
+
 DISKS = {
     0: "brak dysku",
     1: "niesformatowany",
@@ -301,8 +306,8 @@ def recorder_view(task, inspection, at, before=None):
     played = inspection.get("playback")
     before = before or {}
     return {
-        "name": str(task.get("name") or "")[:60],
-        "location": str(task.get("location") or "")[:60],
+        "name": plain(task.get("name"))[:60],
+        "location": plain(task.get("location"))[:60],
         "address": str(task["ip_address"]),
         "at": at,
         "state": state,

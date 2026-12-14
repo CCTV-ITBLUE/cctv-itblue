@@ -267,6 +267,19 @@ class CameraPreviews:
         }
         self.polls = {key: poll for key, poll in self.polls.items() if poll[0] > now}
 
+    def drop(self, probe_id, location_ids):
+        """The probe no longer tests these locations: its frames and results are refused."""
+        with self.lock:
+            for job in self.jobs.values():
+                if (
+                    job.probe_id == probe_id
+                    and job.location_id in location_ids
+                    and job.state != "completed"
+                ):
+                    job.state, job.outcome, job.image = "completed", "stream_error", None
+                    job.task = None
+                    job.ring()
+
     def operator_job(self, preview_id, operator_id):
         self.prune(time.monotonic())
         job = self.jobs.get(preview_id)

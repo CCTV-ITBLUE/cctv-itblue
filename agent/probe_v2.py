@@ -521,6 +521,8 @@ class CertificateProbe(Probe):
             raise ValueError("Niedozwolony czas ważności zadań")
         tasks = [task | {"assignment_id": assignment} for task in data["devices"]]
         with self.lock:
+            if assignment != self.assignment:
+                self.recorder_views = {}  # they belong to the previous place
             self.assignment = assignment
             self.assignment_state = state
             self.task_ttl = ttl
@@ -597,7 +599,7 @@ class CertificateProbe(Probe):
                 "cycle_s": round(self.cycle_duration_s, 1),
             },
             "cameras": cameras,
-            "recorders": list(self.recorder_views.values()) if state == "active" else [],
+            "recorders": list(self.recent_recorders().values()) if state == "active" else [],
             "quick_interval_s": self.quick_interval_s,
             "usage_today": {
                 row["category"]: row["sent"] + row["received"]

@@ -2,11 +2,13 @@
 
 from datetime import timedelta
 
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.kernel.events import publish
 from app.kernel.models import (
     AuditEvent,
+    Device,
     DeviceStatus,
     Location,
     MonitoringPolicy,
@@ -14,6 +16,7 @@ from app.kernel.models import (
     ProbeExtraLocation,
     ProbeOutage,
     ProbeStatus,
+    Recorder,
     TestOutcome,
     utc_now,
 )
@@ -51,6 +54,39 @@ def serves(location_id):
     """Condition for the probe that tests this location, standing in it or elsewhere."""
     extra = select(ProbeExtraLocation.probe_id).where(ProbeExtraLocation.location_id == location_id)
     return (Probe.location_id == location_id) | Probe.id.in_(extra)
+
+
+def shared_address(db, probe):
+    """Two devices of different locations under one address: the probe would reach only one.
+
+    It would send the password of the other one to it and write a false history.
+    """
+    places = {x.id: x.name for x in served_locations(db, probe)}
+    if len(places) < 2:
+        return None
+    seen = {}
+    for model in (Device, Recorder):
+        for item in db.scalars(
+            select(model)
+            .where(model.location_id.in_(places), model.archived_at.is_(None))
+            .order_by(model.name)
+        ):
+            other = seen.setdefault(item.ip_address, item)
+            if other.location_id != item.location_id:
+                return (
+                    f"{other.name} ({places[other.location_id]}) i {item.name} "
+                    f"({places[item.location_id]}) mają ten sam adres {item.ip_address}. "
+                    "Jedna sonda nie odróżni ich od siebie."
+                )
+    return None
+
+
+def refuse_shared_address(db, location_id):
+    """Call after a change of a device or a recorder in this location."""
+    db.flush()
+    for probe in db.scalars(select(Probe).where(serves(location_id), Probe.archived_at.is_(None))):
+        if text := shared_address(db, probe):
+            raise HTTPException(409, text)
 
 
 def revise_policy(db, device, interval_s, now=None):

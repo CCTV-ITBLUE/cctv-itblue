@@ -815,7 +815,9 @@ async function runImport(form,recorder,channels){
     for(const {channel,row} of rows){
         const note=$('.import-state',row),own=$('[name="own-username"]',row).value.trim(),ownPassword=$('[name="own-password"]',row).value;
         const tell=(text,color='')=>{note.textContent=text;note.className='import-state '+color;};
-        const account=own||ownPassword?{username:own||common.username,password:ownPassword}:common;
+        if(Boolean(own)!==Boolean(ownPassword)){tell('Wpisz razem użytkownika i hasło tej kamery.','red');continue;}
+        const account=own?{username:own,password:ownPassword}:common;
+        let sent=false;
         try{
             tell('Sonda szuka kamery…');
             const base={location_id:recorder.location_id,ip_address:channel.address};
@@ -826,13 +828,14 @@ async function runImport(form,recorder,channels){
             if(!onvif){tell((found?.connections||[]).length?'Kamera odpowiada, ale bez ONVIF. Dodaj ją ręcznie.':'Sonda nie widzi kamery pod tym adresem.','red');continue;}
             tell('Sonda sprawdza hasło…');
             const settings={...base,...account,camera_profile:'onvif',rtsp_port:554,rtsp_path:'/',onvif_port:onvif.port,onvif_tls:onvif.tls};
+            sent=account===common;
             const test=await api('/camera-previews','POST',{...settings,read_parameters:true});
             const answer=await waitForPreview(test.id,current);
             if(!current())break;
             if(!answer?.parameters){
                 tell(previewMessage(answer),'red');
-                // Złe wspólne hasło na wszystkich kamerach mogłoby zablokować konta.
-                if(account===common&&!trusted&&(answer.outcome==='auth_error'||answer.detail==='onvif_auth')){stopped=true;break;}
+                // Kamery odmawiają na różne sposoby, a złe hasło na wszystkich mogłoby zablokować konta.
+                if(sent&&!trusted){stopped=true;break;}
                 continue;
             }
             if(account===common)trusted=true;
@@ -842,24 +845,29 @@ async function runImport(form,recorder,channels){
             await api(`/recorders/${recorder.id}/channels/${channel.channel}`,'PUT',{watched:channel.watched,device_id:null,automatic:true});
             row.dataset.done='1';$('[name="take"]',row).checked=false;$('[name="take"]',row).disabled=true;
             tell('Dodana i połączona z kanałem.','green');
-        }catch(error){tell(error.message,'red');}
+        }catch(error){
+            tell(error.message,'red');
+            if(sent&&!trusted){stopped=true;break;}
+        }
     }
     const added=form.querySelectorAll('[data-done]').length;
     await refresh(true);
     if(!form.isConnected)return;
     submit.disabled=false;
-    result.textContent=stopped?'Pierwsza kamera odrzuciła to konto. Pozostałych nie sprawdzano, żeby ich nie zablokować. Popraw hasło i spróbuj ponownie.'
+    result.textContent=stopped?'Pierwsza kamera nie potwierdziła tego konta. Pozostałych nie sprawdzano, żeby ich nie zablokować. Popraw hasło albo odznacz tę kamerę i spróbuj ponownie.'
         :`Dodane kamery: ${added} z ${channels.length}.`+(added<channels.length?' Przyczynę widać przy pozostałych.':'');
     result.scrollIntoView({block:'nearest'});
 }
 function editProbeLocations(id){
     const p=byId('probes',id);
     if(!p)return;
-    const free=state.locations.filter(l=>l.id!==p.location_id&&(!probeAt(l.id)||probeAt(l.id).id===id));
-    const busy=state.locations.filter(l=>l.id!==p.location_id&&!free.includes(l));
+    const client=byId('locations',p.location_id)?.organization_id;
+    const own=state.locations.filter(l=>l.id!==p.location_id&&l.organization_id===client);
+    const free=own.filter(l=>(!probeAt(l.id)||probeAt(l.id).id===id));
+    const busy=own.filter(l=>!free.includes(l));
     formDialog('Lokalizacje sondy · '+p.name,`<p>Sonda stoi w: <strong>${esc(locationName(p.location_id))}</strong>. Zaznacz inne lokalizacje, które ma też obsługiwać.</p>
-        <p class="note">Sonda musi mieć dostęp do sieci tej lokalizacji, na przykład przez VPN. Adresy kamer nie mogą się powtarzać.</p>
-        ${free.map(l=>`<label class="check-label"><input type="checkbox" name="place:${esc(l.id)}" ${(p.extra_location_ids||[]).includes(l.id)?'checked':''}>${esc(l.name)} · ${esc(orgName(l.organization_id))}</label>`).join('')||'<p>Każda inna lokalizacja ma już własną sondę.</p>'}
+        <p class="note">Sonda musi mieć dostęp do sieci tej lokalizacji, na przykład przez VPN. Adresy kamer i rejestratorów nie mogą się powtarzać. Widać tu lokalizacje tego samego klienta.</p>
+        ${free.map(l=>`<label class="check-label"><input type="checkbox" name="place:${esc(l.id)}" ${(p.extra_location_ids||[]).includes(l.id)?'checked':''}>${esc(l.name)} · ${esc(orgName(l.organization_id))}</label>`).join('')||'<p>Ten klient nie ma innej lokalizacji bez sondy.</p>'}
         ${busy.length?`<p class="muted">Mają już sondę: ${esc(busy.map(l=>l.name).join(', '))}</p>`:''}`,
         async data=>{
             await api(`/probes/${id}/locations`,'PUT',{location_ids:Object.keys(data).filter(x=>x.startsWith('place:')).map(x=>x.slice(6))});

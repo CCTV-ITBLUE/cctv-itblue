@@ -245,6 +245,7 @@ class CommandAck(ApiModel):
 class DeviceTask(ApiModel):
     id: uuid.UUID
     location: str = ""
+    quick: bool = True  # this location wants quick checks; agents before 1.3.0 do not know it
     ip_address: str
     rtsp_port: int
     rtsp_path: str

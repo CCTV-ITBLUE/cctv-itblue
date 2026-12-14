@@ -107,6 +107,17 @@ def fanout(context):
                     and event.kind != "test"
                     and not set(target.location_ids)
                     & {event.payload.get("location_id"), *event.payload.get("location_ids", [])}
+                    and not (
+                        # Who heard about the outage also hears about its end.
+                        event.kind == "recovered"
+                        and db.scalar(
+                            select(NotificationDelivery.id).where(
+                                NotificationDelivery.dedup_key
+                                == "opened:" + event.payload["incident_id"],
+                                NotificationDelivery.target_id == target.id,
+                            )
+                        )
+                    )
                 ):
                     continue
                 if (

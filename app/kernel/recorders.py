@@ -25,7 +25,7 @@ from app.kernel.models import (
 )
 from app.kernel.schemas import ApiModel, valid_ip
 from app.kernel.security import cipher, require_operator
-from app.kernel.services import audit, served_locations
+from app.kernel.services import audit, refuse_shared_address, served_locations
 
 router = APIRouter(prefix="/api/v1/recorders")
 
@@ -166,6 +166,7 @@ def create_recorder(
     apply_settings(recorder, body, request)
     db.add(recorder)
     db.flush()
+    refuse_shared_address(db, body.location_id)
     audit(db, operator.username, "recorder.create", recorder.id)
     db.commit()
     return {"id": recorder.id}
@@ -196,6 +197,7 @@ def edit_recorder(
         recorder.config_version += 1
         recorder.last_checked_at = None
         recorder.last_inspection = None
+    refuse_shared_address(db, body.location_id)
     audit(db, operator.username, "recorder.update", recorder_id)
     db.commit()
     return {"id": recorder_id}

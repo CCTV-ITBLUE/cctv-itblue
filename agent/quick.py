@@ -86,7 +86,7 @@ class QuickChecks:
 
     def round(self, submit):
         with self.probe.lock:
-            tasks = list(self.probe.tasks)
+            tasks = [task for task in self.probe.tasks if task.get("quick", True)]
         known = {task["id"] for task in tasks}
         for memory in (self.tested_at, self.ready_since, self.follow_ups):
             for id in set(memory) - known:

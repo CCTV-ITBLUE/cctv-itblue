@@ -49,6 +49,7 @@ from app.kernel.security import cipher, digest, require_operator, verify_passwor
 from app.kernel.services import (
     audit,
     check_stale_probes,
+    refuse_shared_address,
     revise_policy,
     served_locations,
     serves,
@@ -362,6 +363,7 @@ def create_device(
     db.flush()
     revise_policy(db, item, location.scan_interval_s, now=now)
     location.config_version += 1
+    refuse_shared_address(db, location.id)
     audit(db, user.username, "device.restore" if restored else "device.create", item.id)
     db.commit()
     if restored:
@@ -414,6 +416,7 @@ def edit_device(
         item.credential_version += 1
     revise_policy(db, item, location.scan_interval_s)
     location.config_version += 1
+    refuse_shared_address(db, location.id)
     audit(db, user.username, "device.update", id, {"credentials_changed": credentials_changed})
     db.commit()
     return {"id": id}
@@ -596,7 +599,11 @@ def release_locations(db, probe, location_ids=None, now=None):
 
 @router.put("/probes/{id}/locations")
 def extra_locations(
-    id: uuid.UUID, body: ProbeLocations, user=Depends(require_operator), db=Depends(get_db)
+    id: uuid.UUID,
+    body: ProbeLocations,
+    request: Request,
+    user=Depends(require_operator),
+    db=Depends(get_db),
 ):
     """Further locations tested by this probe, besides the one where it stands."""
     probe = active_item(db, Probe, id)
@@ -609,24 +616,12 @@ def extra_locations(
         db.scalars(select(ProbeExtraLocation.location_id).where(ProbeExtraLocation.probe_id == id))
     )
     added = [active_item(db, Location, x) for x in sorted(wanted - current)]
+    client = db.get(Location, probe.location_id).organization_id
     for location in added:
+        if location.organization_id != client:
+            # One alarm of the probe names all its locations to all their recipients.
+            raise HTTPException(409, "Sonda może obsługiwać tylko lokalizacje jednego klienta")
         refuse_served_location(db, location, id)
-    places = wanted | {probe.location_id}
-    seen = {}
-    for device, name in db.execute(
-        select(Device, Location.name)
-        .join(Location, Location.id == Device.location_id)
-        .where(Device.location_id.in_(places), Device.archived_at.is_(None))
-        .order_by(Device.name)
-    ):
-        address = (device.ip_address, device.rtsp_port, device.rtsp_path)
-        other = seen.setdefault(address, (device.location_id, device.name, name))
-        if added and other[0] != device.location_id:
-            raise HTTPException(
-                409,
-                f"Kamery {other[1]} ({other[2]}) i {device.name} ({name}) mają ten sam adres "
-                f"{device.ip_address}. Jedna sonda nie odróżni ich od siebie.",
-            )
     now = utc_now()
     release_locations(db, probe, current - wanted, now)
     for location in added:
@@ -644,7 +639,9 @@ def extra_locations(
     if added or current - wanted:
         db.get(Location, probe.location_id).config_version += 1
         audit(db, user.username, "probe.locations", id, {"locations": len(wanted)})
+    refuse_shared_address(db, probe.location_id)
     db.commit()
+    request.app.state.camera_previews.drop(id, current - wanted)
     return {"id": id}
 
 

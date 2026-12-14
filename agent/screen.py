@@ -586,6 +586,8 @@ def place_lines(snap, now, limit=None):
             room = None
         else:
             below = below[: max(0, limit - 5)]
+            if len(below) < 4:  # a heading without any recorder under it
+                below = []
             room = max(3, limit - len(below) - 1)
         above = [row((" KAMERY", "title")), *camera_lines({"cameras": mine}, now, room)]
         return (above if mine else []) + (below if mine else below[1:])

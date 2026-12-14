@@ -1,19 +1,26 @@
 """One probe that tests more than the location where it stands."""
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
+from agent.main import Probe as ProbeAgent
 from agent.recordings import recorder_view
 from app.kernel.camera_preview import DetectedConnection
+from app.kernel.contracts import Context
 from app.kernel.models import (
+    Device,
+    Location,
+    MaintenanceWindow,
     MonitoringPolicy,
     Probe,
     ProbeAssignmentPeriod,
+    ProbeExtraLocation,
     ProbeOutage,
+    Recorder,
     utc_now,
 )
 from app.kernel.services import served_locations
@@ -237,6 +244,145 @@ def test_previews_and_recorders_of_a_further_location(two):
         headers=headers,
     )
     assert done.status_code == 200, done.text
+
+
+def test_one_address_in_two_locations_is_refused_also_later(two):
+    serve(two, two.garage)
+    camera = {"name": "Kopia", "location_id": two.garage, "ip_address": "192.0.2.10"}
+    detail = send(two, "post", "/devices", camera | {"rtsp_path": "/inna"}, 409)["detail"]
+    assert "192.0.2.10" in detail and "Magazyn" in detail
+    moved = camera | {"name": "Wjazd"}
+    send(two, "put", f"/devices/{two.camera}", moved, 409)
+    assert {x["name"] for x in send(two, "get", "/devices")} == {"Brama", "Wjazd"}
+    recorder = {"name": "NVR", "location_id": two.garage, "ip_address": "192.0.2.200"}
+    made = send(two, "post", "/recorders", recorder, 201)["id"]
+    other = recorder | {"name": "NVR 2", "location_id": two.location}
+    send(two, "post", "/recorders", other, 409)
+    free = send(two, "post", "/recorders", other | {"ip_address": "192.0.2.201"}, 201)["id"]
+    send(two, "put", f"/recorders/{free}", other, 409)
+    send(two, "post", f"/recorders/{made}/archive")
+    send(two, "put", f"/recorders/{free}", other)
+
+
+def test_only_locations_of_one_client(two):
+    client = send(two, "post", "/organizations", {"name": "Inna firma"}, 201)["id"]
+    place = {"name": "Obcy", "organization_id": client}
+    other = send(two, "post", "/locations", place, 201)["id"]
+    assert "jednego klienta" in serve(two, other, code=409)["detail"]
+
+
+def test_quick_checks_stay_off_where_they_were_turned_off(two):
+    serve(two, two.garage)
+    with two.sessions() as db:
+        db.get(Location, uuid.UUID(two.garage)).quick_interval_s = 0
+        db.get(Location, uuid.UUID(two.location)).quick_interval_s = 10
+        db.commit()
+    answer = tasks(two)
+    assert answer["quick_interval_s"] == 10
+    assert {x["location"]: x["quick"] for x in answer["devices"]} == {
+        "Magazyn": True,
+        "Garaż": False,
+    }
+
+
+def test_late_result_is_history_and_not_the_present_state(two):
+    serve(two, two.garage)
+    report(two, two.camera)
+    tested = utc_now()
+    serve(two)
+    assert report(two, two.camera, "offline", tested)["status"] == "accepted"
+    with two.sessions() as db:
+        assert db.get(Device, uuid.UUID(two.camera)).status == "online"
+
+
+def test_service_work_where_the_probe_stands_does_not_hide_the_other_place(two):
+    serve(two, two.garage)
+    now = utc_now()
+    with two.sessions() as db:
+        probe = db.scalar(select(Probe))
+        probe.last_seen_at = now - timedelta(hours=1)
+        db.get(Device, uuid.UUID(two.camera)).last_tested_at = now - timedelta(hours=1)
+        db.add(
+            MaintenanceWindow(
+                location_id=uuid.UUID(two.location),
+                starts_at=now - timedelta(hours=2),
+                ends_at=now + timedelta(hours=1),
+                reason="Serwis",
+            )
+        )
+        db.commit()
+    alarms.sweep(Context(two.settings, two.sessions, two.app.state.modules, "alarms"), now)
+    with two.sessions() as db:
+        assert [str(x.device_id) for x in db.scalars(select(Incident))] == [two.camera]
+
+
+def test_recorder_of_an_added_location_gets_time_for_the_first_reading(two, monkeypatch):
+    body = {
+        "name": "NVR",
+        "location_id": two.garage,
+        "ip_address": "198.51.100.9",
+        "username": "u",
+        "password": "p",
+    }
+    send(two, "post", "/recorders", body, 201)
+    serve(two, two.garage)
+    later = utc_now() + timedelta(hours=5)
+    monkeypatch.setattr(alarms, "STARTED_AT", later - timedelta(days=9))
+    with two.sessions() as db:
+        db.scalar(select(Recorder)).last_checked_at = later - timedelta(days=9)
+        probe = db.scalar(select(Probe))
+        probe.activated_at, probe.last_seen_at = later - timedelta(days=9), later
+        row = db.scalar(select(ProbeExtraLocation))
+        by_location = {row.location_id: probe}
+        row.created_at = later - timedelta(minutes=1)
+        db.flush()
+        alarms.sweep_recorders(db, by_location, later)
+        assert not db.scalar(select(Incident))
+        row.created_at = later - timedelta(days=2)
+        db.flush()
+        alarms.sweep_recorders(db, by_location, later)
+        assert db.scalar(select(Incident)).cause == "recorder_no_data"
+
+
+def test_old_incident_does_not_take_the_new_place_of_the_probe(two):
+    now = utc_now()
+    with two.sessions() as db:
+        db.scalar(select(Probe)).last_seen_at = now - timedelta(hours=1)
+        db.commit()
+        alarms.check_stale_probes(db, 180, now)
+        db.commit()
+    send(two, "put", f"/probes/{two.probe}/assignment", {"location_id": two.garage})
+    with two.sessions() as db:
+        about = alarms.snapshot(db, db.scalar(select(Incident)))
+        assert about["location_ids"] == [two.location] and "Dotyczy" not in about["description"]
+
+
+def test_preview_of_a_location_taken_away_is_dropped(two):
+    serve(two, two.garage)
+    headers = two.headers | {"X-Probe-Discovery": "1"}
+    claim = "/api/v1/probes/camera-previews/claim"
+    two.client.post(claim, headers=headers)
+    wish = {"location_id": two.garage, "ip_address": "198.51.100.8"}
+    waiting = send(two, "post", "/camera-previews/discover", wish, 202)["id"]
+    serve(two)
+    assert two.client.post(claim, headers=headers).json() == {"test": None}
+    assert send(two, "get", f"/camera-previews/{waiting}")["state"] == "completed"
+
+
+def test_removed_recorder_leaves_the_screen():
+    now = datetime.now(UTC)
+    ages = {"new": ("ok", 5), "old": ("ok", 45), "hour": ("onvif_auth", 65), "gone": ("ok", 200)}
+    views = {
+        key: {"state": state, "at": (now - timedelta(minutes=age)).isoformat()}
+        for key, (state, age) in ages.items()
+    }
+    agent = SimpleNamespace(recorder_views=views)
+    assert set(ProbeAgent.recent_recorders(agent)) == {"new", "hour"}
+
+
+def test_broken_character_in_a_name_does_not_stop_the_screen():
+    task = {"id": "1", "name": "NVR \ud83d", "ip_address": "198.51.100.9"}
+    str(recorder_view(task, reading(source()), "t1")).encode("utf-8")
 
 
 def test_probe_screen_gets_no_secret_of_the_recorder():

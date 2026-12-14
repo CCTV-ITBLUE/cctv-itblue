@@ -34,7 +34,7 @@ Sonda niczego w rejestratorze nie zmienia. Pobrany obraz sprawdza w pamięci i n
 Po dodaniu rejestratora panel sam otwiera listę kamer. Później służy do tego przycisk „Importuj kamery" przy rejestratorze.
 
 - Rejestrator podaje nazwy i adresy kamer, ale nie hasła. Wspólne konto kamer wpisujesz raz, inne konto przy danej kamerze.
-- Sonda najpierw sprawdza jedną kamerę. Jeśli odrzuci ona wspólne konto, pozostałe nie są sprawdzane.
+- Sonda najpierw sprawdza jedną kamerę. Jeśli nie potwierdzi ona wspólnego konta, pozostałe nie są sprawdzane.
 - Kamera trafia do systemu dopiero po udanym logowaniu przez ONVIF i od razu łączy się z kanałem.
 - Pomijane są kamery już zapisane oraz kanały ze wspólnym adresem. Trzeba je dodać albo powiązać ręcznie.
 - Okno musi być otwarte do końca importu. Zamknięcie przerywa pracę, a dodane kamery zostają.

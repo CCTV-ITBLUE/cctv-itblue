@@ -166,6 +166,7 @@ def tasks(request: Request, probe, db):
     served = served_locations(db, probe)
     loc = main_location(probe, served)
     names = {x.id: x.name for x in served}
+    quick = {x.id for x in served if x.quick_interval_s}
     now = utc_now()
     devices = []
     if loc and probe.is_primary and probe.activated_at and not probe.draining_at:
@@ -204,6 +205,7 @@ def tasks(request: Request, probe, db):
                 DeviceTask(
                     id=device.id,
                     location=names[device.location_id],
+                    quick=device.location_id in quick,
                     ip_address=device.ip_address,
                     rtsp_port=device.rtsp_port,
                     rtsp_path=device.rtsp_path,
@@ -226,7 +228,8 @@ def tasks(request: Request, probe, db):
         "server_time": now,
         "config_version": version_of(served),
         "scan_interval_s": loc.scan_interval_s if loc else 300,
-        # One pace for all the probe's cameras: the fastest that any of its locations asks for.
+        # One pace for the whole probe: the fastest that any location asks for. A location
+        # that turned quick checks off is left out in its tasks.
         "quick_interval_s": min(
             (x.quick_interval_s for x in served if x.quick_interval_s), default=0
         )
@@ -318,7 +321,8 @@ def results(body: TestResultBatchRequest, request: Request, probe, db):
                 )
                 .on_conflict_do_nothing(index_elements=["policy_id", "scheduled_at"])
             )
-        update_device_status(db, device, result, probe)
+        if device.location_id in places:  # otherwise it is history; another probe may watch it now
+            update_device_status(db, device, result, probe)
         db.flush()
         item["status"] = "accepted"
         decisions.append(item)

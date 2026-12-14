@@ -58,7 +58,8 @@ Po zapisaniu danych konta sonda sprawdza rejestrator co pięć minut: [Kontrola 
 Sonda stoi w jednej lokalizacji, ale może sprawdzać też inne: Sondy → Więcej → Lokalizacje sondy.
 
 - Sonda musi mieć dostęp do sieci tych lokalizacji, na przykład przez VPN.
-- Lokalizacja ma tylko jedną sondę. Dwie kamery o tym samym adresie i porcie nie mogą być na jednej sondzie.
+- Lokalizacja ma tylko jedną sondę. Wszystkie lokalizacje jednej sondy należą do tego samego klienta.
+- Urządzenia w różnych lokalizacjach tej samej sondy muszą mieć różne adresy IP. Dotyczy to kamer i rejestratorów.
 - Awaria sondy to jeden alarm. Wymienia pozostałe lokalizacje i trafia też do ich odbiorców.
 - Przeniesienie albo archiwizacja sondy odłącza dodatkowe lokalizacje.
 

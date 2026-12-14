@@ -88,7 +88,7 @@ def snapshot(db, incident):
         if incident.detail:
             description += ". " + incident.detail
     places = [location]
-    if probe and not device and not recorder:
+    if probe and not device and not recorder and probe.location_id == location.id:
         # A fault of the probe concerns every location that it tests.
         served = [x for x in served_locations(db, probe) if x.id != location.id]
         places += served
@@ -316,7 +316,12 @@ def sweep_recorders(db, by_location, now):
             ended = db.scalar(
                 select(func.max(ProbeOutage.ended_at)).where(ProbeOutage.probe_id == probe.id)
             )
-            back = max(x for x in (back, probe.activated_at, ended) if x)
+            added = db.scalar(
+                select(ProbeExtraLocation.created_at).where(
+                    ProbeExtraLocation.location_id == recorder.location_id
+                )
+            )
+            back = max(x for x in (back, probe.activated_at, ended, added) if x)
         if (
             probe
             and probe.status == "online"
@@ -475,8 +480,15 @@ def sweep(context, now=None):
             ):
                 continue
             probe = by_location.get(device.location_id)
-            if probe and probe.status in {"offline", "conflict", "revoked"}:
-                # A site alarm explains loss of visibility.
+            if (
+                probe
+                and probe.status in {"offline", "conflict", "revoked"}
+                and (
+                    device.location_id == probe.location_id
+                    or not maintenance_until(db, None, now, location_id=probe.location_id)
+                )
+            ):
+                # A site alarm explains loss of visibility, unless service work silences it there.
                 continue
             if probe and not probe.activated_at:
                 # Prepared but not yet deployed: monitoring has not started for this location.
