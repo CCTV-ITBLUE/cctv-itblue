@@ -247,7 +247,9 @@ def test_running_agent_tests_a_camera_within_a_second_of_the_command(site, monke
         clicked = time.monotonic()
         site.client.post(site.control + "/revoke")
         runner.join(5)
-        assert not runner.is_alive() and agent.invalid_token
+        # Seen once on a busy server and never again: say what was holding it.
+        assert not runner.is_alive(), [x.name for x in threading.enumerate()]
+        assert agent.invalid_token
         assert time.monotonic() - clicked < 5
     finally:
         agent.stop.set()
