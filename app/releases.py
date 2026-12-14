@@ -29,6 +29,14 @@ RELEASES = (
     Release(
         version="1.5.0",
         changes=(
+            "Kamery z rejestratora można dodać razem: lista kanałów i jedno wspólne konto.",
+            "Stan rejestratora jest na ekranie sondy i w zakładce Sondy.",
+            "Jedna sonda może sprawdzać kilka lokalizacji, a urządzenia są wtedy pogrupowane.",
+        ),
+    ),
+    Release(
+        version="1.4.0",
+        changes=(
             "Rejestrator odpowiada na trzy pytania: czy nagrywa, czy dysk jest sprawny i czy "
             "nagranie da się odtworzyć.",
             "Przy kamerze widać, czy rejestrator ją nagrywa.",
