@@ -3,6 +3,7 @@
 import json
 import time
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -241,7 +242,9 @@ def test_retention_limit_has_a_margin(nvr):
         db.commit()
 
     def kept(days):
-        oldest = (utc_now().date() - timedelta(days=days)).isoformat()
+        # The recorder and the central count days where the recorder stands, not in UTC.
+        today = utc_now().astimezone(ZoneInfo("Europe/Warsaw")).date()
+        oldest = (today - timedelta(days=days)).isoformat()
         days = {"channel": 1, "oldest_day": oldest, "missing_days": 0}
         return check(nvr, reading(source(), coverage=days))
 
