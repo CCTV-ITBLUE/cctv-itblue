@@ -75,6 +75,16 @@ def maintenance_until(db, device_id, now=None, *, location_id=None):
     return max(ends, default=None)
 
 
+def probe_explains(db, probe, location_id, now=None):
+    """The alarm of the probe tells about the loss of this location.
+
+    Not while service work silences that alarm where the probe stands and the camera is elsewhere.
+    """
+    return location_id == probe.location_id or not maintenance_until(
+        db, None, now, location_id=probe.location_id
+    )
+
+
 def snapshot(db, incident):
     location = db.get(Location, incident.location_id)
     organization = db.get(Organization, location.organization_id)
@@ -90,7 +100,18 @@ def snapshot(db, incident):
     places = [location]
     if probe and not device and not recorder and probe.location_id == location.id:
         # A fault of the probe concerns every location that it tests.
-        served = [x for x in served_locations(db, probe) if x.id != location.id]
+        # An old outage does not take the locations added after it.
+        since = dict(
+            db.execute(
+                select(ProbeExtraLocation.location_id, ProbeExtraLocation.created_at).where(
+                    ProbeExtraLocation.probe_id == probe.id
+                )
+            ).all()
+        )
+        until = incident.closed_at or utc_now()
+        served = [
+            x for x in served_locations(db, probe) if x.id != location.id and since[x.id] <= until
+        ]
         places += served
         if served:
             description += ". Dotyczy też: " + ", ".join(x.name for x in served)
@@ -483,12 +504,9 @@ def sweep(context, now=None):
             if (
                 probe
                 and probe.status in {"offline", "conflict", "revoked"}
-                and (
-                    device.location_id == probe.location_id
-                    or not maintenance_until(db, None, now, location_id=probe.location_id)
-                )
+                and probe_explains(db, probe, device.location_id, now)
             ):
-                # A site alarm explains loss of visibility, unless service work silences it there.
+                # A site alarm explains loss of visibility.
                 continue
             if probe and not probe.activated_at:
                 # Prepared but not yet deployed: monitoring has not started for this location.

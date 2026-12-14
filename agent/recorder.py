@@ -5,7 +5,7 @@ from urllib.parse import urlunsplit
 import httpx
 
 from agent.onvif import DEVICE, MEDIA, OnvifError, call, camera_url, device_endpoint, element
-from agent.recordings import Lapi, LapiError, read_recordings
+from agent.recordings import Lapi, LapiError, plain, read_recordings
 
 RECORDING = "http://www.onvif.org/ver10/recording/wsdl"
 SEARCH = "http://www.onvif.org/ver10/search/wsdl"
@@ -90,7 +90,7 @@ def read_bcs_point(client, device_url, task, report):
                 for disk in report[target]:
                     value = by_id[disk["id"]].get("SmartStatus")
                     if isinstance(value, str) and value.strip():
-                        disk["smart_status"] = value.strip()[:80]
+                        disk["smart_status"] = plain(value).strip()[:80]
                     elif type(value) is int:
                         disk["smart_status"] = f"Kod {value}"
                 report["other_storage"] = any(

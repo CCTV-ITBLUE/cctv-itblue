@@ -129,6 +129,7 @@ class Probe:
         self.lock = threading.Lock()
         self.diagnostic_lock = threading.Lock()
         self.recorder_lock = threading.Lock()
+        self.assignment = None
         self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
         self.quick = QuickChecks(self)
@@ -446,9 +447,11 @@ class Probe:
             try:
                 task = self.request("GET", "recorders/next")["recorder"]
                 if task:
+                    place = self.assignment
                     with self.recorder_lock:
                         inspection = inspect_recorder(task, status_only=True, stopping=self.closing)
-                    self.note_recorder(task, inspection)
+                    if self.assignment == place:
+                        self.note_recorder(task, inspection)
                     self.request(
                         "POST",
                         f"recorders/{task['id']}/status",

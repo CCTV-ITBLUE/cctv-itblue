@@ -27,6 +27,7 @@ from app.kernel.services import served_locations
 from app.modules.alarms import service as alarms
 from app.modules.alarms.models import Incident
 from app.modules.reports.service import probe_silence
+from tests.test_notifications import deliver, recipient
 from tests.test_recorder_monitor import reading, source
 
 
@@ -297,11 +298,12 @@ def test_late_result_is_history_and_not_the_present_state(two):
 
 def test_service_work_where_the_probe_stands_does_not_hide_the_other_place(two):
     serve(two, two.garage)
+    recipient(two)
     now = utc_now()
     with two.sessions() as db:
         probe = db.scalar(select(Probe))
-        probe.last_seen_at = now - timedelta(hours=1)
-        db.get(Device, uuid.UUID(two.camera)).last_tested_at = now - timedelta(hours=1)
+        probe.last_seen_at = now - timedelta(minutes=20)
+        db.get(Device, uuid.UUID(two.camera)).last_tested_at = now - timedelta(minutes=20)
         db.add(
             MaintenanceWindow(
                 location_id=uuid.UUID(two.location),
@@ -314,6 +316,9 @@ def test_service_work_where_the_probe_stands_does_not_hide_the_other_place(two):
     alarms.sweep(Context(two.settings, two.sessions, two.app.state.modules, "alarms"), now)
     with two.sessions() as db:
         assert [str(x.device_id) for x in db.scalars(select(Incident))] == [two.camera]
+    sent = []
+    deliver(two, lambda cfg, target, message, id: sent.append((message["title"], message["body"])))
+    assert [title for title, _body in sent] == ["AWARIA: Wjazd — Garaż"]
 
 
 def test_recorder_of_an_added_location_gets_time_for_the_first_reading(two, monkeypatch):
@@ -355,6 +360,25 @@ def test_old_incident_does_not_take_the_new_place_of_the_probe(two):
     with two.sessions() as db:
         about = alarms.snapshot(db, db.scalar(select(Incident)))
         assert about["location_ids"] == [two.location] and "Dotyczy" not in about["description"]
+
+
+def test_old_outage_does_not_take_a_location_added_later(two):
+    now = utc_now()
+    with two.sessions() as db:
+        db.scalar(select(Probe)).last_seen_at = now - timedelta(hours=1)
+        db.commit()
+        alarms.check_stale_probes(db, 180, now)
+        db.commit()
+    tasks(two)  # the probe is back
+    with two.sessions() as db:
+        alarms.check_stale_probes(db, 180, utc_now())
+        db.commit()
+    serve(two, two.garage)
+    with two.sessions() as db:
+        incident = db.scalar(select(Incident))
+        assert incident.closed_at and alarms.snapshot(db, incident)["location_ids"] == [
+            two.location
+        ]
 
 
 def test_preview_of_a_location_taken_away_is_dropped(two):

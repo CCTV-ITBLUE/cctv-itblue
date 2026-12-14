@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.kernel.events import publish
 from app.kernel.models import Operator, Probe, utc_now
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import maintenance_until, snapshot
+from app.modules.alarms.service import maintenance_until, probe_explains, snapshot
 from app.modules.notifications.channels import effective
 from app.modules.notifications.crypto import decrypt, encrypt
 from app.modules.notifications.models import (
@@ -307,6 +307,7 @@ def deliver_one(context, delivery_id, sender=None):
                 and kind in {"opened", "reminder"}
                 and probe
                 and probe.status in {"offline", "conflict"}
+                and probe_explains(db, probe, incident.location_id, now)
             ):
                 item.next_attempt_at = now + timedelta(seconds=60)
                 db.commit()
