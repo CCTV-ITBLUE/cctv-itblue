@@ -601,7 +601,7 @@ class CertificateProbe(Probe):
                 "cycle_s": round(self.cycle_duration_s, 1),
             },
             "cameras": cameras,
-            "recorders": list(self.recent_recorders().values()) if state == "active" else [],
+            "recorders": self.screen_recorders() if state == "active" else [],
             "quick_interval_s": self.quick_interval_s,
             "usage_today": {
                 row["category"]: row["sent"] + row["received"]

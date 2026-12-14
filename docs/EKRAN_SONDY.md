@@ -15,7 +15,8 @@ Sonda (Raspberry Pi) pokazuje swój stan na podłączonym monitorze. To zwykły 
 
 ## Co widać
 
-1. Kolorowy pasek stanu: WSZYSTKO DZIAŁA, DO SPRAWDZENIA (liczba spraw), BRAK ŁĄCZNOŚCI, CZEKA NA DODANIE
+1. Kolorowy pasek stanu: WSZYSTKO DZIAŁA (tylko gdy wszystko jest sprawdzone i dobre), DZIAŁA, NIEPEŁNE DANE
+   (coś czeka na test, jest w serwisie albo rejestrator nie podaje danych; kolor niebieski), DO SPRAWDZENIA (liczba spraw), BRAK ŁĄCZNOŚCI, CZEKA NA DODANIE
    (z dużym kodem porównania), BEZ LOKALIZACJI, USUNIĘTA, CERTYFIKAT WYGASŁ, ZEGAR ROZSTROJONY, AGENT NIE DZIAŁA
    albo URUCHAMIANIE (do 150 s po włączeniu urządzenia).
 2. Cztery duże liczby: działające kamery, nagrywane kanały, opóźnienie centrali w ms i temperatura sondy.

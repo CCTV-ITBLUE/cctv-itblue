@@ -29,11 +29,12 @@ Style = Literal[
     "head",
     "frame",
     "bar",
+    "infobar",
     "okbar",
     "warnbar",
     "badbar",
 ]
-Line = Annotated[list[tuple[Text, Style]], Field(max_length=60)]
+Line = Annotated[list[tuple[Text, Style]], Field(max_length=160)]
 
 
 class ScreenPicture(ApiModel):

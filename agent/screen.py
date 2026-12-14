@@ -20,6 +20,7 @@ from agent.hints import STAGES, camera_hint
 
 STATUS = "/run/cctv-probe-v2/status.json"
 STARTING_S = 150  # after power on
+SILENT_S = 180  # the central is asked every 30 seconds
 STALE_AFTER = 30  # seconds without a new snapshot: the agent is not running
 VIEWS = ("main", "cameras", "log", "network")
 VIEW_NAMES = {"main": "Stan", "cameras": "Kamery", "log": "Dziennik", "network": "Sieć"}
@@ -54,7 +55,7 @@ REJECTED = {
     "id_collision": "powtórzony numer wyniku",
 }
 MARKS = {"ok": "OK", "warn": "UWAGA", "bad": "BŁĄD", "dim": "--"}
-PL = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ●→─│┌┐└┘█·°", "acelnoszzACELNOSZZ*>-|++++#-o")
+PL = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ●■→─│┌┐└┘█·°", "acelnoszzACELNOSZZ*#>-|++++#-o")
 
 
 # ---------------------------------------------------------------- reading
@@ -281,6 +282,9 @@ def banner(snap, now, found=()):
     levels = [level for _name, level, _value, _hint in found]
     if problems := sum(level in {"warn", "bad"} for level in levels):
         return (f"DO SPRAWDZENIA: {problems}", "bad" if "bad" in levels else "warn"), contact
+    unsure = [f"{name}: {value}" for name, level, value, _hint in found if level == "dim"]
+    if unsure:  # never green while something is not known
+        return ("DZIAŁA, NIEPEŁNE DANE", "info"), unsure[0]
     return ("WSZYSTKO DZIAŁA", "ok"), contact
 
 
@@ -327,6 +331,15 @@ def checks(snap, host, now):
             f"{where}, {error_text(central.get('last_error'))}, "
             f"nieudane próby: {central['failures']}",
             "Sprawdź, czy komputer z centralą jest włączony. Klawisz c testuje połączenia.",
+        )
+    elif not (seen := parse(central.get("last_ok_at"))):
+        add("Centrala", "dim", f"{where}, jeszcze bez odpowiedzi")
+    elif (now - seen).total_seconds() > SILENT_S:
+        add(
+            "Centrala",
+            "warn",
+            f"{where}, ostatni kontakt {ago(central['last_ok_at'], now)}",
+            "Sonda przestała pytać centralę. Uruchom sondę ponownie, jeśli to nie minie.",
         )
     else:
         add("Centrala", "ok", f"{where}, {link_text(central)}")
@@ -380,7 +393,8 @@ def checks(snap, host, now):
     failed = [
         camera_name(c) for c, r in zip(cameras, last, strict=True) if camera_hint(r) is not None
     ]
-    tested = sum(bool(r) for r in last)
+    states = [camera_state(c, now) for c in cameras]
+    working, late = states.count("ok"), states.count("late")
     if not cameras:
         level = "warn" if state == "active" else "dim"
         add("Kamery", level, "brak kamer", "Dodaj kamerę w panelu i sprawdź, czy jest włączona.")
@@ -392,16 +406,25 @@ def checks(snap, host, now):
             f"problem: {len(failed)} z {len(cameras)} ({names})",
             next(h for c in cameras if (h := camera_hint(c.get("last") or {}, c.get("port")))),
         )
+    elif late:
+        add(
+            "Kamery",
+            "warn",
+            f"bez aktualnego testu: {late} z {len(cameras)}",
+            "Testy kamer stoją. Uruchom sondę ponownie, jeśli to nie minie.",
+        )
     else:
-        waiting = len(cameras) - tested
+        waiting, service = states.count("untested"), states.count("service")
         more = f", czeka na pierwszy test: {waiting}" if waiting else ""
+        more += f", w serwisie: {service}" if service else ""
         quick = snap.get("quick_interval_s")
         often = f", sprawdzane co {quick} s" if quick else ""
-        add("Kamery", "ok", f"działa {tested} z {len(cameras)}{more}{often}")
+        level = "ok" if working == len(cameras) else "dim"
+        add("Kamery", level, f"działa {working} z {len(cameras)}{more}{often}")
     recorders = snap.get("recorders") or []
     if recorders:
         wrong = [r for r in recorders if recorder_problem(r)]
-        unsure = [r["name"] for r in recorders if r.get("unread") or r.get("disk_ok") is None]
+        unsure = [str(r.get("name")) for r in recorders if recorder_level(r) == "dim"]
         if wrong:
             names = ", ".join(r["name"] for r in wrong[:2])
             names += f" i {len(wrong) - 2} innych" if len(wrong) > 2 else ""
@@ -526,6 +549,45 @@ def camera_lines(snap, now, limit=None):
     return out
 
 
+def camera_state(camera, now):
+    """ok, bad, late (the last test is too old), untested or service. Only ok is green."""
+    last = camera.get("last") or {}
+    if camera_hint(last) is not None:
+        return "bad"
+    if last.get("outcome") is None:
+        return "untested"
+    tested = parse(last.get("tested_at"))
+    allowed = 3 * (camera.get("interval_s") or 300) + 60
+    if not tested or (now - tested).total_seconds() > allowed:
+        return "late"
+    return "ok" if last["outcome"] == "online" else "service"
+
+
+STATE_LEVELS = {"ok": "ok", "bad": "bad", "late": "warn"}
+
+
+def recorder_level(recorder):
+    """ok only when every channel records and the disk is known to be good."""
+    if recorder_problem(recorder):
+        return "bad"
+    channels = recorder.get("channels") or 0
+    complete = (
+        recorder.get("state") == "ok"
+        and not recorder.get("unread")
+        and recorder.get("disk_ok") is True
+        and channels
+        and recorder.get("recording") == channels
+        and (recorder.get("playback") or {}).get("outcome") in (None, "ok")
+    )
+    return "ok" if complete else "dim"
+
+
+def recording_level(recorder):
+    if recorder.get("recording") == recorder.get("channels"):
+        return "ok"
+    return "bad" if recorder.get("stopped") else "dim"
+
+
 def recorder_problem(recorder):
     """The fault in words, or nothing. Missing data is not a fault."""
     state = recorder.get("state")
@@ -565,10 +627,13 @@ def recorder_lines(recorders, now):
         cells = [
             (f"  {recorder.get('name')}", "plain"),
             (recorder.get("address"), "plain"),
-            (f"{good} z {total}", "ok" if good == total else "bad")
+            (f"{good} z {total}", recording_level(recorder))
             if reached and total
             else ("brak danych", "dim"),
-            (recorder.get("disk"), {True: "ok", False: "bad"}.get(recorder.get("disk_ok"), "dim"))
+            (
+                recorder.get("disk") or "brak danych",
+                {True: "ok", False: "bad"}.get(recorder.get("disk_ok"), "dim"),
+            )
             if reached
             else ("brak danych", "dim"),
             (word + (f", {ago(played['at'], now)}" if played else ""), style),
@@ -594,8 +659,8 @@ def places_of(snap):
     return sorted(out, key=lambda x: (x[0], x[1]))
 
 
-def place_title(name, cameras):
-    working = sum((c.get("last") or {}).get("outcome") == "online" for c in cameras)
+def place_title(name, cameras, now):
+    working = sum(camera_state(c, now) == "ok" for c in cameras)
     count = f"   kamery: działa {working} z {len(cameras)}" if cameras else ""
     return row((f" {(name or 'URZĄDZENIA').upper()}", "title"), (count, "dim"))
 
@@ -604,7 +669,7 @@ def all_places(snap, now):
     """The whole list with every stage of every test, for the view opened with a key."""
     out = []
     for _fine, name, cameras, recorders in places_of(snap):
-        out.append(place_title(name, cameras))
+        out.append(place_title(name, cameras, now))
         out += recorder_lines(recorders, now) if recorders else []
         out += camera_lines({"cameras": cameras}, now) if cameras else []
         out.append([])
@@ -625,6 +690,8 @@ def camera_cell(camera, now, width):
     last = camera.get("last") or {}
     label, style = OUTCOMES.get(last.get("outcome"), ("Czeka na test", "dim"))
     when = ago(last.get("tested_at"), now) if last else "--"
+    if camera_state(camera, now) == "late":
+        label, style = "Brak testu", "warn"
     name = max(10, width - 48)
     return [
         (" ● ", style),
@@ -642,16 +709,21 @@ def recorder_row(recorder, now, width):
     reached = recorder.get("state") == "ok"
     facts = []
     if reached and total:
-        facts += [(f"nagrywa {good} z {total}", "ok" if good == total else "bad")]
+        facts += [(f"nagrywa {good} z {total}", recording_level(recorder))]
+    elif reached:
+        facts += [("nagrywanie nieznane", "dim")]
+    elif not problem:
+        facts += [("brak odczytu, sprawdź konto rejestratora w panelu", "dim")]
     if reached and recorder.get("disk"):
         level = {True: "ok", False: "bad"}.get(recorder.get("disk_ok"), "dim")
         facts += [(f"dysk {recorder['disk']}", level)]
     if played:
         word, level = PLAYBACK.get(played.get("outcome"), ("nieznane", "dim"))
         facts += [(f"odtworzenie {word} {ago(played.get('at'), now)}", level)]
-    facts += [(f"odczyt {ago(recorder.get('at'), now)}", "dim")]
+    if recorder.get("at"):
+        facts += [(f"odczyt {ago(recorder['at'], now)}", "dim")]
     line = [
-        (" ■ ", "bad" if problem else "ok" if reached else "dim"),
+        (" ■ ", recorder_level(recorder)),
         (fit(recorder.get("name"), max(10, min(30, width - 48))) + " ", "plain"),
         (fit(recorder.get("address"), 15) + " ", "dim"),
     ]
@@ -666,7 +738,7 @@ def place_lines(snap, now, width):
     columns = 2 if width >= 130 else 1
     cell = width // columns
     for _fine, name, cameras, recorders in places_of(snap):
-        out.append(("head", place_title(name, cameras)))
+        out.append(("head", place_title(name, cameras, now)))
         for recorder in sorted(recorders, key=lambda r: recorder_problem(r) is None):
             out.append(("row", recorder_row(recorder, now, width)))
             if problem := recorder_problem(recorder):
@@ -792,26 +864,28 @@ BIG = {  # each sign is 5 rows high; '#' is a filled cell
 def big(text, style):
     """Digits made of filled cells, readable from the other end of a room: five rows."""
     rows = [[] for _ in range(5)]
-    for sign in text:
+    for place, sign in enumerate(text):
         shape = BIG[sign].ljust(19)
         for index, line in enumerate(rows):
             for mark in shape[index * 4 : index * 4 + 3]:
                 line.append(("  ", style + "bar") if mark == "#" else ("  ", "plain"))
-            line.append((" ", "plain"))
+            if place < len(text) - 1:
+                line.append((" ", "plain"))
     return rows
 
 
 def big_width(text):
-    return 7 * len(text)
+    return 7 * len(text) - 1
 
 
 def tile(title, number, style, caption, width):
     """A framed box: a name, one large number and a line that explains it."""
     inner = width - 2
-    if len(number) > 1 and big_width(number) > inner - 2:
-        number = number.split("/")[0]
+    if big_width(number) > inner - 2:  # what does not fit as a picture is said in words
+        first, _, rest = number.partition("/")
+        number, caption = first, f"z {rest}, {caption}" if rest else caption
     if big_width(number) > inner - 2:
-        number = "-"
+        number, caption = "-", f"{number} {caption}"
     out = [
         [("┌─", "frame"), (f" {title} ", "title"), ("─" * (inner - len(title) - 3) + "┐", "frame")]
     ]
@@ -828,22 +902,26 @@ def tiles(snap, host, now, found, width):
     levels = {name: level for name, level, _value, _hint in found}
 
     def style(name):
-        level = levels.get(name, "dim")
-        return level if level in {"ok", "warn", "bad"} else "ok"
+        level = levels.get(name)
+        return level if level in {"ok", "warn", "bad"} else "info"
 
     cameras, recorders = snap.get("cameras") or [], snap.get("recorders") or []
     central = snap.get("central") or {}
     each = (width - 3) // 4
-    working = sum((c.get("last") or {}).get("outcome") == "online" for c in cameras)
-    failed = sum(camera_hint(c.get("last") or {}) is not None for c in cameras)
-    waiting = len(cameras) - working - failed
+    states = [camera_state(c, now) for c in cameras]
+    working, failed, late = states.count("ok"), states.count("bad"), states.count("late")
+    waiting, service = states.count("untested"), states.count("service")
     say = "wszystkie działają"
     if not cameras:
         say = "brak kamer"
     elif failed:
         say = f"z problemem: {failed}"
+    elif late:
+        say = f"bez aktualnego testu: {late}"
     elif waiting:
         say = f"czeka na test: {waiting}"
+    elif service:
+        say = f"w serwisie: {service}"
     channels = sum(r.get("channels") or 0 for r in recorders)
     recording = sum(r.get("recording") or 0 for r in recorders)
     if not recorders:
@@ -854,8 +932,10 @@ def tiles(snap, host, now, found, width):
         about = "kanałów nagrywa"
         if any(r.get("disk_ok") is False for r in recorders):
             about += ", sprawdź dysk"
-        elif all(r.get("disk_ok") for r in recorders):
+        elif all(recorder_level(r) == "ok" for r in recorders):
             about += ", dysk sprawny"
+        elif not any(recorder_problem(r) for r in recorders):
+            about += ", dane niepełne"
     link = "-" if central.get("failures") else central.get("rtt_ms")
     reply = "brak łączności" if central.get("failures") else "ms opóźnienia, połączona"
     temperature = host.get("temp")
@@ -868,14 +948,14 @@ def tiles(snap, host, now, found, width):
         tile(
             "KAMERY",
             f"{working}/{len(cameras)}" if cameras else "-",
-            "bad" if failed else "ok" if cameras else "warn",
+            style("Kamery"),
             say,
             each,
         ),
         tile(
             "NAGRYWANIE",
             f"{recording}/{channels}" if channels else "-",
-            "bad" if any(recorder_problem(r) for r in recorders) else "ok",
+            style("Rejestratory"),
             about,
             each,
         ),
@@ -889,7 +969,7 @@ def tiles(snap, host, now, found, width):
         tile(
             "TEMPERATURA SONDY",
             "-" if temperature is None else f"{temperature:.0f}",
-            style("Urządzenie"),
+            "info" if temperature is None else style("Urządzenie"),
             ", ".join(["°C", *load]),
             each,
         ),
@@ -905,7 +985,7 @@ def tiles(snap, host, now, found, width):
 
 def headline(title, style, detail, width, tall):
     """The state as a coloured strip across the whole screen."""
-    strip = {"ok": "okbar", "warn": "warnbar", "bad": "badbar"}.get(style, "bar")
+    strip = {"info": "infobar", "ok": "okbar", "warn": "warnbar", "bad": "badbar"}.get(style, "bar")
     room = width - len(title) - 6
     text = "  " + title + "    " + fit(detail, room).rjust(room)
     text = [(fit("  " + title + "    " + detail, width), strip)] if room < 10 else [(text, strip)]
@@ -985,7 +1065,11 @@ def main_view(snap, host, now, width, room):
         lines.append([])
     left = room - len(lines)
     # Devices must not disappear under a long list of other matters.
-    lines += trouble[: max(3, left - min(len(places), max(3, left // 2)))]
+    allowed = max(3, left - min(len(places), max(3, left // 2)))
+    if len(trouble) > allowed:
+        rest = sum(line[0][0] == " ● " for line in trouble[allowed - 1 :] if line)
+        trouble = [*trouble[: allowed - 1], row((f"   i {rest} innych spraw", "warn"))]
+    lines += trouble
     left = room - len(lines)
     if places:
         below = len(own) + 1 if left - len(own) - 1 >= min(len(places), 6) else 0
@@ -1062,7 +1146,8 @@ def link_text(central):
     rtt, offset = central.get("rtt_ms"), central.get("clock_offset_ms")
     if rtt is None:
         return "brak pomiaru"
-    return f"opóźnienie {rtt:.0f} ms, różnica zegara {offset:+.0f} ms"
+    drift = "" if offset is None else f", różnica zegara {offset:+.0f} ms"
+    return f"opóźnienie {rtt:.0f} ms{drift}"
 
 
 def _event(event):
@@ -1099,7 +1184,11 @@ def render_text(snap, host, now, width, height, view="main", check=None, ascii_o
     """Plain-text screenshot, used by tests and for a quick look without a terminal."""
     out = []
     for segments in build(snap, host, now, width, height, view, check):
-        text = "".join(t for t, _ in segments)
+        # The large digits are coloured spaces, which plain text would lose.
+        text = "".join(
+            "#" * len(t) if t.isspace() and s.endswith("bar") and len(t) < width else t
+            for t, s in segments
+        )
         out.append((ascii_text(text) if ascii_only else text)[:width])
     out += [system_line(snap, host, now)[:width], footer(view, False)[:width]]
     out = [ascii_text(line) if ascii_only else line for line in out]
@@ -1137,6 +1226,7 @@ def run(screen, args):
         "title": (curses.COLOR_CYAN, -1),
         "head": (curses.COLOR_CYAN, -1),
         "bar": (curses.COLOR_WHITE, curses.COLOR_BLUE),
+        "infobar": (curses.COLOR_BLACK, curses.COLOR_CYAN),
         "okbar": (curses.COLOR_BLACK, curses.COLOR_GREEN),
         "warnbar": (curses.COLOR_BLACK, curses.COLOR_YELLOW),
         "badbar": (curses.COLOR_BLACK, curses.COLOR_RED),

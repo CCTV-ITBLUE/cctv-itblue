@@ -90,7 +90,7 @@ def test_screen_needs_an_operator_and_a_valid_probe(site):  # noqa: F811
         [[["x", "blink"]]],
         [[["x" * 201, "ok"]]],
         [[["x", "ok"]]] * 61,
-        [[["x", "ok"]] * 61],
+        [[["x", "ok"]] * 161],
     ):
         assert send(site, wrong).status_code == 422
     with site.sessions() as db:

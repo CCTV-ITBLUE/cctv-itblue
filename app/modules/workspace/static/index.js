@@ -300,7 +300,7 @@ function probeState(p){
         ${fold('outages:'+p.id,`Przerwy w łączności (${outages.length})`,outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p>Nie zapisano żadnej przerwy.</p>')}
         ${fold('technical:'+p.id,'Dane techniczne',`<div class="facts"><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja programu</span>${esc(p.software_version||'—')}</p><p><span>Odrzucone wyniki</span>${esc(h.queue_rejected??'—')}</p></div>${usageLine(p.id)}`)}`;
 }
-const screenStyles=new Set(['dim','ok','warn','bad','title','head','frame','bar','okbar','warnbar','badbar']);
+const screenStyles=new Set(['dim','ok','warn','bad','title','head','frame','bar','infobar','okbar','warnbar','badbar']);
 function probeScreen(p){
     if(!probeScreenSupported(p))return `<p class="note">Podgląd ekranu działa od wersji sondy 1.1.0${p.software_version?`, ta ma ${esc(p.software_version)}`:''}.</p>`;
     const shown=probeUi.screen?.id===p.id?probeUi.screen:null;

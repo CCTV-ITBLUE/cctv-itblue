@@ -64,7 +64,8 @@
 .screen-title { font-weight: 700; }
 .screen-frame { color: var(--line-strong); }
 .screen-bar { background: var(--accent-bg); color: var(--text); }
-.screen-okbar, .screen-warnbar, .screen-badbar { color: var(--bg); font-weight: 700; }
+.screen-infobar, .screen-okbar, .screen-warnbar, .screen-badbar { color: var(--bg); font-weight: 700; }
+.screen-infobar { background: var(--accent-text); }
 .screen-okbar { background: var(--ok); }
 .screen-warnbar { background: var(--warn); }
 .screen-badbar { background: var(--bad); }

@@ -130,6 +130,8 @@ class Probe:
         self.diagnostic_lock = threading.Lock()
         self.recorder_lock = threading.Lock()
         self.assignment = None
+        self.views_lock = threading.Lock()
+        self.known_recorders = {}  # as the central last told; empty with a central before 1.6.0
         self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
         self.quick = QuickChecks(self)
@@ -423,14 +425,14 @@ class Probe:
 
     def note_recorder(self, task, inspection):
         at = utcnow().isoformat(timespec="seconds")
-        views = self.recorder_views
         try:
-            view = recorder_view(task, inspection, at, views.get(task["id"]))
+            view = recorder_view(task, inspection, at, self.recorder_views.get(task["id"]))
         except (KeyError, TypeError, AttributeError) as exc:
             log.warning("Rejestratora nie pokazano na ekranie (%s).", type(exc).__name__)
             return
         # Replaced whole: another thread reads it for the screen.
-        self.recorder_views = self.recent_recorders() | {task["id"]: view}
+        with self.views_lock:
+            self.recorder_views = self.recent_recorders() | {task["id"]: view}
 
     def recent_recorders(self):
         """A removed recorder disappears. Read every 5 minutes, or 1 hour after a bad password."""
@@ -445,13 +447,25 @@ class Probe:
         """Forget what the operator removed. A central before 1.6.0 does not say; age decides."""
         if known is None:
             return
-        told = {row["id"]: row for row in known}
-        self.recorder_views = {
-            key: view
-            | {"name": plain(told[key]["name"])[:60], "location": plain(told[key]["location"])[:60]}
-            for key, view in self.recorder_views.items()
-            if key in told
+        told = {
+            row["id"]: {key: plain(row.get(key))[:60] for key in ("name", "location")}
+            for row in known
         }
+        with self.views_lock:
+            self.known_recorders = told
+            self.recorder_views = {
+                key: view | told[key] for key, view in self.recorder_views.items() if key in told
+            }
+
+    def screen_recorders(self):
+        """Also the ones which exist but were not read lately: silence must not look like health."""
+        with self.views_lock:
+            views = self.recent_recorders()
+            return [*views.values()] + [
+                {**row, "address": "", "at": None, "state": "unread", "unread": True}
+                for key, row in self.known_recorders.items()
+                if key not in views
+            ]
 
     def recorder_loop(self):
         while not self.closing():

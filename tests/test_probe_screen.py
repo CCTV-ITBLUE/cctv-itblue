@@ -82,6 +82,13 @@ def snapshot(**changes):
     return data
 
 
+def well(**changes):
+    """Everything known and good."""
+    data = snapshot(health={"queue_pending": 0, "queue_rejected": 0})
+    data["cameras"][1]["last"] = {"tested_at": at(-30), "outcome": "online"}
+    return data | changes
+
+
 HOST = {
     "hostname": "raspberrypi",
     "cpu": 7.0,
@@ -104,7 +111,7 @@ def test_main_screen_says_the_state_first_and_only_then_the_details():
     out = "\n".join(out)
     assert "centrala odrzucila 1" in out and "192.0.2.50" in out
     assert "Dziala" in out and "Czeka na test" in out
-    healthy = text(snapshot(health={"queue_pending": 0, "queue_rejected": 0}))
+    healthy = text(well())
     assert "WSZYSTKO DZIALA" in healthy and "DO SPRAWDZENIA" not in healthy
     log = text(snapshot(), "log")
     assert "Przyjeta przez centrale" in log and "182 ms" in log
@@ -256,7 +263,7 @@ def test_snapshot_lists_chosen_fields_and_never_secrets():
         clock_ok=True,
         batches=[],
         quick_interval_s=10,
-        recent_recorders=dict,
+        screen_recorders=list,
         state=SimpleNamespace(
             count=lambda: 0,
             rejected_count=lambda: 0,
@@ -406,10 +413,79 @@ def test_screen_groups_by_location_and_a_fault_comes_first():
 
 def test_removed_or_renamed_recorder_changes_on_the_screen_at_once():
     view = {"at": datetime.now(UTC).isoformat(), "state": "ok", "name": "Stara", "location": "A"}
-    agent = SimpleNamespace(recorder_views={"1": view, "2": dict(view)})
+    agent = SimpleNamespace(
+        recorder_views={"1": view, "2": dict(view)},
+        known_recorders={},
+        views_lock=threading.Lock(),
+    )
+    agent.recent_recorders = lambda: Probe.recent_recorders(agent)
     Probe.keep_recorders(agent, None)  # a central that does not say
     assert len(agent.recorder_views) == 2
     Probe.keep_recorders(agent, [{"id": "2", "name": "Nowa", "location": "B"}])
     assert [(x["name"], x["location"]) for x in agent.recorder_views.values()] == [("Nowa", "B")]
+    agent.recorder_views["2"]["at"] = "2020-01-01T00:00:00+00:00"  # reading stopped long ago
+    (silent,) = Probe.screen_recorders(agent)
+    assert silent["name"] == "Nowa" and silent["state"] == "unread"
+    assert screen.recorder_level(silent) == "dim"
     Probe.keep_recorders(agent, [])
-    assert agent.recorder_views == {}
+    assert agent.recorder_views == {} and Probe.screen_recorders(agent) == []
+
+
+def test_never_green_while_something_is_unknown():
+    def state(**changes):
+        snap = well(**changes)
+        found = screen.checks(snap, HOST, NOW)
+        (title, style), _ = screen.banner(snap, NOW, found)
+        lines(snap)
+        return title, style, found
+
+    assert state(recorders=[recorder()])[:2] == ("WSZYSTKO DZIAŁA", "ok")
+    silent = {"name": "NVR", "location": "", "address": "", "at": None, "state": "unread"}
+    for one in (
+        recorder(unread=True, channels=0, recording=0, disk_ok=None, disk="brak danych"),
+        recorder(state="onvif_response", channels=0, recording=0, unread=True, disk_ok=None),
+        recorder(channels=4, recording=1),
+        recorder(disk_ok=None),
+        recorder(playback={"at": at(-70), "channel": 1, "outcome": "unavailable"}),
+        silent | {"unread": True},
+    ):
+        title, style, _ = state(recorders=[recorder(), one])
+        assert (title, style) == ("DZIAŁA, NIEPEŁNE DANE", "info"), one
+        picture = screen.picture(well(recorders=[one]), HOST, NOW)
+        tile = [s for line in picture[4:12] for t, s in line if s.endswith("bar")]
+        assert "infobar" in tile
+    cameras = well()["cameras"]
+    for last, style in (
+        (None, "info"),
+        ({"tested_at": at(-30), "outcome": "skipped_maintenance"}, "info"),
+        ({"tested_at": at(-86400 * 3), "outcome": "online"}, "warn"),
+        ({"tested_at": None, "outcome": "online"}, "warn"),
+    ):
+        title, got, found = state(cameras=[cameras[0], cameras[1] | {"last": last}])
+        assert got == style and title != "WSZYSTKO DZIAŁA"
+        assert "działa 2" not in str(found)
+    assert state(central={"last_ok_at": at(-7200), "failures": 0})[1] == "warn"
+    assert state(central={"last_ok_at": None, "failures": 0})[1] == "info"
+
+
+def test_widest_numbers_fit_what_the_central_accepts():
+    from app.kernel.probe_screen import ScreenPicture
+
+    one = well()["cameras"][0]
+    for cameras in (8, 48, 80, 100, 188):
+        for channels in (8, 48, 104):
+            for ms in (4.0, 104.0, 1048.0):
+                snap = well(
+                    cameras=[one] * cameras,
+                    recorders=[recorder(channels=channels, recording=channels)],
+                    central={"last_ok_at": at(-5), "failures": 0, "rtt_ms": ms},
+                )
+                picture = screen.picture(snap, HOST, NOW)
+                ScreenPicture(lines=picture)
+                whole = screen.render_text(snap, HOST, NOW, 160, 45)
+                assert "###" in whole
+                for width in (100, 160):
+                    tiles = screen.tiles(snap, HOST, NOW, screen.checks(snap, HOST, NOW), width)
+                    assert {sum(len(t) for t, _ in line) for line in tiles} == {
+                        4 * ((width - 3) // 4) + 3
+                    }
