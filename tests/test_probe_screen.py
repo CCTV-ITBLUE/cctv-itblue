@@ -173,7 +173,7 @@ def test_every_size_fits_and_every_row_is_a_known_style():
 
 def test_start_of_the_device_is_not_a_fault():
     assert screen.repaint_after({"uptime_s": 20}) == 10 and screen.repaint_after({}) == 10
-    assert screen.repaint_after({"uptime_s": 900}) == 300
+    assert screen.repaint_after({"uptime_s": 900}) == 60
     assert screen.settle({"agent": "missing"}, {"uptime_s": 20}) == {"agent": "starting"}
     assert screen.settle({"agent": "missing"}, {"uptime_s": 900}) == {"agent": "missing"}
     assert screen.settle({"agent": "missing"}, {}) == {"agent": "missing"}

@@ -1,6 +1,6 @@
 # Zmiany
 
-## Agent 1.4.1
+## Agent 1.4.2
 
 - Komunikaty systemu wypisywane na konsoli przy starcie nie zostają już na ekranie sondy. Centrala bez zmian.
 

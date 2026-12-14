@@ -1223,7 +1223,7 @@ def paint_console():
 def repaint_after(host):
     """Seconds between full repaints: often after power on, then rarely, as it can flicker."""
     uptime = host.get("uptime_s")
-    return 10 if uptime is None or uptime < 300 else 300
+    return 10 if uptime is None or uptime < 300 else 60
 
 
 def run(screen, args):
