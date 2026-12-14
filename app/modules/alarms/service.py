@@ -263,8 +263,20 @@ def judge_recorder(db, recorder, now, found):
             close(db, incident, now)
         elif verdict is False:
             close(db, incident, now, "changed")
+    db.flush()
+    whole = {
+        cause.value
+        for cause in db.scalars(
+            select(Incident.cause).where(
+                Incident.recorder_id == recorder.id,
+                Incident.channel.is_(None),
+                Incident.closed_at.is_(None),
+            )
+        )
+    }
     for (cause, channel), text in found.items():
-        if text:
+        # While the alarm of the whole recorder stays open, its channels are not told again.
+        if text and (channel is None or cause not in whole):
             open_alarm(
                 db,
                 recorder.location_id,

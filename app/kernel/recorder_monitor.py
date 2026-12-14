@@ -273,24 +273,29 @@ def assess(db, recorder, now):
         present = {row.channel for row in rows}
 
     def gather(cause, verdicts, summary):
-        """One alarm per channel, or one for the whole recorder when many fail together."""
+        """One alarm per channel, or one for the whole recorder when many fail together.
+
+        A verdict is the fault, False (works), None (unknown) or "" (another alarm tells it).
+        """
         bad = {row.channel: text for row, text in verdicts if text}
-        known = [row for row, text in verdicts if text is not None]
+        known = {row: text for row, text in verdicts if text is not None}
         many = len(bad) > MANY
-        for row in known:
-            found[cause, row.channel] = False if many else bad.get(row.channel)
+        for row, text in known.items():
+            found[cause, row.channel] = False if many or text == "" else text or None
         if many:
             found[cause, None] = f"{summary}: {len(bad)} z {len(rows)}"
         # With so few left unknown, what remains is told channel by channel.
         elif known and len(bad) + len(rows) - len(known) <= MANY:
-            found[cause, None] = False if bad else None
+            found[cause, None] = False if bad or "" in known.values() else None
 
     def recording(row):
         current = channel_state(row, recorder, now)
         if current == "unknown":
             return None
         if current != "stopped":
-            return False if current == "recording" or camera_off(db, row) else None
+            if current == "recording":
+                return False
+            return "" if camera_off(db, row) else None
         last = (
             f"ostatnie nagranie {row.recorded_at.astimezone(zone):%d.%m.%Y %H:%M}"
             if row.recorded_at
@@ -300,8 +305,10 @@ def assess(db, recorder, now):
         return f"{label(db, row)}: {last}{lost}"
 
     def playback(row):
-        if row.playback_state == "ok" or row.channel not in present:
+        if row.playback_state == "ok":
             return False
+        if row.channel not in present:
+            return ""
         # Never played anything yet: perhaps this model needs another method, so no alarm.
         if row.playback_failures >= 2 and recorder.playback_ok_at:
             return f"{label(db, row)}: zapis jest na liście, ale nie daje obrazu"
@@ -334,7 +341,11 @@ def assess(db, recorder, now):
                 f"{label(db, worst)}: {days[worst]} z {recorder.min_days} dni"
                 + (f" (kanałów poniżej: {len(short)})" if len(short) > 1 else "")
             )
-        elif days and min(days.values()) >= recorder.min_days:
+        elif (
+            days
+            and min(days.values()) >= recorder.min_days
+            and all(row in days for row in rows if row.channel in present)
+        ):
             found["retention_short", None] = None
     return found
 

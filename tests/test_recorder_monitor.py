@@ -605,3 +605,43 @@ def test_slow_answer_and_stop_end_the_reading(monkeypatch):
         lapi(answers([])).get("System/Time")
     with pytest.raises(recordings.LapiError):
         recordings.coverage(lapi(answers([])), 1, date(2026, 3, 5), lambda: True)
+
+
+def test_camera_going_off_is_not_announced_as_repaired(nvr):
+    start = utc_now() - timedelta(hours=3)
+    stopped = source(recording=False, age=None, address=nvr.camera_ip)
+    check(nvr, reading(source(address=nvr.camera_ip)), start)
+    assert list(check(nvr, reading(stopped), start + timedelta(minutes=30)))
+    with nvr.sessions() as db:
+        db.scalar(select(Device)).status = "offline"
+        db.commit()
+    assert check(nvr, reading(stopped), start + timedelta(minutes=35)) == {}
+    assert closed_kinds(nvr) == ["changed"]
+
+
+def test_retention_is_not_repaired_by_a_channel_without_an_answer(nvr):
+    with nvr.sessions() as db:
+        db.scalar(select(Recorder)).min_days = 30
+        db.commit()
+
+    def told(channel, days):
+        oldest = days and (utc_now().date() - timedelta(days=days)).isoformat()
+        extra = {"playback": {"channel": channel, "outcome": "ok"}}
+        if days:
+            extra["coverage"] = {"channel": channel, "oldest_day": oldest, "missing_days": 0}
+        return check(nvr, reading(source(1), source(2), **extra))
+
+    told(2, 40)
+    assert list(told(1, 10)) == [("retention_short", None)]
+    assert list(told(1, None)) == [("retention_short", None)]
+    assert told(1, 31) == {}
+
+
+def test_one_lost_list_does_not_split_the_alarm_of_the_whole_recorder(nvr):
+    start = utc_now() - timedelta(hours=3)
+    check(nvr, reading(*[source(n) for n in range(1, 5)]), start)
+    stopped = [source(n, recording=False, age=None) for n in range(1, 5)]
+    whole = check(nvr, reading(*stopped), start + timedelta(minutes=30))
+    assert list(whole) == [("not_recorded", None)]
+    stopped[0] = source(1, recording=None, age=None, searched=False)
+    assert check(nvr, reading(*stopped), start + timedelta(minutes=35)) == whole

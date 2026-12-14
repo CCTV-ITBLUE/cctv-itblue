@@ -23,6 +23,7 @@ Sonda niczego w rejestratorze nie zmienia. Pobrany obraz sprawdza w pamięci i n
 | Nie można sprawdzić nagrywania | Rejestrator przestał podawać dane, które podawał wcześniej |
 
 - Brak odpowiedzi to „brak danych”: nie otwiera i nie zamyka alarmu.
+- Gdy rejestrator twierdzi, że nagrywa, a lista nagrań jest pusta, alarm przychodzi po około 2 godzinach.
 - Wyłączona kamera ma własny alarm, więc alarm nagrywania wtedy nie powstaje.
 - Gdy stanie więcej niż trzy kanały naraz, przychodzi jeden alarm całego rejestratora.
 - Macierzy RAID, dysków sieciowych i trybu tylko do odczytu nie oceniamy. Skutek, czyli brak nagrań, jest wykrywany.
