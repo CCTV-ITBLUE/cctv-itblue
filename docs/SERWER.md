@@ -125,7 +125,7 @@ niedostępny.
 ```sh
 sudo cp deploy/cctv-api.service deploy/cctv-module@.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now cctv-api cctv-module@alarms cctv-module@notifications cctv-module@reports
+sudo systemctl enable --now cctv-api cctv-module@alarms cctv-module@notifications cctv-module@reports cctv-module@telegram_bot
 curl http://127.0.0.1:8000/health/live
 ```
 

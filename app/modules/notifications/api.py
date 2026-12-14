@@ -14,14 +14,12 @@ from app.kernel.models import Location, utc_now
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
-from app.modules.alarms.models import Incident
-from app.modules.alarms.service import snapshot
 from app.modules.notifications.models import (
     NotificationAttempt,
     NotificationDelivery,
     NotificationTarget,
 )
-from app.modules.notifications.service import encrypt
+from app.modules.notifications.service import encrypt, invited_until, replay_open
 from app.modules.notifications.transports import validate_push_endpoint
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
@@ -43,7 +41,7 @@ def owned(db, id, user):
     return target
 
 
-def public_target(target):
+def public_target(target, until=None):
     return {
         "id": target.id,
         "label": target.label,
@@ -52,6 +50,7 @@ def public_target(target):
         "location_ids": target.location_ids,
         "minimum_severity": target.minimum_severity,
         "global": target.owner_id is None,
+        "invited_until": until,
     }
 
 
@@ -63,19 +62,20 @@ def configuration(request: Request, user=Depends(require_operator)):
         "channels": {x: cfg.ready(x) for x in ("email", "telegram", "webpush")},
         "vapid_public_key": cfg.vapid_public_key,
         "public_base_url": ctx.settings.public_base_url,
+        "telegram_bot": "telegram_bot" in ctx.modules.by_id,
     }
 
 
 @router.get("/targets")
-def targets(user=Depends(require_operator), db=Depends(get_db)):
-    return [
-        public_target(x)
-        for x in db.scalars(
-            select(NotificationTarget)
-            .where((NotificationTarget.owner_id == user.id) | NotificationTarget.owner_id.is_(None))
-            .order_by(NotificationTarget.created_at)
-        )
-    ]
+def targets(request: Request, user=Depends(require_operator), db=Depends(get_db)):
+    rows = db.scalars(
+        select(NotificationTarget)
+        .where((NotificationTarget.owner_id == user.id) | NotificationTarget.owner_id.is_(None))
+        .order_by(NotificationTarget.created_at)
+    )
+    now = utc_now()
+    waiting = [(x, invited_until(request.app.state.settings, x)) for x in rows]
+    return [public_target(x, until) for x, until in waiting if not until or until > now]
 
 
 class TargetInput(ApiModel):
@@ -140,19 +140,20 @@ def create_target(
     target.location_ids = [str(x) for x in body.location_ids]
     target.minimum_severity = body.minimum_severity
     db.flush()
-    # A newly connected operator also receives currently unresolved incidents.
-    for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):
-        data = snapshot(db, incident)
-        data["target_id"] = str(target.id)
-        publish(db, "notification.replay.v1", str(incident.id), data)
+    replay_open(db, target)
     audit(db, user.username, "notification.target", target.id, {"channel": body.channel})
     db.commit()
     return public_target(target)
 
 
 @router.delete("/targets/{id}")
-def disable_target(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
-    owned(db, id, user).enabled = False
+def disable_target(
+    id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    target = owned(db, id, user)
+    if invited_until(request.app.state.settings, target):
+        db.delete(target)  # A withdrawn invitation: its link stops working at once.
+    target.enabled = False
     audit(db, user.username, "notification.disable", id)
     db.commit()
     return {"id": id}

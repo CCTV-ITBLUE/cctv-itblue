@@ -1,5 +1,4 @@
 import uuid
-from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field
@@ -7,11 +6,11 @@ from sqlalchemy import case, func, select
 
 from app.kernel.admin import get_item
 from app.kernel.database import get_db
-from app.kernel.events import publish
-from app.kernel.models import Device, Location, Operator, Organization, utc_now
+from app.kernel.models import Device, Location, Operator, Organization
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
+from app.modules.alarms import service
 from app.modules.alarms.models import Incident, IncidentNote, LocationAlarmSettings
 from app.modules.alarms.service import maintenance_until, snapshot
 from app.modules.alarms.settings import AlarmSettings
@@ -111,10 +110,8 @@ def detail(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
 def acknowledge(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
     incident = get_item(db, Incident, id, lock=True)
     if not incident.acknowledged_at:
-        incident.acknowledged_at = utc_now()
-        incident.acknowledged_by = user.username
+        service.acknowledge(db, incident, user.username)
         incident.assigned_to = incident.assigned_to or user.username
-        audit(db, user.username, "incident.ack", id)
     db.commit()
     return {"id": id}
 
@@ -200,9 +197,6 @@ class MuteInput(ApiModel):
 @router.post("/incidents/{id}/mute")
 def mute(id: uuid.UUID, body: MuteInput, user=Depends(require_operator), db=Depends(get_db)):
     item = get_item(db, Incident, id, lock=True)
-    item.muted_until = utc_now() + timedelta(minutes=body.minutes) if body.minutes else None
-    if body.minutes == 0:
-        publish(db, "alarm.resumed.v1", str(id), {"incident_id": str(id)})
-    audit(db, user.username, "incident.mute", id, {"minutes": body.minutes})
+    service.mute(db, item, body.minutes, user.username)
     db.commit()
     return {"id": id}

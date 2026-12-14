@@ -68,8 +68,7 @@ oraz telefon muszą mieć do niej dostęp. Sam program nie rozwiązuje CGNAT.
 
 W panelu **Powiadomienia**:
 
-1. Dodaj e-mail albo ID czatu Telegram. Dla bota najpierw rozpocznij rozmowę;
-   ID czatu ustal po stronie swojego bota. Token bota zostaje na serwerze.
+1. Dodaj e-mail albo wybierz „Połącz Telegram” (opis niżej).
 2. Opcjonalnie wybierz lokalizację i minimalną ważność. Puste pole oznacza
    wszystkie lokalizacje. API obsługuje też listę wielu lokalizacji.
 3. Na telefonie wybierz „Włącz push na tym urządzeniu” i udziel zgody.
@@ -86,6 +85,24 @@ Service worker nie buforuje danych kamer, sesji ani incydentów offline.
 Opis klienta i lokalizacji przechodzi przez wybraną usługę SMTP/push/Telegram
 oraz może być widoczny na ekranie blokady. Nie wysyłamy haseł, tokenów ani obrazu.
 Web Push akceptuje tylko skonfigurowane domeny usług push, bez przekierowań.
+
+## Bot Telegram
+
+Załóż bota u @BotFather (`/newbot`) i wpisz jego token na serwerze:
+
+```sh
+cd /opt/cctv-itblue/current && sudo .venv/bin/python -m scripts.set_telegram_token
+sudo systemctl restart cctv-api cctv-module@notifications cctv-module@telegram_bot
+```
+
+„Połącz Telegram” w panelu tworzy link dla jednej osoby. Działa raz, przez godzinę; w bazie jest tylko jego skrót.
+Bot odpowiada wyłącznie w rozmowie prywatnej osobom z listy odbiorców, w zakresie ich lokalizacji, dopóki
+operator, który je dodał, jest aktywny. „Wyłącz” przy odbiorcy odbiera dostęp od razu.
+
+- Przyciski pod alarmem: „Przyjmuję”, „Wycisz na godzinę”, „Wznów powiadomienia”. Wpis w dzienniku ma nazwę osoby.
+- `/stan` i `/alarmy` nie podają adresów IP, haseł ani nazw klientów. Nazwę klienta można też ukryć w samych alarmach.
+- Centrala sama pyta Telegram o wiadomości (`getUpdates`), więc nie otwiera portu i nie używa webhooka.
+- Grupę można dodać tylko przez API (`chat_id`). Dostaje alarmy bez przycisków.
 
 ## Próby wysyłki
 

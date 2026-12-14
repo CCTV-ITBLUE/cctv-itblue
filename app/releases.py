@@ -27,6 +27,14 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.2.0",
+        changes=(
+            "Bot Telegram: alarmy z przyciskami „Przyjmuję” i „Wycisz na godzinę”, "
+            "pytania /stan i /alarmy.",
+            "Dodawanie osób do bota jednorazowym linkiem z zakładki Powiadomienia.",
+        ),
+    ),
+    Release(
         version="1.1.0",
         changes=(
             "Nowa zakładka Sondy: jedno zdanie o stanie każdej sondy, problemy na górze, "

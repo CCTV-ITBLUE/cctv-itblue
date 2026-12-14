@@ -15,8 +15,8 @@ from app.kernel.models import (
     Probe,
     utc_now,
 )
+from app.kernel.services import audit, silence_limit
 from app.kernel.services import check_stale_probes as kernel_stale_probes
-from app.kernel.services import silence_limit
 from app.modules.alarms.models import AlarmState, Incident, IncidentCause, LocationAlarmSettings
 
 CAUSES = {
@@ -104,6 +104,20 @@ def snapshot(db, incident):
         "closed_kind": incident.closed_kind,
         "path": f"/#/incidents/{incident.id}",
     }
+
+
+def acknowledge(db, incident, actor):
+    """Somebody is on it: reminders stop. The panel and the Telegram bot share this."""
+    incident.acknowledged_at = utc_now()
+    incident.acknowledged_by = actor
+    audit(db, actor, "incident.ack", incident.id)
+
+
+def mute(db, incident, minutes, actor):
+    incident.muted_until = utc_now() + timedelta(minutes=minutes) if minutes else None
+    if not minutes:
+        publish(db, "alarm.resumed.v1", str(incident.id), {"incident_id": str(incident.id)})
+    audit(db, actor, "incident.mute", incident.id, {"minutes": minutes})
 
 
 def close(db, incident, now, kind="recovered"):

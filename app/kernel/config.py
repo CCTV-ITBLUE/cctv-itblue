@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     fernet_key: SecretStr
     allow_production_migrations: bool = False
     sql_echo: bool = False
-    enabled_modules: str = "workspace,alarms,notifications,reports,operations"
+    enabled_modules: str = "workspace,alarms,notifications,reports,operations,telegram_bot"
     public_base_url: str = ""
     module_overrides: dict = Field(default_factory=dict, repr=False)
     worker_stale_after_s: int = Field(default=90, ge=30)

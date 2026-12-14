@@ -36,6 +36,7 @@ modułu. Test `test_kernel_has_no_concrete_module_imports` pilnuje tej granicy.
 | `workspace` | Ekrany klientów, lokalizacji, kamer, sond i dziennika | Jądro | Nie |
 | `alarms` | Incydenty, brak pomiarów, trwały unknown, konflikty, telemetria, przypomnienia, obsługa serwisowa | Jądro | `cctv-module@alarms` |
 | `notifications` | Odbiorcy, szyfrowana konfiguracja, kolejka i historia prób, SMTP, Web Push, Telegram | `alarms` | `cctv-module@notifications` |
+| `telegram_bot` | Rozmowa z botem, przyciski pod alarmem, zaproszenia | `alarms`, `notifications` | `cctv-module@telegram_bot` |
 | `reports` | Wyliczanie SLA, agregaty dzienne, retencja surowych logów, CSV i wydruk/PDF | Jądro | `cctv-module@reports` |
 | `operations` | Ekran stanu usług i gotowości kopii poza serwerem | Jądro | Nie; zewnętrzny watchdog jest osobnym programem |
 

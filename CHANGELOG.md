@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.2.0
+
+- Nowy moduł `telegram_bot`: przyciski pod alarmem, `/stan`, `/alarmy`, zaproszenia jednorazowym linkiem.
+- Wdrożenie: dopisz `telegram_bot` do `ENABLED_MODULES` i uruchom `cctv-module@telegram_bot`. Bez zmian w bazie.
+- Token bota wpisuje `scripts.set_telegram_token`. Agent sondy bez zmian (1.1.0).
+
 ## 1.1.0 (agent 1.1.0)
 
 - Zakładka Sondy: stan jednym zdaniem, problemy na górze, szczegóły zamiast okna Diagnostyka, czynności pod „Więcej".

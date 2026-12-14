@@ -50,20 +50,36 @@ def email(cfg, target, message, delivery_id):
         raise DeliveryError("smtp_failed") from exc
 
 
+def alarm_buttons(incident_id, waiting, muted=False):
+    row = [{"text": "Przyjmuję", "callback_data": f"ack:{incident_id}"}] if waiting else []
+    row.append(
+        {"text": "Wznów powiadomienia", "callback_data": f"unmute:{incident_id}"}
+        if muted
+        else {"text": "Wycisz na godzinę", "callback_data": f"mute:{incident_id}"}
+    )
+    return {"inline_keyboard": [row]}
+
+
 def telegram(cfg, target, message, delivery_id):
     token = cfg.telegram_bot_token.get_secret_value()
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
         raise DeliveryError("telegram_configuration", permanent=True)
+    body = message["body"]
+    if target.get("hide_customer"):
+        body = "\n".join(x for x in body.splitlines() if not x.startswith("Klient: "))
+    payload = {
+        "chat_id": target["chat_id"],
+        "text": message["title"] + "\n" + body,
+        "link_preview_options": {"is_disabled": True},
+    }
+    # In a group (negative number) anybody could press, so buttons go to private chats only.
+    if message.get("incident") and not str(target["chat_id"]).startswith("-"):
+        payload["reply_markup"] = alarm_buttons(
+            message["incident"]["id"], message["incident"]["waiting"]
+        )
     try:
         with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
-            response = client.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                json={
-                    "chat_id": target["chat_id"],
-                    "text": message["title"] + "\n" + message["body"],
-                    "link_preview_options": {"is_disabled": True},
-                },
-            )
+            response = client.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
         if response.status_code == 429:
             wait = response.json().get("parameters", {}).get("retry_after", 60)
             raise DeliveryError("telegram_rate_limit", retry_after=min(3600, max(1, int(wait))))

@@ -8,9 +8,10 @@ from zoneinfo import ZoneInfo
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.kernel.events import publish
 from app.kernel.models import Operator, Probe, utc_now
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import maintenance_until
+from app.modules.alarms.service import maintenance_until, snapshot
 from app.modules.notifications.models import (
     NotificationAttempt,
     NotificationDelivery,
@@ -34,6 +35,14 @@ def decrypt(settings, text):
     )
 
 
+def invited_until(settings, target):
+    """Until when a Telegram invitation waits for its person; None for an ordinary recipient."""
+    if target.enabled or target.channel != "telegram":
+        return None
+    until = decrypt(settings, target.config_encrypted).get("invited_until")
+    return datetime.fromisoformat(until) if until else None
+
+
 def queue_event(db, event, context):
     if db.get(NotificationEvent, event.id):
         return
@@ -49,6 +58,14 @@ def queue_event(db, event, context):
     if kind == "recovered" and event.payload.get("closed_kind") != "recovered":
         return  # Changing cause, archive and disable are not evidence of recovery.
     db.add(NotificationEvent(id=event.id, kind=kind, payload=event.payload))
+
+
+def replay_open(db, target):
+    """A newly connected person also receives the outages that still last."""
+    for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):
+        data = snapshot(db, incident)
+        data["target_id"] = str(target.id)
+        publish(db, "notification.replay.v1", str(incident.id), data)
 
 
 def legacy_target(context):
@@ -333,6 +350,8 @@ def deliver_one(context, delivery_id, sender=None):
         attempt_id, attempt_number = attempt.id, item.attempts
         channel, secret = target.channel, target.config_encrypted
         message = render(event, context.settings, kind)
+        if incident and kind in {"opened", "reminder"} and "telegram_bot" in context.modules.by_id:
+            message["incident"] = {"id": incident.id, "waiting": not incident.acknowledged_at}
         db.commit()  # Commit the claim before network I/O, one delivery at a time.
     error = None
     try:
