@@ -1,0 +1,2 @@
+# A monitor switched on later brings a new console: start the screen again, with its large letters.
+ACTION=="change", SUBSYSTEM=="drm", ENV{HOTPLUG}=="1", RUN+="/usr/bin/systemctl --no-block try-restart cctv-probe-screen.service"

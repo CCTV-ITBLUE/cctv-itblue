@@ -7,11 +7,12 @@ umask 022
 [[ $EUID -eq 0 ]] || { echo "Uruchom przez sudo." >&2; exit 2; }
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 unit=/etc/systemd/system/cctv-probe-screen.service
+rules=/etc/udev/rules.d/90-cctv-probe-screen.rules
 dropin=/etc/systemd/system/cctv-probe-v2.service.d/screen.conf
 
 if [[ ${1:-} == --remove ]]; then
     systemctl disable --now cctv-probe-screen.service 2>/dev/null || true
-    rm -f "$unit" "$dropin"
+    rm -f "$unit" "$dropin" "$rules"
     rmdir --ignore-fail-on-non-empty "$(dirname "$dropin")"
     systemctl daemon-reload
     systemctl restart cctv-probe-v2.service
@@ -34,6 +35,8 @@ RuntimeDirectory=cctv-probe-v2
 RuntimeDirectoryMode=0750
 CONF
 install -m 0644 "$source_dir/cctv-probe-screen.service" "$unit"
+install -m 0644 "$source_dir/90-cctv-probe-screen.rules" "$rules"
+udevadm control --reload
 systemctl daemon-reload
 systemctl restart cctv-probe-v2.service
 systemctl disable --now getty@tty1.service

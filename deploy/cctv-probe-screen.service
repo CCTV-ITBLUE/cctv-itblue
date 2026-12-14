@@ -3,6 +3,8 @@ Description=IT-BLUE CCTV probe screen on the console (read-only)
 After=systemd-user-sessions.service plymouth-quit-wait.service lightdm.service
 Conflicts=getty@tty1.service
 After=getty@tty1.service console-setup.service
+# Every switching of the monitor restarts this service (90-cctv-probe-screen.rules).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,7 +15,8 @@ SupplementaryGroups=cctv-probe
 WorkingDirectory=/opt/itblue-probe-v2/current
 ExecStartPre=+/bin/chvt 1
 # Large letters with Polish characters; without this font the screen still works.
-ExecStartPre=-+/usr/bin/setfont -C /dev/tty1 Uni2-TerminusBold32x16
+# Refused while the start-up picture holds the monitor or the monitor is only being switched on.
+ExecStartPre=-+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/setfont -C /dev/tty1 Uni2-TerminusBold32x16 && exit 0; sleep 0.5; done; exit 1'
 ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -m agent.screen --kiosk
 Environment=TERM=linux LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
 StandardInput=tty-force

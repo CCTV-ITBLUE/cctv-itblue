@@ -2,7 +2,7 @@
 
 ## Agent 1.4.2
 
-- Komunikaty systemu wypisywane na konsoli przy starcie nie zostają już na ekranie sondy. Centrala bez zmian.
+- Komunikaty systemu wypisywane na konsoli przy starcie nie zostają już na ekranie sondy. Duża czcionka wczytuje się także po późniejszym włączeniu monitora. Centrala bez zmian.
 
 ## 1.6.0 (agent 1.4.0)
 
