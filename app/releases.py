@@ -27,6 +27,13 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.3.0",
+        changes=(
+            "Bota Telegram i pocztę ustawisz w panelu, w zakładce Powiadomienia. "
+            "Bez poleceń na serwerze i bez restartu.",
+        ),
+    ),
+    Release(
         version="1.2.0",
         changes=(
             "Bot Telegram: alarmy z przyciskami „Przyjmuję” i „Wycisz na godzinę”, "

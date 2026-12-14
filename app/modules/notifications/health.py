@@ -3,6 +3,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 
 from app.kernel.models import Operator, utc_now
+from app.modules.notifications.channels import effective
 from app.modules.notifications.models import (
     NotificationAttempt,
     NotificationDelivery,
@@ -11,7 +12,7 @@ from app.modules.notifications.models import (
 
 
 def health(context, db):
-    cfg = context.config()
+    cfg = effective(context, db)
     targets = list(
         db.scalars(select(NotificationTarget).where(NotificationTarget.enabled.is_(True)))
     )

@@ -21,6 +21,13 @@ class NotificationTarget(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
+class NotificationChannel(Base):
+    __tablename__ = "notification_channels"
+    channel: Mapped[str] = mapped_column(String(30), primary_key=True)
+    config_encrypted: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class NotificationEvent(Base):
     __tablename__ = "notification_events"
     id: Mapped[int] = mapped_column(ForeignKey("kernel_events.id"), primary_key=True)

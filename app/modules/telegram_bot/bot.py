@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.kernel.models import Device, Location, Probe, utc_now
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import CAUSES, acknowledge, mute
+from app.modules.notifications.channels import effective
 from app.modules.notifications.transports import alarm_buttons
 from app.modules.telegram_bot.client import TelegramError, call
 from app.modules.telegram_bot.invites import accept, chat_target
@@ -163,13 +164,22 @@ class Bot:
     def __init__(self, context, send=call):
         self.context = context
         self.send = send
+        self.token = None
         self.offset = None
         self.introduced = False
         self.strangers = []
 
     def api(self, method, payload, timeout=10):
-        token = self.context.config().telegram_bot_token.get_secret_value()
-        return self.send(token, method, payload, timeout)
+        return self.send(self.token, method, payload, timeout)
+
+    def ready(self):
+        """Read the token anew each time, so a change in the panel needs no restart."""
+        with self.context.sessions() as db:
+            secret = effective(self.context, db).telegram_bot_token
+        token = secret.get_secret_value() if secret else None
+        if token != self.token:
+            self.token, self.offset, self.introduced = token, None, False
+        return bool(token)
 
     def say(self, chat_id, text, markup=None):
         payload = {
@@ -182,7 +192,7 @@ class Bot:
         self.api("sendMessage", payload)
 
     def poll(self):
-        if not self.context.config().telegram_bot_token:
+        if not self.ready():
             return
         if not self.introduced:
             self.api("setMyCommands", {"commands": COMMANDS})

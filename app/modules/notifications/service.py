@@ -1,17 +1,17 @@
 import hashlib
-import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from app.kernel.events import publish
 from app.kernel.models import Operator, Probe, utc_now
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import maintenance_until, snapshot
+from app.modules.notifications.channels import effective
+from app.modules.notifications.crypto import decrypt, encrypt
 from app.modules.notifications.models import (
     NotificationAttempt,
     NotificationDelivery,
@@ -19,20 +19,6 @@ from app.modules.notifications.models import (
     NotificationTarget,
 )
 from app.modules.notifications.transports import CHANNELS, DeliveryError
-
-
-def encrypt(settings, data):
-    return (
-        Fernet(settings.fernet_key.get_secret_value().encode())
-        .encrypt(json.dumps(data).encode())
-        .decode()
-    )
-
-
-def decrypt(settings, text):
-    return json.loads(
-        Fernet(settings.fernet_key.get_secret_value().encode()).decrypt(text.encode())
-    )
 
 
 def invited_until(settings, target):
@@ -263,7 +249,7 @@ def describe(event, settings, kind=None):
 
 
 def deliver_one(context, delivery_id, sender=None):
-    cfg, now = context.config(), utc_now()
+    now = utc_now()
     with context.sessions() as db:
         item = db.scalar(
             select(NotificationDelivery)
@@ -354,6 +340,7 @@ def deliver_one(context, delivery_id, sender=None):
         db.flush()
         attempt_id, attempt_number = attempt.id, item.attempts
         channel, secret = target.channel, target.config_encrypted
+        cfg = effective(context, db)
         message = render(event, context.settings, kind)
         if incident and kind in {"opened", "reminder"} and "telegram_bot" in context.modules.by_id:
             message["incident"] = {"id": incident.id, "waiting": not incident.acknowledged_at}

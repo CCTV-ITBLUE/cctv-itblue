@@ -49,7 +49,12 @@ Długie cykle powodują ostrzeżenie sondy i mogą uniemożliwić dotrzymanie in
 
 ## Uruchomienie kanałów
 
-Na Ubuntu uruchom interaktywny kreator, który nie pokazuje sekretów:
+Bota Telegram i pocztę ustawia się w panelu: **Powiadomienia**, **Ustawienia kanałów**. Panel sprawdza dane przed
+zapisem, trzyma je zaszyfrowane kluczem Fernet i nigdy nie pokazuje sekretów. Zmiana działa bez restartu i ma
+pierwszeństwo przed plikiem na serwerze. „Odłącz” wyłącza odbiorców danego kanału. Zmiana na innego bota także,
+bo nowy bot może pisać tylko do osób, które go uruchomiły.
+
+Plik na serwerze jest potrzebny tylko dla kluczy push. Na Ubuntu uruchom interaktywny kreator, który nie pokazuje sekretów:
 
 ```sh
 .venv/bin/python -m scripts.configure_notifications --output notifications.env
@@ -88,7 +93,7 @@ Web Push akceptuje tylko skonfigurowane domeny usług push, bez przekierowań.
 
 ## Bot Telegram
 
-Załóż bota u @BotFather (`/newbot`) i wpisz jego token na serwerze:
+Załóż bota u @BotFather (`/newbot`) i wklej token w panelu: **Ustaw bota**. Zapasowo token można wpisać na serwerze:
 
 ```sh
 cd /opt/cctv-itblue/current && sudo .venv/bin/python -m scripts.set_telegram_token

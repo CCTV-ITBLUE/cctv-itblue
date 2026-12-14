@@ -3,11 +3,12 @@
 import json
 import re
 import smtplib
-import ssl
 from email.message import EmailMessage
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.modules.notifications.channels import smtp_connection
 
 
 class DeliveryError(Exception):
@@ -37,10 +38,7 @@ def email(cfg, target, message, delivery_id):
     msg["Message-ID"] = f"<{delivery_id}@cctv-itblue.local>"
     msg.set_content(message["body"])
     try:
-        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=10) as smtp:
-            smtp.ehlo()
-            smtp.starttls(context=ssl.create_default_context())
-            smtp.ehlo()
+        with smtp_connection(cfg.smtp_host, cfg.smtp_port) as smtp:
             if cfg.smtp_user and cfg.smtp_password:
                 smtp.login(cfg.smtp_user, cfg.smtp_password.get_secret_value())
             smtp.send_message(msg)

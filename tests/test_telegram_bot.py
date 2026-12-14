@@ -10,7 +10,11 @@ from app.kernel.runtime import consume
 from app.modules.alarms.models import Incident
 from app.modules.notifications import transports
 from app.modules.notifications.health import health
-from app.modules.notifications.models import NotificationDelivery, NotificationTarget
+from app.modules.notifications.models import (
+    NotificationChannel,
+    NotificationDelivery,
+    NotificationTarget,
+)
 from app.modules.notifications.service import dispatch, encrypt
 from app.modules.notifications.settings import NotificationSettings
 from app.modules.telegram_bot import api, bot, client
@@ -24,9 +28,10 @@ CHAT = 555
 class Telegram:
     def __init__(self):
         self.calls, self.updates = [], []
+        self.tokens = {TOKEN}
 
     def __call__(self, token, method, payload=None, timeout=10):
-        assert token == TOKEN
+        assert token in self.tokens
         self.calls.append((method, payload))
         if method == "getMe":
             return {"username": "itblue_test_bot"}
@@ -350,3 +355,52 @@ def test_mute_never_shortens_and_failure_is_told(fleet, telegram, monkeypatch):
     monkeypatch.setattr(bot, "chat_target", broken)
     assert "Spróbuj ponownie" in telegram.press(f"ack:{item.id}")
     assert incident(fleet).acknowledged_at is None
+
+
+def test_bot_is_set_in_the_panel_without_restart(fleet, telegram):
+    fleet.settings.module_overrides["telegram_bot"]["telegram_bot_token"] = None
+    fleet.settings.module_overrides["notifications"]["telegram_bot_token"] = None
+    telegram.bot.poll()
+    assert telegram.calls == []
+    response = fleet.client.put("/api/v1/telegram/bot", json={"token": f" {TOKEN} "})
+    assert response.json() == {"username": "itblue_test_bot"}
+    config = fleet.client.get("/api/v1/notifications/config").json()
+    assert config["channels"]["telegram"] and config["telegram_username"] == "itblue_test_bot"
+    assert TOKEN not in str(config)
+    with fleet.sessions() as db:
+        assert TOKEN not in db.get(NotificationChannel, "telegram").config_encrypted
+        assert TOKEN not in str([x.details for x in db.scalars(select(AuditEvent))])
+    assert "Połączono" in telegram.say("/start " + invite(fleet))[0]
+    # The same bot with a renewed token keeps its people, another bot starts from nobody.
+    telegram.tokens = {"123:renewed_token", "987:another_token"}
+    fleet.client.put("/api/v1/telegram/bot", json={"token": "123:renewed_token"})
+    assert telegram.say("/stan") != []
+    pending = invite(fleet, label="Ktoś")
+    fleet.client.put("/api/v1/telegram/bot", json={"token": "987:another_token"})
+    rows = fleet.client.get("/api/v1/notifications/targets").json()
+    assert [(x["label"], x["enabled"]) for x in rows] == [("Jan", False)]
+    assert telegram.say("/start " + pending) == [bot.NOT_ADDED]
+    assert "Połączono" in telegram.say("/start " + invite(fleet))[0]
+    assert fleet.client.delete("/api/v1/notifications/channels/telegram").status_code == 200
+    assert not fleet.client.get("/api/v1/notifications/targets").json()[0]["enabled"]
+    before = len(telegram.calls)
+    telegram.bot.poll()
+    assert len(telegram.calls) == before
+
+
+def test_refused_token_changes_nothing(fleet, telegram, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise client.TelegramError("token")
+
+    monkeypatch.setattr(api, "call", refuse)
+    response = fleet.client.put("/api/v1/telegram/bot", json={"token": "999:wrong_token"})
+    assert response.status_code == 422 and "999" not in response.text
+    with fleet.sessions() as db:
+        assert db.get(NotificationChannel, "telegram") is None
+    fleet.client.cookies.clear()
+    for method, path in (
+        ("PUT", "telegram/bot"),
+        ("PUT", "notifications/channels/email"),
+        ("DELETE", "notifications/channels/email"),
+    ):
+        assert fleet.client.request(method, "/api/v1/" + path, json={}).status_code == 401

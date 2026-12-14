@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.3.0
+
+- Ustawienia bota Telegram i poczty w panelu (Powiadomienia). Zapis zaszyfrowany, działa bez restartu, ma pierwszeństwo przed plikiem na serwerze.
+- Migracja 0013: nowa tabela `notification_channels`. Nie zmienia dotychczasowych danych.
+- Poczta obsługuje też port 465 (SSL).
+
 ## 1.2.0
 
 - Nowy moduł `telegram_bot`: przyciski pod alarmem, `/stan`, `/alarmy`, zaproszenia jednorazowym linkiem.

@@ -2,9 +2,10 @@ import base64
 import hashlib
 import re
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import Field
+from pydantic import Field, SecretStr
 from sqlalchemy import select
 
 from app.kernel.contracts import Context
@@ -14,12 +15,15 @@ from app.kernel.models import Location, utc_now
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
+from app.modules.notifications.channels import disconnect, effective, save, smtp_problem, stored
+from app.modules.notifications.crypto import encrypt
 from app.modules.notifications.models import (
     NotificationAttempt,
+    NotificationChannel,
     NotificationDelivery,
     NotificationTarget,
 )
-from app.modules.notifications.service import encrypt, invited_until, replay_open
+from app.modules.notifications.service import invited_until, replay_open
 from app.modules.notifications.transports import validate_push_endpoint
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
@@ -55,15 +59,85 @@ def public_target(target, until=None):
 
 
 @router.get("/config")
-def configuration(request: Request, user=Depends(require_operator)):
+def configuration(request: Request, user=Depends(require_operator), db=Depends(get_db)):
     ctx = context(request)
-    cfg = ctx.config()
+    cfg = effective(ctx, db)
+    bot = stored(ctx.settings, db, "telegram")
     return {
         "channels": {x: cfg.ready(x) for x in ("email", "telegram", "webpush")},
         "vapid_public_key": cfg.vapid_public_key,
         "public_base_url": ctx.settings.public_base_url,
         "telegram_bot": "telegram_bot" in ctx.modules.by_id,
+        "telegram_username": bot.get("username"),
+        # Everything except the password, which is never sent back.
+        "email": {
+            "host": cfg.smtp_host,
+            "port": cfg.smtp_port,
+            "user": cfg.smtp_user,
+            "sender": cfg.smtp_from,
+            "password_set": bool(cfg.smtp_password),
+        },
     }
+
+
+class EmailInput(ApiModel):
+    host: str = Field(pattern=r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+    port: Literal[587, 465]
+    user: str = Field(min_length=1, max_length=200)
+    password: SecretStr | None = Field(default=None, max_length=500)
+    sender: str = Field(max_length=250, pattern=r"^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$")
+
+
+@router.put("/channels/email")
+def set_email(
+    body: EmailInput, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    settings, cfg = request.app.state.settings, effective(context(request), db)
+    password = body.password.get_secret_value() if body.password else ""
+    if not password:
+        # A saved password may only go where it already went, never to a newly typed server.
+        if (body.host, body.user) != (cfg.smtp_host, cfg.smtp_user) or not cfg.smtp_password:
+            raise HTTPException(422, "Podaj hasło do skrzynki")
+        password = cfg.smtp_password.get_secret_value()
+    username = user.username
+    db.rollback()  # No database connection is held while waiting for the mail server.
+    problem = smtp_problem(body.host, body.port, body.user, password)
+    if problem:
+        raise HTTPException(422, problem)
+    save(
+        settings,
+        db,
+        "email",
+        {
+            "smtp_host": body.host,
+            "smtp_port": body.port,
+            "smtp_user": body.user,
+            "smtp_password": password,
+            "smtp_from": body.sender,
+        },
+    )
+    audit(db, username, "notification.channel", details={"channel": "email"})
+    db.commit()
+    return {"status": "saved"}
+
+
+@router.delete("/channels/{channel}")
+def remove_channel(
+    channel: Literal["email", "telegram"],
+    request: Request,
+    user=Depends(require_operator),
+    db=Depends(get_db),
+):
+    row = db.get(NotificationChannel, channel)
+    if not row:
+        raise HTTPException(409, "Ten kanał nie jest ustawiony w panelu")
+    db.delete(row)
+    db.flush()
+    if not effective(context(request), db).ready(channel):
+        disconnect(db, channel)
+    audit(db, user.username, "notification.channel_removed", details={"channel": channel})
+    db.commit()
+    return {"status": "removed"}
 
 
 @router.get("/targets")

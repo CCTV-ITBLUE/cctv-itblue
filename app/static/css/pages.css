@@ -67,6 +67,8 @@
   .probe-screen { font-size: 11px; padding: var(--s3); }
 }
 
+.steps { margin: 0 0 var(--s4); padding-left: 20px; font-size: 14px; line-height: 1.7; }
+
 /* Raport SLA na papierze: 12 kolumn mieści się na poziomej stronie A4. */
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
