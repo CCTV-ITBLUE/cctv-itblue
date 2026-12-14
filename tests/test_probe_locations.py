@@ -302,8 +302,8 @@ def test_service_work_where_the_probe_stands_does_not_hide_the_other_place(two):
     now = utc_now()
     with two.sessions() as db:
         probe = db.scalar(select(Probe))
-        probe.last_seen_at = now - timedelta(minutes=20)
-        db.get(Device, uuid.UUID(two.camera)).last_tested_at = now - timedelta(minutes=20)
+        probe.last_seen_at = now - timedelta(minutes=12)
+        db.get(Device, uuid.UUID(two.camera)).last_tested_at = now - timedelta(minutes=12)
         db.add(
             MaintenanceWindow(
                 location_id=uuid.UUID(two.location),
