@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from app.kernel.contracts import Job, Module
 from app.modules.alarms.api import router
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import archived, observed, sweep
+from app.modules.alarms.service import archived, observed, recorder_observed, sweep
 from app.modules.alarms.settings import AlarmSettings
 
 
@@ -21,7 +21,11 @@ module = Module(
     id="alarms",
     name="Awarie i obsługa serwisowa",
     routers=(router,),
-    handlers={"device.observed.v1": observed, "inventory.archived.v1": archived},
+    handlers={
+        "device.observed.v1": observed,
+        "recorder.observed.v1": recorder_observed,
+        "inventory.archived.v1": archived,
+    },
     jobs=(Job("sweep", 10, sweep),),
     dashboard=dashboard,
     settings_type=AlarmSettings,

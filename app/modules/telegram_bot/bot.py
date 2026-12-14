@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from app.kernel.models import Device, Location, Probe, utc_now
+from app.kernel import recorder_monitor
+from app.kernel.models import Device, Location, Probe, Recorder, utc_now
+from app.kernel.recorders import recorder_status
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import CAUSES, acknowledge, mute
+from app.modules.alarms.service import acknowledge, mute, snapshot
 from app.modules.notifications.channels import effective
 from app.modules.notifications.transports import alarm_buttons
 from app.modules.telegram_bot.client import TelegramError, call
@@ -59,6 +61,40 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
+def recorder_lines(db, location, now):
+    """Lines about the recorders of one place and whether something is wrong there."""
+    lines, wrong = [], False
+    for recorder in db.scalars(
+        select(Recorder)
+        .where(Recorder.location_id == location.id, Recorder.archived_at.is_(None))
+        .order_by(Recorder.name)
+    ):
+        name = f"Rejestrator {one_line(recorder.name)}"
+        status = recorder_status(recorder, now)
+        if status in {"unconfigured", "pending", "stale"}:
+            lines.append(f"{name}: brak świeżych danych")
+            wrong = wrong or status == "stale"
+            continue
+        found = recorder_monitor.assess(db, recorder, now)
+        problems = [
+            f"{recorder_monitor.PROBLEMS[cause]}. {text}"
+            for (cause, _), text in found.items()
+            if text
+        ]
+        rows = [x for x in recorder_monitor.channels_of(db, recorder) if x.watched]
+        states = [recorder_monitor.channel_state(x, recorder, now) for x in rows]
+        if rows and "unknown" not in states:
+            working = len(rows) - states.count("stopped")
+            lines.append(f"{name}: nagrywa {working} z {len(rows)} kanałów")
+        elif not problems:
+            lines.append(f"{name}: nie podaje pełnych danych o nagrywaniu")
+        else:
+            lines.append(f"{name}:")
+        lines += ["• " + one_line(x) for x in problems[:5]]
+        wrong = wrong or bool(problems)
+    return lines, wrong
+
+
 def state_text(db, target, now=None):
     now = now or utc_now()
     locations = [
@@ -104,7 +140,8 @@ def state_text(db, target, now=None):
                         "stream_error": "brak obrazu",
                     }.get(camera.status.value, "niejasny wynik testu")
                 )
-        mark = "✅" if online and cameras and not broken else "⚠️"
+        about_recorders, recorder_wrong = recorder_lines(db, location, now)
+        mark = "✅" if online and cameras and not broken and not recorder_wrong else "⚠️"
         lines.append(f"{mark} {one_line(location.name)}")
         if not probe:
             lines.append("Sonda: brak")
@@ -119,6 +156,7 @@ def state_text(db, target, now=None):
         lines += ["• " + one_line(x) for x in broken[:10]]
         if len(broken) > 10:
             lines.append(f"• i {len(broken) - 10} kolejnych")
+        lines += about_recorders
         lines.append("")
     text = "\n".join(lines).strip() or "Nie ma jeszcze lokalizacji."
     if len(text) > TEXT_LIMIT:
@@ -129,13 +167,11 @@ def state_text(db, target, now=None):
 def incident_text(db, incident, now=None):
     now = now or utc_now()
     location = db.get(Location, incident.location_id)
-    device = db.get(Device, incident.device_id) if incident.device_id else None
-    probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
-    what = device.name if device else probe.name if probe else "Sonda"
+    about = snapshot(db, incident)
     started = incident.opened_at.astimezone(ZoneInfo(location.timezone_name))
     lines = [
-        f"{one_line(what)}, {one_line(location.name)}",
-        CAUSES[incident.cause.value],
+        f"{one_line(about['subject'])}, {one_line(location.name)}",
+        one_line(about["description"]),
         f"Od: {started:%d.%m %H:%M}",
     ]
     if incident.acknowledged_at:

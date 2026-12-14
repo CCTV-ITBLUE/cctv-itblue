@@ -425,7 +425,7 @@ class Probe:
                 task = self.request("GET", "recorders/next")["recorder"]
                 if task:
                     with self.recorder_lock:
-                        inspection = inspect_recorder(task, status_only=True)
+                        inspection = inspect_recorder(task, status_only=True, stopping=self.closing)
                     self.request(
                         "POST",
                         f"recorders/{task['id']}/status",

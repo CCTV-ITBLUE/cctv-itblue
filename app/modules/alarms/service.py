@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
+from app.kernel import recorder_monitor
 from app.kernel.events import publish
 from app.kernel.models import (
     Device,
@@ -13,6 +14,7 @@ from app.kernel.models import (
     MaintenanceWindow,
     Organization,
     Probe,
+    Recorder,
     utc_now,
 )
 from app.kernel.services import audit, silence_limit
@@ -29,7 +31,11 @@ CAUSES = {
     "probe_conflict": "Konflikt tożsamości sondy",
     "probe_never_seen": "Sonda nie rozpoczęła pracy",
     "probe_health": "Problem działania sondy",
+    **recorder_monitor.PROBLEMS,
 }
+# Nothing stops working at once, so one reminder a day is enough and it never becomes urgent.
+SLOW = recorder_monitor.WARNINGS
+SLOW_REMINDER_S = 86400
 
 
 def alarm_timing(db, location_id, cfg):
@@ -71,7 +77,19 @@ def snapshot(db, incident):
     organization = db.get(Organization, location.organization_id)
     device = db.get(Device, incident.device_id) if incident.device_id else None
     probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
+    recorder = db.get(Recorder, incident.recorder_id) if incident.recorder_id else None
+    subject = device.name if device else probe.name if probe else "Sonda"
+    description = CAUSES[incident.cause.value]
+    if recorder:
+        subject = f"Rejestrator {recorder.name}"
+        if incident.detail:
+            description += ". " + incident.detail
+    tested_at = (device or None) and device.last_tested_at
+    if recorder:
+        tested_at = recorder.last_checked_at
     return {
+        "subject": subject,
+        "recorder_id": str(recorder.id) if recorder else None,
         "incident_id": str(incident.id),
         "organization": organization.name,
         "location": location.name,
@@ -80,17 +98,15 @@ def snapshot(db, incident):
         "device": device.name if device else None,
         "probe": probe.name if probe else None,
         "cause": incident.cause.value,
-        "description": CAUSES[incident.cause.value],
+        "description": description,
         "opened_at": incident.opened_at.isoformat(),
         "timezone": location.timezone_name,
         "severity": incident.severity,
-        "detail": incident.detail,
+        "detail": None if recorder else incident.detail,
         "last_success_at": device.last_success_at.isoformat()
         if device and device.last_success_at
         else None,
-        "last_tested_at": device.last_tested_at.isoformat()
-        if device and device.last_tested_at
-        else None,
+        "last_tested_at": tested_at.isoformat() if tested_at else None,
         "device_status": device.status.value if device else None,
         "data_stale": bool(
             device
@@ -129,9 +145,21 @@ def close(db, incident, now, kind="recovered"):
     publish(db, "alarm.closed.v1", str(incident.id), snapshot(db, incident))
 
 
-def open_alarm(db, location_id, cause, now, device_id=None, probe_id=None, detail=None):
+def open_alarm(
+    db,
+    location_id,
+    cause,
+    now,
+    device_id=None,
+    probe_id=None,
+    detail=None,
+    recorder_id=None,
+    channel=None,
+):
     selector = (
-        Incident.device_id == device_id
+        (Incident.recorder_id == recorder_id) & (Incident.channel == channel)
+        if recorder_id
+        else Incident.device_id == device_id
         if device_id
         else ((Incident.probe_id == probe_id) & Incident.device_id.is_(None))
     )
@@ -146,11 +174,13 @@ def open_alarm(db, location_id, cause, now, device_id=None, probe_id=None, detai
         location_id=location_id,
         device_id=device_id,
         probe_id=probe_id,
+        recorder_id=recorder_id,
+        channel=channel,
         cause=cause,
         opened_at=now,
         last_observed_at=now,
         detail=detail,
-        severity="warning" if cause == IncidentCause.PROBE_HEALTH else "critical",
+        severity="warning" if cause in {IncidentCause.PROBE_HEALTH, *SLOW} else "critical",
     )
     db.add(incident)
     db.flush()
@@ -209,8 +239,70 @@ def observed(db, event, context):
         open_alarm(db, device.location_id, cause, at, device.id, uuid.UUID(data["probe_id"]))
 
 
+def recorder_observed(db, event, context):
+    recorder = db.get(Recorder, uuid.UUID(event.payload["recorder_id"]))
+    if recorder and not recorder.archived_at and recorder.last_checked_at:
+        now = utc_now()
+        judge_recorder(db, recorder, now, recorder_monitor.assess(db, recorder, now))
+
+
+def judge_recorder(db, recorder, now, found):
+    """Open and close alarms of one recorder according to what is known for certain."""
+    if recorder_monitor.in_maintenance(db, recorder.location_id, now):
+        return
+    watched = {row.channel for row in recorder_monitor.channels_of(db, recorder) if row.watched}
+    for incident in db.scalars(
+        select(Incident).where(Incident.recorder_id == recorder.id, Incident.closed_at.is_(None))
+    ):
+        verdict = found.get((incident.cause.value, incident.channel), "unknown")
+        if incident.channel is not None and incident.channel not in watched:
+            close(db, incident, now, "disabled")
+        elif verdict is None:
+            close(db, incident, now)
+        elif verdict is False:
+            close(db, incident, now, "changed")
+    for (cause, channel), text in found.items():
+        if text:
+            open_alarm(
+                db,
+                recorder.location_id,
+                IncidentCause(cause),
+                now,
+                detail=text,
+                recorder_id=recorder.id,
+                channel=channel,
+            )
+
+
+def sweep_recorders(db, by_location, now):
+    """The probe works but brings nothing about the recorder, or its monitoring was turned off."""
+    for recorder in db.scalars(select(Recorder).where(Recorder.archived_at.is_(None))):
+        if not recorder.username or not recorder.password_encrypted:
+            for incident in db.scalars(
+                select(Incident).where(
+                    Incident.recorder_id == recorder.id, Incident.closed_at.is_(None)
+                )
+            ):
+                close(db, incident, now, "disabled")
+            continue
+        probe = by_location.get(recorder.location_id)
+        if (
+            probe
+            and probe.status == "online"
+            and probe.activated_at
+            and not probe.draining_at
+            and recorder_monitor.stale(recorder, now)
+        ):
+            text = "Sonda nie przekazuje odczytów z rejestratora"
+            judge_recorder(db, recorder, now, {("recorder_no_data", None): text})
+
+
 def archived(db, event, context):
-    model = {"devices": Incident.device_id, "probes": Incident.probe_id}.get(event.payload["kind"])
+    model = {
+        "devices": Incident.device_id,
+        "probes": Incident.probe_id,
+        "recorders": Incident.recorder_id,
+    }.get(event.payload["kind"])
     if model is None:
         return
     at = datetime.fromisoformat(event.payload["at"])
@@ -220,7 +312,7 @@ def archived(db, event, context):
     )
     if event.payload["kind"] == "probes":
         query = query.where(Incident.device_id.is_(None))
-    else:
+    elif event.payload["kind"] == "devices":
         state = db.get(AlarmState, item_id)
         if state and (state.last_event_at is None or state.last_event_at <= at):
             state.last_event_at = at
@@ -391,6 +483,7 @@ def sweep(context, now=None):
                     device.id,
                     probe.id if probe else None,
                 )
+        sweep_recorders(db, by_location, now)
         db.flush()
         for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):
             if not db.scalar(
@@ -405,17 +498,16 @@ def sweep(context, now=None):
                 continue
             if maintenance_until(db, incident.device_id, now, location_id=incident.location_id):
                 continue
-            due = incident.next_reminder_at or incident.opened_at + timedelta(
-                seconds=cfg.remind_after_s
-            )
+            slow = incident.cause.value in SLOW
+            every = timedelta(seconds=SLOW_REMINDER_S if slow else cfg.remind_after_s)
+            due = incident.next_reminder_at or incident.opened_at + every
             if now >= due:
                 incident.reminder_count += 1
-                incident.next_reminder_at = now + timedelta(seconds=cfg.remind_after_s)
+                incident.next_reminder_at = now + every
                 body = snapshot(db, incident)
                 body["reminder_number"] = incident.reminder_count
-                body["escalated"] = (
-                    now - incident.opened_at
-                ).total_seconds() >= cfg.escalate_after_s
+                age = (now - incident.opened_at).total_seconds()
+                body["escalated"] = not slow and age >= cfg.escalate_after_s
                 if body["escalated"]:
                     body["severity"] = "critical"
                 publish(db, "alarm.reminder.v1", str(incident.id), body)

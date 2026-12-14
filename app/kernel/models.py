@@ -397,6 +397,15 @@ class Recorder(Base):
     last_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_inspection: Mapped[dict | None] = mapped_column(JSON_TYPE)
     archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    recording_mode: Mapped[str] = mapped_column(
+        String(20), default="continuous", server_default="continuous"
+    )
+    min_days: Mapped[int | None] = mapped_column(Integer)
+    failed_checks: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    data_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    data_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    playback_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    disks_seen: Mapped[list | None] = mapped_column(JSON_TYPE)
     __table_args__ = (
         CheckConstraint("onvif_port BETWEEN 1 AND 65535", name="ck_recorder_port"),
         Index(
@@ -409,6 +418,34 @@ class Recorder(Base):
             sqlite_where=text("archived_at IS NULL"),
         ),
     )
+
+
+class RecorderChannel(Base):
+    """One camera input of a recorder and the last proof that it is being recorded."""
+
+    __tablename__ = "recorder_channels"
+
+    recorder_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("recorders.id", ondelete="CASCADE"), primary_key=True
+    )
+    channel: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("devices.id", ondelete="SET NULL"), index=True
+    )
+    linked_by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    watched: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    name: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    address: Mapped[str] = mapped_column(String(128), default="", server_default="")
+    online: Mapped[bool | None] = mapped_column(Boolean)
+    recording: Mapped[bool | None] = mapped_column(Boolean)
+    recorded_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    excused_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    playback_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    playback_state: Mapped[str | None] = mapped_column(String(20))
+    playback_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    oldest_day: Mapped[date | None] = mapped_column(Date)
+    missing_days: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class Device(Base):

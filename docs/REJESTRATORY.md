@@ -1,0 +1,33 @@
+# Kontrola rejestratora
+
+Pełna kontrola działa z rejestratorami **BCS Point** (interfejs LAPI). Inne marki pokazują tylko, czy rejestrator odpowiada.
+Sonda niczego w rejestratorze nie zmienia. Pobrany obraz sprawdza w pamięci i nie zapisuje go.
+
+| Pytanie | Skąd wiemy | Jak często |
+|---|---|---|
+| Czy nagrywa? | Stan kanału i lista nagrań z ostatnich godzin | co 5 minut |
+| Czy dysk jest sprawny? | Stan dysku i SMART podane przez rejestrator | co 5 minut |
+| Czy nagranie da się odtworzyć? | Sonda odczytuje klatkę z nagrania przez RTSP | każdy kanał co 6 godzin |
+| Z ilu dni są nagrania? | Kalendarz nagrań kanału | razem z próbą odtworzenia |
+
+## Kiedy powstaje alarm
+
+| Alarm | Warunek |
+|---|---|
+| Obraz nie jest nagrywany | Brak nagrania od 15 minut, a przy nagrywaniu na ruch od doby |
+| Nagrań nie da się odtworzyć | Dwie nieudane próby w odstępie 30 minut, jeśli wcześniej choć raz się udało |
+| Problem z dyskiem | Błąd, brak, formatowanie lub zniknięcie dysku widzianego wcześniej |
+| Brak połączenia, odrzucone logowanie | Dwa odczyty z rzędu. Po złym haśle sonda próbuje co godzinę, żeby nie zablokować konta |
+| Ostrzeżenie SMART | Rejestrator podał słowo oznaczające problem. Kody liczbowe tylko pokazujemy |
+| Zbyt krótkie archiwum | Mniej dni niż ustawiono w edycji rejestratora |
+| Nie można sprawdzić nagrywania | Rejestrator przestał podawać dane, które podawał wcześniej |
+
+- Brak odpowiedzi to „brak danych”: nie otwiera i nie zamyka alarmu.
+- Wyłączona kamera ma własny alarm, więc alarm nagrywania wtedy nie powstaje.
+- Gdy stanie więcej niż trzy kanały naraz, przychodzi jeden alarm całego rejestratora.
+- Pełny dysk nie jest awarią. Rejestrator nadpisuje najstarsze nagrania.
+
+## Konto w rejestratorze
+
+Załóż osobne konto z podglądem i odtwarzaniem, bez uprawnień administratora. Jeśli karta nie pokaże dysku,
+konto prawdopodobnie nie ma prawa do jego odczytu. Sonda potrzebuje portów HTTP/ONVIF i RTSP rejestratora.

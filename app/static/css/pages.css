@@ -81,3 +81,8 @@
   h2 { color: #111; }
   .toast { display: none; }
 }
+
+.recorder-answers { list-style: none; margin: var(--s3) 0; padding: 0; display: grid; gap: var(--s2); }
+.recorder-answers li { display: flex; gap: var(--s2); font-size: 13px; overflow-wrap: anywhere; }
+.recorder-answers strong { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+.recorder-card .device-card-body p.yellow { color: var(--yellow); }

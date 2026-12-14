@@ -69,6 +69,7 @@ nie wtyczkami pobieranymi od dowolnych użytkowników.
 | Temat zdarzenia | Producent | Istotne pola |
 | --- | --- | --- |
 | `device.observed.v1` | Jądro | device_id, location_id, probe_id, outcome, tested_at |
+| `recorder.observed.v1` | Jądro | recorder_id, location_id |
 | `inventory.archived.v1` | Jądro | kind, id, at |
 | `maintenance.cancelled.v1` | Jądro | device_id |
 | `alarm.opened.v1` | Alarmy | incident_id, klient, lokalizacja, urządzenie, opis, początek, path |

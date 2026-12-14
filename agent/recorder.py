@@ -1,14 +1,21 @@
 """Read-only capability inspection of an ONVIF recorder."""
 
-import json
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlunsplit
 
 import httpx
 
 from agent.onvif import DEVICE, MEDIA, OnvifError, call, camera_url, device_endpoint, element
+from agent.recordings import Lapi, LapiError, read_recordings
 
 RECORDING = "http://www.onvif.org/ver10/recording/wsdl"
 SEARCH = "http://www.onvif.org/ver10/search/wsdl"
+OTHER_STORAGE = (
+    "ArrayNum",
+    "ExtendCabinet1HDDNum",
+    "ExtendCabinet2HDDNum",
+    "NASNum",
+    "eSATANum",
+)
 
 
 def children(node, name):
@@ -37,8 +44,7 @@ def numbers(row, mapping):
 
 def read_bcs_point(client, device_url, task, report):
     """Read the same LAPI resources used by the BCS Point status screens."""
-    origin = urlsplit(device_url)
-    auth = httpx.DigestAuth(task["username"], task["password"])
+    lapi = Lapi(client, device_url, task)
     for label, path, source, target, mapping in (
         (
             "BCS: dyski",
@@ -65,32 +71,11 @@ def read_bcs_point(client, device_url, task, report):
             },
         ),
     ):
-        url = urlunsplit((origin.scheme, origin.netloc, "/LAPI/V1.0/" + path, "", ""))
-        status = None
         try:
-            with client.stream("GET", url, auth=auth) as response:
-                status = response.status_code
-                if status in {401, 403}:
-                    report["checks"].append(
-                        {"operation": label, "state": "onvif_auth", "http_status": status}
-                    )
-                    break
-                response.raise_for_status()
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    if len(body) + len(chunk) > 512 * 1024:
-                        raise ValueError("Recorder status response too large")
-                    body.extend(chunk)
-            envelope = json.loads(body)["Response"]
-            if (
-                not isinstance(envelope, dict)
-                or envelope.get("ResponseCode") != 0
-                or envelope.get("StatusCode") != 0
-            ):
-                raise ValueError("Recorder rejected the read")
-            rows = envelope["Data"][source]
+            data = lapi.get(path)
+            rows = data.get(source, [] if data.get("LocalHDDNum") == 0 else None)
             if not isinstance(rows, list):
-                raise ValueError("Missing recorder status list")
+                raise LapiError("onvif_response", 200)
             report[target] = [
                 values
                 for row in rows[:128]
@@ -108,14 +93,20 @@ def read_bcs_point(client, device_url, task, report):
                         disk["smart_status"] = value.strip()[:80]
                     elif type(value) is int:
                         disk["smart_status"] = f"Kod {value}"
-            report["checks"].append({"operation": label, "state": "ok", "http_status": status})
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                report["other_storage"] = any(
+                    type(data.get(name)) is int and data[name] > 0 for name in OTHER_STORAGE
+                )
+            report["checks"].append({"operation": label, "state": "ok", "http_status": 200})
+        except LapiError as exc:
             report["checks"].append(
-                {"operation": label, "state": "onvif_response", "http_status": status}
+                {"operation": label, "state": exc.state, "http_status": exc.status}
             )
+            if lapi.rejected:
+                break
+    return lapi
 
 
-def inspect_recorder(task, *, status_only=False):
+def inspect_recorder(task, *, status_only=False, stopping=lambda: False):
     host, device_url = device_endpoint(task)
     checks = []
     report = {"checks": checks, "recordings": []}
@@ -145,10 +136,10 @@ def inspect_recorder(task, *, status_only=False):
                 model=read_text(identity, "Model"),
                 firmware=read_text(identity, "FirmwareVersion"),
             )
-            if report["manufacturer"].casefold() == "bcs" and report["model"].upper().startswith(
-                "P-NVR"
-            ):
-                read_bcs_point(client, device_url, task, report)
+            if report["manufacturer"].casefold() == "bcs" and "P-NVR" in report["model"].upper():
+                lapi = read_bcs_point(client, device_url, task, report)
+                if status_only:
+                    read_recordings(lapi, task, report, stopping)
         if status_only:
             return report
         response = read(

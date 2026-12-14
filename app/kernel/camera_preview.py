@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -113,6 +114,29 @@ class RecorderChannel(ApiModel):
     bitrate_kbps: int | None = Field(ge=0)
 
 
+class RecorderSource(ApiModel):
+    """A camera input as the recorder itself reports it."""
+
+    id: int = Field(ge=0, le=2**31 - 1)
+    name: str = Field(max_length=100)
+    address: str = Field(max_length=128)
+    online: bool | None
+    recording: bool | None
+    searched: bool
+    last_recording_age_s: int | None = Field(ge=0, le=10**8)
+
+
+class RecorderPlayback(ApiModel):
+    channel: int = Field(ge=0)
+    outcome: Literal["ok", "failed", "unavailable", "no_recording"]
+
+
+class RecorderCoverage(ApiModel):
+    channel: int = Field(ge=0)
+    oldest_day: date | None
+    missing_days: int = Field(ge=0, le=10000)
+
+
 class RecorderInspection(ApiModel):
     checks: list[RecorderCheck] = Field(max_length=24)
     recordings: list[RecorderRecording] = Field(max_length=8)
@@ -127,6 +151,11 @@ class RecorderInspection(ApiModel):
     latest_recording: str = Field(default="", max_length=120)
     disks: list[RecorderDisk] | None = Field(default=None, max_length=128)
     channel_statuses: list[RecorderChannel] | None = Field(default=None, max_length=128)
+    other_storage: bool | None = None
+    clock_skew_s: int | None = Field(default=None, ge=-(10**10), le=10**10)
+    channels: list[RecorderSource] | None = Field(default=None, max_length=128)
+    playback: RecorderPlayback | None = None
+    coverage: RecorderCoverage | None = None
 
 
 class PreviewResult(ApiModel):

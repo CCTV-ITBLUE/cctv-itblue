@@ -2,7 +2,7 @@ export function register(sdk) {
 const {$,esc,fmt,pct,badge,button,empty,toast,stat,icon,table,modal,field,selectField,formDialog,api,navigate,refresh,saved} = sdk;
 let page='dashboard', locationFilter='';
 let state={organizations:[],locations:[],devices:[],recorders:[],probes:[],events:[],dashboard:{}};
-const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
+const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','recorder.create':'Dodano rejestrator','recorder.update':'Zmieniono rejestrator','recorder.archive':'Usunięto rejestrator','recorder.channel':'Zmieniono kanał rejestratora','recorder.disks':'Przyjęto obecne dyski rejestratora','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
 const commandDetails={test_completed:'Testy zakończone',test_requested:'Testy zlecone',delivery_limit:'Brak potwierdzenia',unsupported:'Nieobsługiwane zadanie'};
 const cameraProfiles = [{id:'rtsp',name:'RTSP (ręcznie)'},{id:'bcs',name:'BCS (RTSP)'},{id:'hikvision',name:'Hikvision (RTSP)'},{id:'onvif',name:'ONVIF'}];
 const previewMessages = {
@@ -559,6 +559,9 @@ function locationHealth(location,probe,cameras){
     const broken=active.filter(d=>!d.stale&&!d.auth_suspended_at&&cameraFaults[d.status]);
     if(broken.length===1)return result('fault',broken[0].name+': '+cameraFaults[broken[0].status]);
     if(broken.length)return result('fault',plural(broken.length,'kamera','kamery','kamer')+' z awarią: '+nameList(broken));
+    const problems=state.recorders.filter(r=>r.location_id===location.id).flatMap(r=>r.problems.map(x=>({...x,recorder:r.name})));
+    const urgent=problems.find(x=>x.severity==='critical');
+    if(urgent)return result('fault',`Rejestrator ${urgent.recorder}: ${urgent.title}. ${urgent.text}`);
     const suspended=active.filter(d=>d.auth_suspended_at);
     if(suspended.length)return result('warning','Testy wstrzymane po błędnym haśle: '+nameList(suspended));
     const fresh=active.filter(d=>!d.last_tested_at);
@@ -569,6 +572,9 @@ function locationHealth(location,probe,cameras){
     if(health.clock_ok===false)return result('warning','Zegar sondy jest rozregulowany');
     if(health.queue_full)return result('warning','Kolejka wyników sondy jest pełna');
     if(working<active.length)return result('warning','Część kamer nie ma diagnozy');
+    if(problems.length)return result('warning',`Rejestrator ${problems[0].recorder}: ${problems[0].title}. ${problems[0].text}`);
+    const blind=state.recorders.find(r=>r.location_id===location.id&&(r.status!=='online'||recordingAnswer(r)[0]==='unknown'&&!(r.channels.length&&r.channels.every(x=>x.state==='unwatched'))));
+    if(blind)return result('warning',`Rejestrator ${blind.name}: nie wiadomo, czy nagrywa`);
     return result('ok','');
 }
 function overviewHealth(){
@@ -631,7 +637,7 @@ function deviceCard(d){
         <div class="address">${esc(d.ip_address)}:${port} · ${esc(profile)}</div></div>
         ${badge(status,!d.is_active?'Wyłączona':d.stale&&!d.auth_suspended_at?'Brak świeżych danych':null)}</div>
         <div class="device-card-body"><p>${esc(locationName(d.location_id))}</p>
-        <p>Ostatni test: ${esc(fmt(d.last_tested_at))}</p>${schedule}<p class="advice">${esc(message)}</p></div>
+        <p>Ostatni test: ${esc(fmt(d.last_tested_at))}</p>${schedule}${recordingLine(d)}<p class="advice">${esc(message)}</p></div>
         <div class="actions">
         ${d.is_active && !d.auth_suspended_at ? button('Podgląd na żywo','live',d.id) : ''}
         ${button('Testuj teraz','test-device',d.id)}${button('Historia','history',d.id)}
@@ -643,27 +649,128 @@ const diskStates = {0:'Brak dysku',1:'Niesformatowany',2:'Formatowanie',3:'Spraw
     4:'Uśpiony',5:'Błąd dysku',6:'W trakcie przełączenia',7:'Odłączony'};
 const stateLabel = (codes,code)=>codes[code] || (code==null?'Brak danych':'Kod '+code);
 const diskCapacity = mb=>mb==null?'—':new Intl.NumberFormat('pl-PL').format(mb)+' MB';
+const answerLevels={ok:'green',warn:'yellow',bad:'red',unknown:'blue'};
+const problemTexts=(recorder,cause)=>recorder.problems.filter(x=>x.cause===cause).map(x=>x.text).join('; ');
+const channelCamera=channel=>state.devices.find(d=>d.id===channel.device_id);
+const channelName=channel=>channelCamera(channel)?.name||channel.name||'Kanał '+channel.channel;
+const channelNames=channels=>{
+    const names=channels.slice(0,3).map(channelName).join(', ');
+    return channels.length>3?names+' i '+(channels.length-3)+' więcej':names;
+};
+const daysBack=day=>Math.max(0,Math.floor((Date.now()-Date.parse(day))/86400000));
+function recordingAnswer(recorder){
+    const watched=recorder.channels.filter(x=>x.state!=='unwatched');
+    const having=name=>watched.filter(x=>x.state===name);
+    if(!watched.length)return ['unknown',recorder.channels.length?'Żaden kanał nie jest pilnowany':'Brak danych o kanałach'];
+    if(having('stopped').length)return ['bad','Nie nagrywa: '+channelNames(having('stopped'))];
+    if(having('unknown').length)return ['unknown',`Brak danych dla ${having('unknown').length} z ${plural(watched.length,'kanału','kanałów','kanałów')}`];
+    if(having('quiet').length&&recorder.recording_mode!=='motion')return ['warn','Krótka przerwa: '+channelNames(having('quiet'))];
+    return ['ok',recorder.recording_mode==='motion'?`Nagrywa na ruch: ${plural(watched.length,'kanał','kanały','kanałów')}`:`Nagrywa ${watched.length} z ${plural(watched.length,'kanału','kanałów','kanałów')}`];
+}
+function diskAnswer(recorder){
+    const failed=problemTexts(recorder,'disk_failed'),smart=problemTexts(recorder,'disk_smart');
+    if(failed)return ['bad',failed];
+    if(smart)return ['warn','Ostrzeżenie SMART, '+smart];
+    if(recorder.status!=='online'||!recorder.disks)return ['unknown','Brak danych o dysku'];
+    const present=recorder.disks.filter(d=>d.status_code!==0);
+    if(!present.length)return ['unknown','Zapis poza lokalnymi dyskami'];
+    if(present.some(d=>d.status_code==null))return ['unknown','Rejestrator nie podał stanu dysku'];
+    const states=[...new Set(present.map(d=>d.smart_status||'brak danych'))].join(', ');
+    return ['ok',`${plural(present.length,'dysk sprawny','dyski sprawne','dysków sprawnych')} · SMART: ${states}`];
+}
+function playbackAnswer(recorder){
+    const failed=problemTexts(recorder,'playback_failed');
+    if(failed)return ['bad',failed];
+    const watched=recorder.channels.filter(x=>x.state!=='unwatched'),tested=watched.filter(x=>x.playback_at);
+    const bad=tested.filter(x=>x.playback_state==='failed');
+    if(bad.length)return ['warn','Nie udało się odtworzyć: '+channelNames(bad)];
+    const good=tested.filter(x=>x.playback_state==='ok');
+    if(good.length){
+        const last=good.map(x=>x.playback_at).sort().at(-1);
+        return ['ok',`Odtworzono próbnie ${good.length} z ${plural(watched.length,'kanału','kanałów','kanałów')}, ostatnio ${agoText(last)}`];
+    }
+    if(tested.some(x=>x.playback_state==='unavailable'))return ['unknown','Rejestrator nie udostępnił nagrania do próby'];
+    return ['unknown',watched.length?'Czeka na pierwszą próbę':'Brak danych'];
+}
+function daysText(recorder){
+    const known=recorder.channels.filter(x=>x.state!=='unwatched'&&x.oldest_day);
+    if(!known.length)return '';
+    const shortest=known.reduce((a,b)=>a.oldest_day>b.oldest_day?a:b);
+    const holes=Math.max(...known.map(x=>x.missing_days||0));
+    const short=recorder.problems.some(x=>x.cause==='retention_short');
+    return `<p class="${short?'yellow':''}">Nagrania sięgają ${plural(daysBack(shortest.oldest_day),'dzień','dni','dni')} wstecz${recorder.min_days?' (wymagane: '+esc(recorder.min_days)+')':''}${holes?', brakuje '+plural(holes,'dnia','dni','dni'):''}</p>`;
+}
+function clockText(recorder){
+    const skew=recorder.clock_skew_s;
+    return Math.abs(skew||0)>60?`<p class="yellow">Zegar rejestratora ${skew>0?'spieszy się':'spóźnia się'} o ${esc(elapsedText(Math.abs(skew)))}. Godziny na nagraniach są błędne.</p>`:'';
+}
+function recorderBadge(recorder,answers){
+    const statuses={auth_error:['auth_error','Błąd logowania'],unreachable:['offline','Brak połączenia'],
+        stale:['unknown','Brak świeżego odczytu'],pending:['unknown','Czeka na odczyt'],unconfigured:['unknown','Brak danych logowania']};
+    if(recorder.status!=='online')return badge(...(statuses[recorder.status]||['unknown','Stan nieustalony']));
+    const levels=answers.map(([level])=>level);
+    if(recorder.problems.some(x=>x.severity==='critical')||levels.includes('bad'))return badge('offline','Awaria');
+    if(recorder.problems.length||levels.includes('warn'))return badge('auth_error','Do sprawdzenia');
+    return levels.includes('unknown')?badge('unknown','Niepełne dane'):badge('online','Działa');
+}
 function recorderCard(recorder){
-    const statuses = {
-        online:['online','NVR online'], auth_error:['auth_error','Błąd logowania NVR'],
-        unreachable:['offline','Brak połączenia z NVR'], stale:['unknown','Brak świeżego odczytu'],
-        pending:['unknown','Czeka na pomiar'], unconfigured:['unknown','Brak danych logowania'],
-    };
-    const [status,label] = statuses[recorder.status] || ['unknown','Stan NVR nieustalony'];
-    const disks = recorder.disks || [];
-    return `<article class="device-card">
+    const answers=[recordingAnswer(recorder),diskAnswer(recorder),playbackAnswer(recorder)];
+    const rows=['Nagrywanie','Dysk','Odtwarzanie'].map((title,i)=>`<li><span class="${answerLevels[answers[i][0]]}" aria-hidden="true">●</span>
+        <span><strong>${title}</strong>${esc(answers[i][1])}</span></li>`).join('');
+    const other=recorder.problems.filter(x=>x.cause==='recorder_no_data').map(x=>`<p class="yellow">${esc(x.title)}. ${esc(x.text)}</p>`).join('');
+    const gone=problemTexts(recorder,'disk_failed').includes('zniknął');
+    return `<article class="device-card recorder-card">
         <div class="device-card-header"><div><h3>${esc(recorder.name)}</h3>
-        <div class="address">${esc(recorder.ip_address)}:${recorder.onvif_port}</div></div>
-        ${badge(status,label)}</div>
+        <div class="address">${esc(recorder.ip_address)}:${esc(recorder.onvif_port)} · Rejestrator${recorder.model?' '+esc(recorder.model):''}</div></div>
+        ${recorderBadge(recorder,answers)}</div>
         <div class="device-card-body"><p>${esc(locationName(recorder.location_id))}</p>
-        ${recorder.last_checked_at?'<p>Ostatni odczyt: '+esc(fmt(recorder.last_checked_at))+'</p>':''}
-        ${disks.length ? disks.map(disk=>`<p><strong>Dysk ${esc(disk.id)}</strong> · ${esc(stateLabel(diskStates,disk.status_code))}
-            · ${esc(diskCapacity(disk.free_mb))} wolne z ${esc(diskCapacity(disk.total_mb))}<br>
-            SMART: ${esc(disk.smart_status || 'Brak danych')}</p>`).join('')
-            : '<p>Dysk: brak danych · SMART: brak danych</p>'}</div>
-        <div class="actions">${button('Odczytaj dane','inspect-recorder',recorder.id)}
+        <ul class="recorder-answers">${rows}</ul>${daysText(recorder)}${clockText(recorder)}${other}
+        <p>Ostatni odczyt: ${recorder.last_checked_at?ago(recorder.last_checked_at):'jeszcze nie było'}</p></div>
+        <div class="actions">${recorder.channels.length?button('Kanały','recorder-channels',recorder.id):''}
+        ${gone?button('Przyjmij obecne dyski','recorder-accept-disks',recorder.id):''}
+        ${button('Odczytaj dane','inspect-recorder',recorder.id)}
         ${button('Edytuj','edit-recorder',recorder.id,'quiet')}
         ${button('Usuń rejestrator','remove-recorder',recorder.id,'quiet')}</div></article>`;
+}
+const channelStates={recording:['online','Nagrywa'],quiet:['unknown','Przerwa'],stopped:['offline','Nie nagrywa'],
+    unknown:['unknown','Brak danych'],unwatched:['unknown','Nie pilnujemy']};
+const playbackStates={ok:'udana',failed:'nieudana',unavailable:'niedostępna',no_recording:'brak nagrania do próby'};
+function showChannels(recorder){
+    modal('Kanały · '+recorder.name,`<div class="card-list">${recorder.channels.map(channel=>{
+        const camera=channelCamera(channel);
+        const quiet=channel.state==='quiet'&&recorder.recording_mode==='motion'?['online','Czeka na ruch']:channelStates[channel.state];
+        return `<article class="row-card"><div><h3>${esc(channelName(channel))} ${badge(...quiet)}</h3>
+            <p>Kanał ${esc(channel.channel)}${channel.name?' „'+esc(channel.name)+'”':''} · ${camera?'kamera '+esc(camera.name):'bez powiązanej kamery'}${channel.online===false?' · <span class="red">rejestrator nie widzi kamery</span>':''}</p>
+            <p>Ostatnie nagranie: ${channel.recorded_at?esc(fmt(channel.recorded_at)):'nie znaleziono'}${channel.oldest_day?' · sięga '+plural(daysBack(channel.oldest_day),'dzień','dni','dni')+' wstecz'+(channel.missing_days?', bez '+plural(channel.missing_days,'dnia','dni','dni'):''):''}</p>
+            <p>Próba odtworzenia: ${channel.playback_at?esc(playbackStates[channel.playback_state]||channel.playback_state)+', '+esc(agoText(channel.playback_at)):'jeszcze nie było'}</p></div>
+            <div class="actions">${button('Zmień','recorder-channel',recorder.id+':'+channel.channel)}</div></article>`;
+    }).join('')}</div>`);
+}
+function editChannel(key){
+    const [id,number]=key.split(':');
+    const recorder=byId('recorders',id),channel=recorder?.channels.find(x=>x.channel===Number(number));
+    if(!channel)return;
+    const cameras=state.devices.filter(d=>d.location_id===recorder.location_id);
+    formDialog('Kanał '+channel.channel+' · '+recorder.name,
+        selectField('Kamera na tym kanale','device_id',[{id:'auto',name:'Dobierz po adresie IP'},{id:'none',name:'Brak w systemie'},...cameras],
+            channel.linked_by_hand?channel.device_id||'none':'auto')
+        +`<label class="check-label"><input type="checkbox" name="watched" ${channel.watched?'checked':''}>Alarmuj, gdy ten kanał nie nagrywa</label>`,
+        async data=>{
+            const automatic=data.device_id==='auto';
+            await api(`/recorders/${id}/channels/${channel.channel}`,'PUT',{watched:data.watched==='on',automatic,
+                device_id:automatic||data.device_id==='none'?null:data.device_id});
+            await saved('Kanał zapisany');
+        });
+}
+function recordingLine(device){
+    for(const recorder of state.recorders){
+        const channel=recorder.channels.find(x=>x.device_id===device.id);
+        if(!channel)continue;
+        const [color,text]={recording:['green','tak'],quiet:recorder.recording_mode==='motion'?['green','czeka na ruch']:['yellow','krótka przerwa'],
+            stopped:['red',channel.recorded_at?'nie, od '+fmt(channel.recorded_at):'nie'],unknown:['blue','brak danych'],unwatched:['blue','nie pilnujemy']}[channel.state];
+        return `<p>Nagrywanie: <span class="${color}">${esc(text)}</span> · ${esc(recorder.name)}</p>`;
+    }
+    return '';
 }
 
 function editRecorder(id){
@@ -682,11 +789,14 @@ function editRecorder(id){
         + '<div><button type="button" class="secondary" id="discover-recorder">Wykryj ONVIF</button>'
         + '<p id="recorder-discovery-status" role="status"></p><div id="recorder-discovery-options"></div></div>'
         + `<div class="field-grid">${field('Użytkownik rejestratora','username',item.username)}
-        ${field('Hasło rejestratora','password','','password','Puste pole zachowuje hasło.')}</div>`,
+        ${field('Hasło rejestratora','password','','password','Puste pole zachowuje hasło.')}</div>`
+        + selectField('Sposób nagrywania','recording_mode',[{id:'continuous',name:'Ciągle (alarm po 15 minutach przerwy)'},{id:'motion',name:'Tylko na ruch (alarm po dobie bez nagrań)'}],item.recording_mode)
+        + field('Nagrania mają sięgać co najmniej (dni)','min_days',item.min_days,'number','Puste: nie sprawdzaj. Nowy rejestrator potrzebuje czasu, żeby zebrać tyle dni.'),
         async data=>{
             delete data.recorder_detected_port;
             data.onvif_port = Number(data.onvif_port);
             data.onvif_tls = data.onvif_tls === 'on';
+            data.min_days = data.min_days ? Number(data.min_days) : null;
             if(!data.password) delete data.password;
             await api('/recorders/'+id,'PUT',data);
             await saved('Rejestrator zapisany');
@@ -1174,6 +1284,11 @@ if(name==='archive-probe'){
         ()=>api(`/probes/${id}/archive`,'POST'),probe.name);
 }
 if(name==='edit-recorder')return editRecorder(id);
+if(name==='recorder-channels'){const recorder=byId('recorders',id);if(recorder)return showChannels(recorder);}
+if(name==='recorder-channel')return editChannel(id);
+if(name==='recorder-accept-disks')return confirmAction('Przyjmij obecne dyski',
+    'Zrób to tylko wtedy, gdy dysk wyjęto lub wymieniono celowo. Alarm o brakującym dysku się zamknie.',
+    ()=>api(`/recorders/${id}/accept-disks`,'POST'));
 if(name==='inspect-recorder'){const recorder=byId('recorders',id);if(recorder)return showRecorderInspection(recorder);}
 if(name==='remove-recorder'){
     const recorder=byId('recorders',id);
@@ -1341,8 +1456,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
  async render(args=[]){
     page=id;
     if(id==='dashboard')overviewFilter=overviewLevels.some(level=>level.id===args[0])?args[0]:'';
-    const keys=['dashboard','organizations','locations','devices','probes'];
-    if(id==='devices')keys.push('recorders');
+    const keys=['dashboard','organizations','locations','devices','probes','recorders'];
     if(id==='events')keys.push('events');
     if(id==='probes')keys.push('probe-enrollment');
     // Usage never holds back the rest of the page.

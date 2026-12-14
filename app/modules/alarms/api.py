@@ -6,7 +6,7 @@ from sqlalchemy import case, func, select
 
 from app.kernel.admin import get_item
 from app.kernel.database import get_db
-from app.kernel.models import Device, Location, Operator, Organization
+from app.kernel.models import Device, Location, Operator, Organization, Recorder
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
@@ -52,6 +52,7 @@ def incidents(
         .join(Location, Incident.location_id == Location.id)
         .join(Organization, Location.organization_id == Organization.id)
         .outerjoin(Device, Incident.device_id == Device.id)
+        .outerjoin(Recorder, Incident.recorder_id == Recorder.id)
     )
     if state in {"open", "unacknowledged"}:
         query = query.where(Incident.closed_at.is_(None))
@@ -69,6 +70,7 @@ def incidents(
             Location.name.ilike(needle, escape="\\")
             | Organization.name.ilike(needle, escape="\\")
             | Device.name.ilike(needle, escape="\\")
+            | Recorder.name.ilike(needle, escape="\\")
         )
     response.headers["X-Total-Count"] = str(
         db.scalar(select(func.count()).select_from(query.subquery()))

@@ -205,17 +205,18 @@ def describe(event, settings, kind=None):
             else "brak danych"
         )
 
-    title = " ".join(
-        f"{label}: {p.get('device') or p.get('probe')} — {p['location']}".splitlines()
-    )[:250]
+    # Events queued by an older version have no subject.
+    subject = p.get("subject") or p.get("device") or p.get("probe")
+    title = " ".join(f"{label}: {subject} — {p['location']}".splitlines())[:250]
     lines = [
         f"Klient: {p['organization']}",
         f"Lokalizacja: {p['location']}",
-        f"Urządzenie: {p.get('device') or p.get('probe')}",
+        f"Urządzenie: {subject}",
         f"Diagnoza: {p['description']}",
         f"Początek: {when(p['opened_at'])}",
-        f"Ostatni poprawny test: {when(p.get('last_success_at'))}",
     ]
+    if not p.get("recorder_id"):
+        lines.append(f"Ostatni poprawny test: {when(p.get('last_success_at'))}")
     short = f"{p['organization']} · {p['location']} · {p['description']}"
     if p.get("closed_at"):
         duration = max(

@@ -1,24 +1,33 @@
 """Recorder inventory and authenticated on-demand inspection."""
 
 import uuid
-from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field, SecretStr, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.kernel import recorder_monitor as monitor
 from app.kernel.admin import active_item, public
 from app.kernel.camera_preview import RecorderInspection, enqueue
 from app.kernel.database import get_db
-from app.kernel.models import Location, Operator, Probe, Recorder, utc_now
+from app.kernel.events import publish
+from app.kernel.models import (
+    Device,
+    Location,
+    Operator,
+    Probe,
+    Recorder,
+    RecorderChannel,
+    utc_now,
+)
 from app.kernel.schemas import ApiModel, valid_ip
 from app.kernel.security import cipher, require_operator
 from app.kernel.services import audit
 
 router = APIRouter(prefix="/api/v1/recorders")
-MONITOR_INTERVAL = timedelta(minutes=5)
 
 
 class RecorderInput(ApiModel):
@@ -29,7 +38,15 @@ class RecorderInput(ApiModel):
     onvif_tls: StrictBool = False
     username: str | None = Field(default=None, max_length=100)
     password: SecretStr | None = None
+    recording_mode: Literal["continuous", "motion"] = "continuous"
+    min_days: int | None = Field(default=None, ge=1, le=365)
     _ip = field_validator("ip_address")(valid_ip)
+
+
+class ChannelInput(ApiModel):
+    watched: StrictBool
+    device_id: uuid.UUID | None = None
+    automatic: StrictBool = False
 
 
 class RecorderMonitorResult(ApiModel):
@@ -42,16 +59,59 @@ def recorder_status(recorder, now):
         return "unconfigured"
     if recorder.last_checked_at is None:
         return "pending"
-    if recorder.last_checked_at < now - 2 * MONITOR_INTERVAL:
+    if recorder.last_checked_at < now - 2 * monitor.check_every(recorder):
         return "stale"
-    checks = (recorder.last_inspection or {}).get("checks", [])
-    device = next((check for check in checks if check["operation"] == "GetDeviceInformation"), {})
+    return monitor.device_state(recorder.last_inspection)
+
+
+CHANNEL_FIELDS = (
+    "channel",
+    "name",
+    "address",
+    "device_id",
+    "linked_by_hand",
+    "watched",
+    "online",
+    "recorded_at",
+    "playback_at",
+    "playback_state",
+    "oldest_day",
+    "missing_days",
+)
+
+
+def monitoring_view(db, recorder, now):
+    status = recorder_status(recorder, now)
+    fresh = status not in {"stale", "pending", "unconfigured"}
+    inspection = recorder.last_inspection or {}
+    found = monitor.assess(db, recorder, now) if fresh else {}
     return {
-        "ok": "online",
-        "onvif_auth": "auth_error",
-        "onvif_transport": "unreachable",
-        "onvif_timeout": "unreachable",
-    }.get(device.get("state"), "unknown")
+        "status": status,
+        "problems": [
+            {
+                "cause": cause,
+                "channel": channel,
+                "title": monitor.PROBLEMS[cause],
+                "text": text,
+                "severity": "warning" if cause in monitor.WARNINGS else "critical",
+            }
+            for (cause, channel), text in found.items()
+            if text
+        ],
+        "channels": [
+            {
+                **public(row, *CHANNEL_FIELDS),
+                "state": monitor.channel_state(row, recorder, now)
+                if fresh or not row.watched
+                else "unknown",
+            }
+            for row in monitor.channels_of(db, recorder)
+        ],
+        "disks": inspection.get("disks"),
+        "model": inspection.get("model"),
+        "clock_skew_s": inspection.get("clock_skew_s"),
+        "playback_ok_at": recorder.playback_ok_at,
+    }
 
 
 @router.get("")
@@ -71,11 +131,12 @@ def list_recorders(
                 "onvif_port",
                 "onvif_tls",
                 "username",
+                "recording_mode",
+                "min_days",
+                "last_checked_at",
             ),
             "password_configured": bool(recorder.password_encrypted),
-            "status": recorder_status(recorder, now),
-            "last_checked_at": recorder.last_checked_at,
-            "disks": (recorder.last_inspection or {}).get("disks"),
+            **monitoring_view(db, recorder, now),
         }
         for recorder in db.scalars(
             select(Recorder).where(Recorder.archived_at.is_(None)).order_by(Recorder.name)
@@ -124,8 +185,14 @@ def edit_recorder(
         getattr(recorder, key) != getattr(body, key)
         for key in ("location_id", "ip_address", "onvif_port", "onvif_tls", "username")
     )
+    moved = any(
+        getattr(recorder, key) != getattr(body, key) for key in ("location_id", "ip_address")
+    )
     apply_settings(recorder, body, request)
+    if moved:
+        monitor.forget(db, recorder)
     if connection_changed:
+        recorder.failed_checks = 0
         recorder.config_version += 1
         recorder.last_checked_at = None
         recorder.last_inspection = None
@@ -142,7 +209,71 @@ def archive_recorder(
 ):
     recorder = active_item(db, Recorder, recorder_id)
     recorder.archived_at = utc_now()
+    publish(
+        db,
+        "inventory.archived.v1",
+        str(recorder_id),
+        {
+            "kind": "recorders",
+            "id": str(recorder_id),
+            "at": recorder.archived_at.isoformat(),
+        },
+    )
     audit(db, operator.username, "recorder.archive", recorder_id)
+    db.commit()
+    return {"id": recorder_id}
+
+
+def publish_observed(db, recorder):
+    publish(
+        db,
+        "recorder.observed.v1",
+        str(recorder.id),
+        {"recorder_id": str(recorder.id), "location_id": str(recorder.location_id)},
+    )
+
+
+@router.put("/{recorder_id}/channels/{channel}")
+def edit_channel(
+    recorder_id: uuid.UUID,
+    channel: int,
+    body: ChannelInput,
+    operator: Annotated[Operator, Depends(require_operator)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Which camera this channel records and whether its recordings are watched."""
+    recorder = active_item(db, Recorder, recorder_id)
+    row = db.get(RecorderChannel, (recorder_id, channel))
+    if not row:
+        raise HTTPException(404, "Nie znaleziono kanału rejestratora")
+    if body.device_id:
+        device = active_item(db, Device, body.device_id)
+        if device.location_id != recorder.location_id:
+            raise HTTPException(422, "Kamera należy do innej lokalizacji")
+    if body.watched and not row.watched:
+        row.excused_at = utc_now()
+    row.watched = body.watched
+    row.linked_by_hand = not body.automatic
+    row.device_id = None if body.automatic else body.device_id
+    if body.automatic:
+        monitor.link_cameras(db, recorder, monitor.channels_of(db, recorder))
+    publish_observed(db, recorder)
+    audit(db, operator.username, "recorder.channel", recorder_id, {"channel": channel})
+    db.commit()
+    return {"channel": channel}
+
+
+@router.post("/{recorder_id}/accept-disks")
+def accept_disks(
+    recorder_id: uuid.UUID,
+    operator: Annotated[Operator, Depends(require_operator)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """A disk was taken out or exchanged on purpose: the present set is the right one."""
+    recorder = active_item(db, Recorder, recorder_id)
+    recorder.disks_seen = monitor.present_disks((recorder.last_inspection or {}).get("disks") or [])
+    publish_observed(db, recorder)
+    audit(db, operator.username, "recorder.disks", recorder_id)
     db.commit()
     return {"id": recorder_id}
 
@@ -177,7 +308,8 @@ def recorder_monitor_task(
         or probe.draining_at
     ):
         return {"recorder": None}
-    recorder = db.scalar(
+    now = utc_now()
+    candidates = db.scalars(
         select(Recorder)
         .where(
             Recorder.location_id == location.id,
@@ -187,16 +319,28 @@ def recorder_monitor_task(
             Recorder.password_encrypted.is_not(None),
             (
                 Recorder.last_checked_at.is_(None)
-                | (Recorder.last_checked_at <= utc_now() - MONITOR_INTERVAL)
+                | (Recorder.last_checked_at <= now - monitor.MONITOR_INTERVAL)
             ),
         )
         .order_by(Recorder.last_checked_at.asc().nulls_first(), Recorder.id)
-        .limit(1)
+    )
+    recorder = next(
+        (
+            x
+            for x in candidates
+            if not x.last_checked_at or x.last_checked_at <= now - monitor.check_every(x)
+        ),
+        None,
     )
     if recorder is None or not recorder.username:
         return {"recorder": None}
     task = public(
         recorder, "id", "config_version", "ip_address", "onvif_port", "onvif_tls", "username"
+    )
+    task.update(
+        window_s=int(monitor.WINDOW[recorder.recording_mode].total_seconds()),
+        playback_channel=monitor.playback_due(db, recorder, now),
+        today=now.astimezone(ZoneInfo(location.timezone_name)).date().isoformat(),
     )
     task["password"] = cipher(request).decrypt(recorder.password_encrypted.encode()).decode()
     return {"recorder": task}
@@ -217,7 +361,7 @@ def save_recorder_monitor_result(
         or recorder.config_version != body.config_version
     ):
         return {"accepted": False}
-    recorder.last_checked_at = utc_now()
-    recorder.last_inspection = body.inspection.model_dump()
+    monitor.record(db, recorder, body.inspection.model_dump(mode="json"), utc_now())
+    publish_observed(db, recorder)
     db.commit()
     return {"accepted": True}

@@ -39,6 +39,7 @@ def test_schema_preserves_reporting_and_security_history() -> None:
         "notification_deliveries",
         "notification_attempts",
         "notification_channels",
+        "recorder_channels",
         "recorders",
         "alarm_location_settings",
     }

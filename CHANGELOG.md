@@ -1,5 +1,14 @@
 # Zmiany
 
+## 1.4.0 (agent 1.2.0)
+
+- Kontrola rejestratora BCS Point: nagrywanie kanałów, ostatnie nagranie, dni archiwum, dyski, SMART, zegar i próba odtworzenia.
+- Kanał łączy się z kamerą po adresie IP; można to zmienić ręcznie albo przestać pilnować kanału.
+- Nowe alarmy rejestratora (docs/REJESTRATORY.md). Ostrzeżenia przypominają się raz na dobę.
+- Migracja 0014: tabela `recorder_channels`, nowe kolumny w `recorders` i `incidents`, więcej przyczyn awarii. Dane zostają.
+- Kolejność: migracja, centrala, potem sonda. Starsza sonda działa, ale bez nowych odczytów.
+- Powrót do 1.3.0 po pierwszym alarmie rejestratora wymaga cofnięcia migracji 0014 (docs/SERWER.md).
+
 ## 1.3.0
 
 - Ustawienia bota Telegram i poczty w panelu (Powiadomienia). Zapis zaszyfrowany, działa bez restartu, ma pierwszeństwo przed plikiem na serwerze.

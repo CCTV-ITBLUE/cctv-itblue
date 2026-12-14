@@ -27,6 +27,16 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.4.0",
+        changes=(
+            "Rejestrator odpowiada na trzy pytania: czy nagrywa, czy dysk jest sprawny i czy "
+            "nagranie da się odtworzyć.",
+            "Przy kamerze widać, czy rejestrator ją nagrywa.",
+            "Alarmy o braku nagrywania, dysku, braku połączenia i zbyt krótkim archiwum.",
+            "Bot Telegram podaje stan rejestratorów w /stan.",
+        ),
+    ),
+    Release(
         version="1.3.0",
         changes=(
             "Bota Telegram i pocztę ustawisz w panelu, w zakładce Powiadomienia. "

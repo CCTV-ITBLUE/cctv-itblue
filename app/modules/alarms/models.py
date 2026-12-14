@@ -45,6 +45,14 @@ class IncidentCause(enum.StrEnum):
     PROBE_CONFLICT = "probe_conflict"
     PROBE_NEVER_SEEN = "probe_never_seen"
     PROBE_HEALTH = "probe_health"
+    RECORDER_OFFLINE = "recorder_offline"
+    RECORDER_AUTH = "recorder_auth"
+    RECORDER_NO_DATA = "recorder_no_data"
+    NOT_RECORDED = "not_recorded"
+    PLAYBACK_FAILED = "playback_failed"
+    DISK_FAILED = "disk_failed"
+    DISK_SMART = "disk_smart"
+    RETENTION_SHORT = "retention_short"
 
 
 class Incident(Base):
@@ -65,6 +73,10 @@ class Incident(Base):
         ForeignKey("devices.id", ondelete="RESTRICT")
     )
     probe_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("probes.id", ondelete="SET NULL"))
+    recorder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recorders.id", ondelete="RESTRICT"), index=True
+    )
+    channel: Mapped[int | None] = mapped_column(Integer)  # of the recorder; empty = all of it
     cause: Mapped[IncidentCause] = mapped_column(
         db_enum(IncidentCause, "incident_cause"), nullable=False
     )

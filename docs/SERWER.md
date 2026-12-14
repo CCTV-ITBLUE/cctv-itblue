@@ -149,6 +149,10 @@ jego usługę i usuń go z `ENABLED_MODULES`. Inaczej nie uruchomi się ani API,
 (powrót do 1.1.0): `sudo systemctl disable --now cctv-module@telegram_bot`, potem wpis w `/etc/cctv-itblue.env`,
 przestawienie `current` i restart.
 
+Powrót z 1.4.0 do 1.3.0: starsza wersja nie odczyta listy awarii, jeśli jest na niej alarm rejestratora. Zatrzymaj
+usługi i **po zgodzie właściciela** wykonaj z katalogu 1.4.0 `scripts.migrate downgrade 0013`. To usuwa alarmy
+rejestratorów z historii i ustawienia kanałów. Bez takich alarmów wystarczy przełączyć `current`.
+
 Powrót z 1.3.0 do 1.2.0 nie wymaga zmian w bazie. Starsza wersja nie zna jednak ustawień z panelu, więc bot i poczta
 zamilkną, dopóki ich dane nie trafią do `/etc/cctv-notifications.env`. Push działa dalej.
 

@@ -51,13 +51,7 @@ Lista pokazuje odpowiedź na każde zapytanie. Konfiguracje magazynu ONVIF
 nie oznaczają fizycznych dysków. Odczyt nie zmienia ustawień urządzenia.
 
 Przycisk **Wykryj ONVIF** sprawdza typowe porty rejestratora pod wpisanym IP.
-Po zapisaniu danych konta sonda odczytuje stan NVR i dysków co pięć minut
-w osobnej pętli. Karta pokazuje czas ostatniej kontroli. Stan SMART pojawia
-się, jeśli rejestrator zwróci go jawnie podczas odczytu danych dysku.
-
-W BCS Point NVR sonda dodatkowo odczytuje przez LAPI stan, pojemność i wolne
-miejsce lokalnych dysków oraz bieżący stan nagrywania kanałów raportowanych
-przez rejestrator. Kanał bez odpowiedzi nie jest oznaczany jako nagrywający.
+Po zapisaniu danych konta sonda sprawdza rejestrator co pięć minut: [Kontrola rejestratora](REJESTRATORY.md).
 
 ## Usuwanie i ponowne dodawanie kamery
 
