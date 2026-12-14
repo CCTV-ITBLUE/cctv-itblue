@@ -143,6 +143,11 @@ Potem włącz [kopię](NADZOR_I_KOPIE.md) i [powiadomienia](POWIADOMIENIA.md), a
 Bez zmiany schematu powrót polega na przestawieniu `current` na poprzednie wydanie i restarcie. Po migracji potrzebna
 jest kopia bazy i osobny plan. Nie używaj `alembic downgrade`, bo może usunąć tabele.
 
+Nowy moduł włączaj dopiero po przełączeniu `current`. Przy powrocie do wydania, które go nie zna, najpierw wyłącz
+jego usługę i usuń go z `ENABLED_MODULES`. Inaczej nie uruchomi się ani API, ani żaden worker. Przykład dla bota
+(powrót do 1.1.0): `sudo systemctl disable --now cctv-module@telegram_bot`, potem wpis w `/etc/cctv-itblue.env`,
+przestawienie `current` i restart.
+
 ## Przeniesienie danych z innej centrali
 
 Dopiero po odbiorze serwera i osobnej zgodzie. Tylko jedna centrala może obsługiwać daną sondę i wysyłać alarmy.
