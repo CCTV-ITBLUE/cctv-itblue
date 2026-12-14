@@ -3,6 +3,7 @@ so the owner never needs a command line; secrets go in and never come back out."
 
 import smtplib
 import ssl
+from datetime import datetime
 
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr
@@ -47,14 +48,31 @@ def save(settings, db, channel, values):
     row.config_encrypted, row.updated_at = encrypt(settings, values), utc_now()
 
 
-def disconnect(db, channel):
-    """Nobody can be reached through the old settings: switch its recipients off."""
+def invited_until(settings, target):
+    """Until when a Telegram invitation waits for its person; None for an ordinary recipient."""
+    if target.enabled or target.channel != "telegram":
+        return None
+    until = decrypt(settings, target.config_encrypted).get("invited_until")
+    return datetime.fromisoformat(until) if until else None
+
+
+def disconnect(settings, db, channel):
+    """Nobody can be reached through the old settings: switch its people off, cancel its links.
+
+    The address from the server file (no owner) stays, it belongs to that file."""
     for target in db.scalars(
         select(NotificationTarget).where(
-            NotificationTarget.channel == channel, NotificationTarget.enabled.is_(True)
+            NotificationTarget.channel == channel, NotificationTarget.owner_id.is_not(None)
         )
     ):
+        if invited_until(settings, target):
+            db.delete(target)
         target.enabled = False
+
+
+def bot_id(cfg):
+    token = cfg.telegram_bot_token
+    return token.get_secret_value().split(":")[0] if token else None
 
 
 def smtp_connection(host, port, timeout=10):
@@ -83,6 +101,8 @@ def smtp_problem(host, port, user, password):
         return "Serwer poczty odrzucił login lub hasło."
     except ssl.SSLError:
         return "Serwer poczty nie ma prawidłowego certyfikatu dla tego adresu."
+    except UnicodeEncodeError:
+        return "Login lub hasło ma znaki, których poczta nie przyjmie (np. polskie litery)."
     except (smtplib.SMTPException, OSError, UnicodeError):
         return "Nie udało się połączyć z serwerem poczty. Sprawdź adres i port."
     return None

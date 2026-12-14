@@ -7,7 +7,7 @@ export function register(sdk){
  function add(){if(!config.channels.email)return setEmail();return formDialog('Dodaj e-mail',field('Nazwa odbiorcy','label','','text','Np. Dyżur serwisowy',true)+field('Adres e-mail','address','','email','',true)+scopeFields(),async b=>{b.channel='email';b.location_ids=b.location_id?[b.location_id]:[];delete b.location_id;await api('/notifications/targets','POST',b);await saved('Dodano odbiorcę. Wyślij test i sprawdź jego odbiór.');});}
  // Kanały ustawia się tutaj, bez poleceń na serwerze. Sekretów serwer nigdy nie odsyła.
  function setBot(){
- return formDialog('Ustaw bota Telegram',`<ol class="steps"><li>W Telegramie znajdź <strong>@BotFather</strong> z niebieskim znacznikiem.</li><li>Napisz <strong>/newbot</strong>, podaj nazwę i login kończący się na „bot”.</li><li>Skopiuj otrzymany token i wklej go poniżej.</li></ol>`+field('Token bota','token','','password','Token jest jak hasło. Zapisujemy go zaszyfrowany i nie pokazujemy ponownie.',true)+(config.channels.telegram?'<p class="note warn">Jeśli wpiszesz token innego bota, wszystkie osoby trzeba będzie połączyć od nowa.</p>':''),async b=>{
+ return formDialog('Ustaw bota Telegram',`<ol class="how-to"><li>W Telegramie znajdź <strong>@BotFather</strong> z niebieskim znacznikiem.</li><li>Napisz <strong>/newbot</strong>, podaj nazwę i login kończący się na „bot”.</li><li>Skopiuj otrzymany token i wklej go poniżej.</li></ol>`+field('Token bota','token','','password','Token jest jak hasło. Zapisujemy go zaszyfrowany i nie pokazujemy ponownie.',true)+(config.channels.telegram?'<p class="note warn">Jeśli wpiszesz token innego bota, wszystkie osoby trzeba będzie połączyć od nowa.</p>':''),async b=>{
  const bot=await api('/telegram/bot','PUT',b);await render();
  sdk.modal('Bot gotowy',`<p>Połączono z botem <strong>@${esc(bot.username)}</strong>. Teraz dodaj siebie i inne osoby.</p><div class="actions">${button('Połącz Telegram','notify-telegram','','primary')}</div>`);
  });}
@@ -22,8 +22,8 @@ export function register(sdk){
  function channelCard(name,on,detail,actions){return `<article class="row-card"><div><h3>${name}</h3><p>${detail}</p></div><div class="actions">${badge(on?'online':'unknown',on?'Działa':'Nie ustawiono')}${actions}</div></article>`;}
  function channelCards(){
  const c=config.channels,e=config.email||{};
- return (config.telegram_bot?channelCard('Telegram',c.telegram,c.telegram?(config.telegram_username?'Bot @'+esc(config.telegram_username):'Bot ustawiony na serwerze'):'Alarmy z przyciskami i pytania do bota',button(c.telegram?'Zmień bota':'Ustaw bota','notify-set-bot','',c.telegram?'':'primary')+(config.telegram_username?button('Odłącz','notify-remove-channel','telegram','quiet'):'')):'')
- +channelCard('E-mail',c.email,c.email?`Wysyłka z adresu ${esc(e.sender)}`:'Alarmy na skrzynkę',button(c.email?'Zmień':'Ustaw pocztę','notify-set-email')+(c.email&&e.password_set?button('Odłącz','notify-remove-channel','email','quiet'):''))
+ return (config.telegram_bot?channelCard('Telegram',c.telegram,c.telegram?(config.telegram_username?'Bot @'+esc(config.telegram_username):'Bot ustawiony na serwerze'):'Alarmy z przyciskami i pytania do bota',button(c.telegram?'Zmień bota':'Ustaw bota','notify-set-bot','',c.telegram?'':'primary')+(config.set_in_panel.includes('telegram')?button('Odłącz','notify-remove-channel','telegram','quiet'):'')):'')
+ +channelCard('E-mail',c.email,c.email?`Wysyłka z adresu ${esc(e.sender)}`:'Alarmy na skrzynkę',button(c.email?'Zmień':'Ustaw pocztę','notify-set-email')+(config.set_in_panel.includes('email')?button('Odłącz','notify-remove-channel','email','quiet'):''))
  +channelCard('Push w przeglądarce',c.webpush,c.webpush?'Włącz osobno na każdym telefonie i komputerze':'Wymaga kluczy na serwerze','');
  }
  function addTelegram(){

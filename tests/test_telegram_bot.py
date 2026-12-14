@@ -18,7 +18,6 @@ from app.modules.notifications.models import (
 from app.modules.notifications.service import dispatch, encrypt
 from app.modules.notifications.settings import NotificationSettings
 from app.modules.telegram_bot import api, bot, client
-from scripts.set_telegram_token import store
 from tests.conftest import result, send
 
 TOKEN = "123:synthetic_token"
@@ -285,14 +284,6 @@ def test_errors_never_carry_the_token(monkeypatch):
         client.call("../evil", "getMe")
 
 
-def test_token_is_replaced_without_touching_other_settings(tmp_path):
-    path = tmp_path / "notifications.env"
-    path.write_text('VAPID_SUBJECT="x"\nTELEGRAM_BOT_TOKEN="1:old"\n')
-    store(path, "2:new")
-    assert path.read_text() == 'VAPID_SUBJECT="x"\nTELEGRAM_BOT_TOKEN="2:new"\n'
-    assert list(tmp_path.iterdir()) == [path]
-
-
 def test_new_person_gets_lasting_outage(fleet, telegram):
     send(fleet, [result(fleet, "offline")])
     telegram.say("/start " + invite(fleet))
@@ -404,3 +395,16 @@ def test_refused_token_changes_nothing(fleet, telegram, monkeypatch):
         ("DELETE", "notifications/channels/email"),
     ):
         assert fleet.client.request(method, "/api/v1/" + path, json={}).status_code == 401
+
+
+def test_return_to_another_bot_from_the_server_file(fleet, telegram):
+    telegram.tokens = {TOKEN, "987:panel_token"}
+    fleet.client.put("/api/v1/telegram/bot", json={"token": "987:panel_token"})
+    telegram.say("/start " + invite(fleet))
+    invite(fleet, label="Ktoś")
+    assert fleet.client.get("/api/v1/notifications/config").json()["set_in_panel"] == ["telegram"]
+    fleet.client.delete("/api/v1/notifications/channels/telegram")
+    rows = fleet.client.get("/api/v1/notifications/targets").json()
+    assert [(x["label"], x["enabled"]) for x in rows] == [("Jan", False)]
+    config = fleet.client.get("/api/v1/notifications/config").json()
+    assert config["channels"]["telegram"] and config["set_in_panel"] == []

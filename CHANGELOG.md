@@ -3,7 +3,9 @@
 ## 1.3.0
 
 - Ustawienia bota Telegram i poczty w panelu (Powiadomienia). Zapis zaszyfrowany, działa bez restartu, ma pierwszeństwo przed plikiem na serwerze.
-- Migracja 0013: nowa tabela `notification_channels`. Nie zmienia dotychczasowych danych.
+- Migracja 0013: nowa tabela `notification_channels`. Nie zmienia dotychczasowych danych. Wykonaj ją przed restartem.
+- Powrót do 1.2.0: tabela zostaje, ale stara wersja czyta token i pocztę tylko z pliku na serwerze.
+- Usunięty skrypt `scripts.set_telegram_token`; zastępuje go panel.
 - Poczta obsługuje też port 465 (SSL).
 
 ## 1.2.0

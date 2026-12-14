@@ -10,9 +10,9 @@ from app.kernel.models import Location
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
-from app.modules.notifications.channels import disconnect, effective, save
+from app.modules.notifications.channels import bot_id, disconnect, effective, save
 from app.modules.telegram_bot.client import TelegramError, call
-from app.modules.telegram_bot.invites import invite, withdraw
+from app.modules.telegram_bot.invites import invite
 
 router = APIRouter(prefix="/api/v1/telegram", tags=["telegram"])
 
@@ -53,11 +53,10 @@ def set_bot(body: BotInput, request: Request, user=Depends(require_operator), db
         bot = call(token, "getMe", timeout=6)["username"]
     except TelegramError as exc:
         raise refused(exc) from None
-    old = effective(context(state), db).telegram_bot_token
-    if old and old.get_secret_value().split(":")[0] != token.split(":")[0]:
+    old = bot_id(effective(context(state), db))
+    if old and old != token.split(":")[0]:
         # People talk to the old bot; the new one may write only to those who start it.
-        disconnect(db, "telegram")
-        withdraw(db, state.settings)
+        disconnect(state.settings, db, "telegram")
     save(state.settings, db, "telegram", {"telegram_bot_token": token, "username": bot})
     audit(db, username, "notification.channel", details={"channel": "telegram"})
     db.commit()

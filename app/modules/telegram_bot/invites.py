@@ -9,9 +9,10 @@ from sqlalchemy import select
 
 from app.kernel.models import Operator, utc_now
 from app.kernel.services import audit
+from app.modules.notifications.channels import invited_until
 from app.modules.notifications.crypto import decrypt, encrypt
 from app.modules.notifications.models import NotificationTarget
-from app.modules.notifications.service import invited_until, replay_open
+from app.modules.notifications.service import replay_open
 
 VALID_FOR = timedelta(hours=1)
 
@@ -67,17 +68,6 @@ def invite(db, settings, user, label, location_ids, minimum_severity, hide_custo
     db.flush()
     audit(db, user.username, "telegram.invite", target.id)
     return target, code, now + VALID_FOR
-
-
-def withdraw(db, settings):
-    """Links to the previous bot lead nowhere."""
-    for target in db.scalars(
-        select(NotificationTarget).where(
-            NotificationTarget.channel == "telegram", NotificationTarget.enabled.is_(False)
-        )
-    ):
-        if invited_until(settings, target):
-            db.delete(target)
 
 
 def accept(db, settings, code, chat_id):

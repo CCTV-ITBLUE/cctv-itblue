@@ -21,14 +21,6 @@ from app.modules.notifications.models import (
 from app.modules.notifications.transports import CHANNELS, DeliveryError
 
 
-def invited_until(settings, target):
-    """Until when a Telegram invitation waits for its person; None for an ordinary recipient."""
-    if target.enabled or target.channel != "telegram":
-        return None
-    until = decrypt(settings, target.config_encrypted).get("invited_until")
-    return datetime.fromisoformat(until) if until else None
-
-
 def queue_event(db, event, context):
     if db.get(NotificationEvent, event.id):
         return

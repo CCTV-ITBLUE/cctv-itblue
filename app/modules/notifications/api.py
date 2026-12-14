@@ -15,7 +15,15 @@ from app.kernel.models import Location, utc_now
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
-from app.modules.notifications.channels import disconnect, effective, save, smtp_problem, stored
+from app.modules.notifications.channels import (
+    bot_id,
+    disconnect,
+    effective,
+    invited_until,
+    save,
+    smtp_problem,
+    stored,
+)
 from app.modules.notifications.crypto import encrypt
 from app.modules.notifications.models import (
     NotificationAttempt,
@@ -23,7 +31,7 @@ from app.modules.notifications.models import (
     NotificationDelivery,
     NotificationTarget,
 )
-from app.modules.notifications.service import invited_until, replay_open
+from app.modules.notifications.service import replay_open
 from app.modules.notifications.transports import validate_push_endpoint
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
@@ -69,6 +77,7 @@ def configuration(request: Request, user=Depends(require_operator), db=Depends(g
         "public_base_url": ctx.settings.public_base_url,
         "telegram_bot": "telegram_bot" in ctx.modules.by_id,
         "telegram_username": bot.get("username"),
+        "set_in_panel": list(db.scalars(select(NotificationChannel.channel))),
         # Everything except the password, which is never sent back.
         "email": {
             "host": cfg.smtp_host,
@@ -131,10 +140,13 @@ def remove_channel(
     row = db.get(NotificationChannel, channel)
     if not row:
         raise HTTPException(409, "Ten kanał nie jest ustawiony w panelu")
+    before = effective(context(request), db)
     db.delete(row)
     db.flush()
-    if not effective(context(request), db).ready(channel):
-        disconnect(db, channel)
+    after = effective(context(request), db)
+    # The server file may still have its own settings, also of a different bot.
+    if not after.ready(channel) or (channel == "telegram" and bot_id(before) != bot_id(after)):
+        disconnect(request.app.state.settings, db, channel)
     audit(db, user.username, "notification.channel_removed", details={"channel": channel})
     db.commit()
     return {"status": "removed"}

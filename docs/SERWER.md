@@ -136,7 +136,8 @@ Potem włącz [kopię](NADZOR_I_KOPIE.md) i [powiadomienia](POWIADOMIENIA.md), a
 
 1. Sprawdź testy, zmiany i migracje. Uruchom `sudo systemctl start cctv-backup` i potwierdź udaną próbę odtworzenia.
 2. Przygotuj nowe wydanie jak w kroku 3, jeszcze bez przełączania `current`.
-3. Przełącz `current` i zrestartuj usługi. Migrację wykonuj tylko po zgodzie na pokazany SQL.
+3. Migrację wykonaj z katalogu nowego wydania, przed przełączeniem, tylko po zgodzie na pokazany SQL.
+   Potem przełącz `current` i zrestartuj API oraz wszystkie workery.
 4. Sprawdź `/health`, **Stan systemu**, świeży pomiar, podgląd i powiadomienie.
 5. Zapisz w `app/deployments.json` wydania czas wdrożenia, np. `{"1.0.0": "2026-12-20T18:00:00Z"}`.
 
@@ -147,6 +148,9 @@ Nowy moduł włączaj dopiero po przełączeniu `current`. Przy powrocie do wyda
 jego usługę i usuń go z `ENABLED_MODULES`. Inaczej nie uruchomi się ani API, ani żaden worker. Przykład dla bota
 (powrót do 1.1.0): `sudo systemctl disable --now cctv-module@telegram_bot`, potem wpis w `/etc/cctv-itblue.env`,
 przestawienie `current` i restart.
+
+Powrót z 1.3.0 do 1.2.0 nie wymaga zmian w bazie. Starsza wersja nie zna jednak ustawień z panelu, więc bot i poczta
+zamilkną, dopóki ich dane nie trafią do `/etc/cctv-notifications.env`. Push działa dalej.
 
 ## Przeniesienie danych z innej centrali
 

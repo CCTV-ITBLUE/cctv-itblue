@@ -93,12 +93,7 @@ Web Push akceptuje tylko skonfigurowane domeny usług push, bez przekierowań.
 
 ## Bot Telegram
 
-Załóż bota u @BotFather (`/newbot`) i wklej token w panelu: **Ustaw bota**. Zapasowo token można wpisać na serwerze:
-
-```sh
-cd /opt/cctv-itblue/current && sudo .venv/bin/python -m scripts.set_telegram_token
-sudo systemctl restart cctv-api cctv-module@notifications cctv-module@telegram_bot
-```
+Załóż bota u @BotFather (`/newbot`) i wklej token w panelu: **Ustaw bota**.
 
 „Połącz Telegram” w panelu tworzy link dla jednej osoby. Działa raz, przez godzinę; w bazie jest tylko jego skrót.
 Bot odpowiada wyłącznie w rozmowie prywatnej osobom z listy odbiorców, w zakresie ich lokalizacji, dopóki

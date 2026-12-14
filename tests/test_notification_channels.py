@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app.kernel.models import AuditEvent
 from app.modules.notifications import api, channels
 from app.modules.notifications.channels import effective
-from app.modules.notifications.models import NotificationChannel
+from app.modules.notifications.models import NotificationChannel, NotificationTarget
 from tests.test_notifications import context, recipient
 
 MAIL = {
@@ -98,3 +98,32 @@ def test_mail_without_encryption_never_gets_the_password(monkeypatch):
 
     monkeypatch.setattr(channels.smtplib, "SMTP", Plain)
     assert "połączyć" in channels.smtp_problem("mail.example.test", 587, "u", "p")
+
+
+def test_polish_letters_in_password_are_explained(monkeypatch):
+    class Server:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def login(self, user, password):
+            password.encode("ascii")
+
+    monkeypatch.setattr(channels, "smtp_connection", lambda host, port: Server())
+    assert "polskie litery" in channels.smtp_problem("mail.example.test", 587, "u", "hasło")
+
+
+def test_address_from_the_server_file_survives_disconnecting(fleet, mail):
+    save(fleet)
+    with fleet.sessions() as db:
+        db.add(
+            NotificationTarget(
+                label="Z pliku", channel="email", fingerprint="f", config_encrypted="x"
+            )
+        )
+        db.commit()
+    fleet.client.delete("/api/v1/notifications/channels/email")
+    with fleet.sessions() as db:
+        assert db.scalar(select(NotificationTarget)).enabled
