@@ -130,6 +130,10 @@ class ProbeAssignment(ApiModel):
     location_id: uuid.UUID | None
 
 
+class ProbeLocations(ApiModel):
+    location_ids: list[uuid.UUID] = Field(max_length=50)
+
+
 class MaintenanceInput(ApiModel):
     starts_at: datetime
     ends_at: datetime
@@ -240,6 +244,7 @@ class CommandAck(ApiModel):
 
 class DeviceTask(ApiModel):
     id: uuid.UUID
+    location: str = ""
     ip_address: str
     rtsp_port: int
     rtsp_path: str

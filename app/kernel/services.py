@@ -11,6 +11,7 @@ from app.kernel.models import (
     Location,
     MonitoringPolicy,
     Probe,
+    ProbeExtraLocation,
     ProbeOutage,
     ProbeStatus,
     TestOutcome,
@@ -27,6 +28,29 @@ def audit(db, actor, action, target=None, details=None):
             details=details,
         )
     )
+
+
+def served_locations(db, probe, lock=False):
+    """Active locations tested by this probe; the one where it stands comes first."""
+    if not probe.location_id:
+        return []
+    extra = select(ProbeExtraLocation.location_id).where(ProbeExtraLocation.probe_id == probe.id)
+    query = (
+        select(Location)
+        .where(
+            (Location.id == probe.location_id) | Location.id.in_(extra),
+            Location.archived_at.is_(None),
+        )
+        .order_by(Location.id)  # always locked in the same order
+    )
+    rows = list(db.scalars(query.with_for_update() if lock else query))
+    return sorted(rows, key=lambda x: (x.id != probe.location_id, x.name, x.id))
+
+
+def serves(location_id):
+    """Condition for the probe that tests this location, standing in it or elsewhere."""
+    extra = select(ProbeExtraLocation.probe_id).where(ProbeExtraLocation.location_id == location_id)
+    return (Probe.location_id == location_id) | Probe.id.in_(extra)
 
 
 def revise_policy(db, device, interval_s, now=None):

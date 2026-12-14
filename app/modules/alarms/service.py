@@ -14,11 +14,12 @@ from app.kernel.models import (
     MaintenanceWindow,
     Organization,
     Probe,
+    ProbeExtraLocation,
     ProbeOutage,
     Recorder,
     utc_now,
 )
-from app.kernel.services import audit, silence_limit
+from app.kernel.services import audit, served_locations, silence_limit
 from app.kernel.services import check_stale_probes as kernel_stale_probes
 from app.modules.alarms.models import AlarmState, Incident, IncidentCause, LocationAlarmSettings
 
@@ -86,6 +87,13 @@ def snapshot(db, incident):
         subject = f"Rejestrator {recorder.name}"
         if incident.detail:
             description += ". " + incident.detail
+    places = [location]
+    if probe and not device and not recorder:
+        # A fault of the probe concerns every location that it tests.
+        served = [x for x in served_locations(db, probe) if x.id != location.id]
+        places += served
+        if served:
+            description += ". Dotyczy też: " + ", ".join(x.name for x in served)
     tested_at = (device or None) and device.last_tested_at
     if recorder:
         tested_at = recorder.last_checked_at
@@ -96,6 +104,7 @@ def snapshot(db, incident):
         "organization": organization.name,
         "location": location.name,
         "location_id": str(location.id),
+        "location_ids": [str(x.id) for x in places],
         "device_id": str(device.id) if device else None,
         "device": device.name if device else None,
         "probe": probe.name if probe else None,
@@ -394,6 +403,10 @@ def sweep(context, now=None):
         check_stale_probes(db, context.settings.probe_offline_after_s, now)
         probes = list(db.scalars(select(Probe).where(Probe.archived_at.is_(None))))
         by_location = {p.location_id: p for p in probes if p.location_id and p.is_primary}
+        standing = {p.id: p for p in by_location.values()}
+        for row in db.scalars(select(ProbeExtraLocation)):
+            if row.probe_id in standing:
+                by_location.setdefault(row.location_id, standing[row.probe_id])
         for probe in probes:
             if not probe.location_id or maintenance_until(
                 db, None, now, location_id=probe.location_id

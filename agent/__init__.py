@@ -1,3 +1,3 @@
 """Outbound-only CCTV probe for Ubuntu / Raspberry Pi OS (64-bit)."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

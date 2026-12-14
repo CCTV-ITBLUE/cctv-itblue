@@ -25,7 +25,7 @@ from app.kernel.models import (
 )
 from app.kernel.schemas import ApiModel, valid_ip
 from app.kernel.security import cipher, require_operator
-from app.kernel.services import audit
+from app.kernel.services import audit, served_locations
 
 router = APIRouter(prefix="/api/v1/recorders")
 
@@ -299,10 +299,9 @@ def recorder_monitor_task(
     probe: Probe,
     db: Annotated[Session, Depends(get_db)],
 ):
-    location = db.get(Location, probe.location_id) if probe.location_id else None
+    places = {x.id: x for x in served_locations(db, probe)}
     if (
-        not location
-        or location.archived_at
+        probe.location_id not in places
         or not probe.is_primary
         or not probe.activated_at
         or probe.draining_at
@@ -312,7 +311,7 @@ def recorder_monitor_task(
     candidates = db.scalars(
         select(Recorder)
         .where(
-            Recorder.location_id == location.id,
+            Recorder.location_id.in_(places),
             Recorder.archived_at.is_(None),
             Recorder.username.is_not(None),
             Recorder.username != "",
@@ -335,9 +334,19 @@ def recorder_monitor_task(
     if recorder is None or not recorder.username:
         return {"recorder": None}
     task = public(
-        recorder, "id", "config_version", "ip_address", "onvif_port", "onvif_tls", "username"
+        recorder,
+        "id",
+        "name",
+        "config_version",
+        "ip_address",
+        "onvif_port",
+        "onvif_tls",
+        "username",
     )
+    location = places[recorder.location_id]
     task.update(
+        location=location.name,
+        recording_mode=recorder.recording_mode,
         window_s=int(monitor.WINDOW[recorder.recording_mode].total_seconds()),
         playback_channel=monitor.playback_due(db, recorder, now),
         today=now.astimezone(ZoneInfo(location.timezone_name)).date().isoformat(),
@@ -356,7 +365,7 @@ def save_recorder_monitor_result(
     if (
         not recorder
         or recorder.archived_at
-        or recorder.location_id != probe.location_id
+        or recorder.location_id not in {x.id for x in served_locations(db, probe)}
         or not probe.is_primary
         or recorder.config_version != body.config_version
     ):

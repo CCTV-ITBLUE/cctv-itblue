@@ -149,6 +149,9 @@ jego usługę i usuń go z `ENABLED_MODULES`. Inaczej nie uruchomi się ani API,
 (powrót do 1.1.0): `sudo systemctl disable --now cctv-module@telegram_bot`, potem wpis w `/etc/cctv-itblue.env`,
 przestawienie `current` i restart.
 
+Powrót z 1.5.0 do 1.4.0 nie wymaga zmian w bazie. Starsza wersja nie zna dodatkowych lokalizacji sondy, więc przestaje je
+sprawdzać. Przed powrotem odznacz je w panelu (Sondy → Więcej → Lokalizacje sondy).
+
 Powrót z 1.4.0 do 1.3.0: starsza wersja nie odczyta listy awarii, jeśli jest na niej alarm rejestratora. Zatrzymaj
 usługi i **po zgodzie właściciela** wykonaj z katalogu 1.4.0 `scripts.migrate downgrade 0013`. To usuwa alarmy
 rejestratorów z historii i ustawienia kanałów. Bez takich alarmów wystarczy przełączyć `current`.

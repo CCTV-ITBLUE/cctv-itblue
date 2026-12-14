@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+import zlib
 from datetime import timedelta
 
 from fastapi import HTTPException, Request
@@ -13,9 +14,9 @@ from app.kernel import probe_usage
 from app.kernel.models import (
     CommandStatus,
     Device,
-    Location,
     MaintenanceWindow,
     MonitoringPolicy,
+    ProbeAssignmentPeriod,
     ProbeCommand,
     ProbeStatus,
     ResultReceipt,
@@ -30,20 +31,43 @@ from app.kernel.schemas import (
     TestResultBatchRequest,
 )
 from app.kernel.security import cipher
-from app.kernel.services import audit, result_schedule_error, touch_probe, update_device_status
+from app.kernel.services import (
+    audit,
+    result_schedule_error,
+    served_locations,
+    touch_probe,
+    update_device_status,
+)
+
+# A location taken from a probe: a test started just before still counts.
+LATE_RESULT = timedelta(minutes=10)
 
 
-def location_for(db, probe, lock=False):
-    loc = (
-        db.scalar(select(Location).where(Location.id == probe.location_id).with_for_update())
-        if lock and probe.location_id
-        else db.get(Location, probe.location_id)
-        if probe.location_id
-        else None
+def main_location(probe, served):
+    """The location where the probe stands, unless it is archived."""
+    return next((x for x in served if x.id == probe.location_id), None)
+
+
+def version_of(served):
+    """Changes whenever the settings or the set of the probe's locations change."""
+    if len(served) < 2:
+        return served[0].config_version if served else 0
+    text = ";".join(sorted(f"{x.id}:{x.config_version}" for x in served))
+    return zlib.crc32(text.encode()) & 0x7FFFFFFF
+
+
+def was_serving(db, probe, device, tested_at):
+    """The device's location was taken from this probe after the test was made."""
+    return bool(
+        db.scalar(
+            select(ProbeAssignmentPeriod.id).where(
+                ProbeAssignmentPeriod.probe_id == probe.id,
+                ProbeAssignmentPeriod.location_id == device.location_id,
+                ProbeAssignmentPeriod.created_at <= tested_at,
+                ProbeAssignmentPeriod.closed_at >= tested_at - LATE_RESULT,
+            )
+        )
     )
-    if loc and loc.archived_at:
-        return None
-    return loc
 
 
 def register_probe(body, probe, db):
@@ -66,14 +90,14 @@ def register_probe(body, probe, db):
     probe.lan_ip = body.lan_ip
     probe.software_version = body.software_version
     touch_probe(db, probe)
-    loc = location_for(db, probe)
+    served = served_locations(db, probe)
     db.commit()
     return {
         "probe_id": probe.id,
         "status": probe.status,
         "location_id": probe.location_id,
         "server_time": utc_now(),
-        "config_version": loc.config_version if loc else 0,
+        "config_version": version_of(served),
     }
 
 
@@ -128,24 +152,26 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
         item.delivery_attempts += 1
         item.lease_until = now + timedelta(seconds=120)
         commands.append({"id": item.id, "command": item.command, "payload": payload})
-    loc = location_for(db, probe)
+    served = served_locations(db, probe)
     db.commit()
     return {
         "server_time": now,
-        "config_version": loc.config_version if loc else 0,
+        "config_version": version_of(served),
         "commands": commands,
         "accepts_usage": True,
     }
 
 
 def tasks(request: Request, probe, db):
-    loc = location_for(db, probe)
+    served = served_locations(db, probe)
+    loc = main_location(probe, served)
+    names = {x.id: x.name for x in served}
     now = utc_now()
     devices = []
     if loc and probe.is_primary and probe.activated_at and not probe.draining_at:
         for device in db.scalars(
             select(Device).where(
-                Device.location_id == loc.id,
+                Device.location_id.in_(names),
                 Device.is_active.is_(True),
                 Device.archived_at.is_(None),
             )
@@ -163,7 +189,7 @@ def tasks(request: Request, probe, db):
                 {"starts_at": x.starts_at, "ends_at": x.ends_at}
                 for x in db.scalars(
                     select(MaintenanceWindow).where(
-                        MaintenanceWindow.covers_device(device.id, loc.id),
+                        MaintenanceWindow.covers_device(device.id, device.location_id),
                         MaintenanceWindow.ends_at > now,
                         MaintenanceWindow.cancelled_at.is_(None),
                     )
@@ -177,6 +203,7 @@ def tasks(request: Request, probe, db):
             devices.append(
                 DeviceTask(
                     id=device.id,
+                    location=names[device.location_id],
                     ip_address=device.ip_address,
                     rtsp_port=device.rtsp_port,
                     rtsp_path=device.rtsp_path,
@@ -197,9 +224,14 @@ def tasks(request: Request, probe, db):
     db.commit()
     return {
         "server_time": now,
-        "config_version": loc.config_version if loc else 0,
+        "config_version": version_of(served),
         "scan_interval_s": loc.scan_interval_s if loc else 300,
-        "quick_interval_s": loc.quick_interval_s if loc else 0,
+        # One pace for all the probe's cameras: the fastest that any of its locations asks for.
+        "quick_interval_s": min(
+            (x.quick_interval_s for x in served if x.quick_interval_s), default=0
+        )
+        if loc
+        else 0,
         "devices": devices,
     }
 
@@ -210,7 +242,8 @@ def results(body: TestResultBatchRequest, request: Request, probe, db):
     now = utc_now()
     decisions = []
     insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
-    loc = location_for(db, probe, lock=True)
+    served = served_locations(db, probe, lock=True)
+    loc, places = main_location(probe, served), {x.id for x in served}
     for result in sorted(body.results, key=lambda r: r.tested_at):
         item = {"result_id": result.result_id, "status": "rejected", "reason": None}
         payload_hash = hashlib.sha256(result.model_dump_json().encode()).hexdigest()
@@ -230,7 +263,15 @@ def results(body: TestResultBatchRequest, request: Request, probe, db):
             or result.tested_at < probe.activated_at - timedelta(seconds=20)
         ):
             item["reason"] = "assignment_not_active"
-        elif not loc or not device or device.location_id != loc.id or not probe.is_primary:
+        elif (
+            not loc
+            or not device
+            or not probe.is_primary
+            or (
+                device.location_id not in places
+                and not was_serving(db, probe, device, result.tested_at)
+            )
+        ):
             item["reason"] = "device_not_assigned"
         elif result.tested_at < now - timedelta(
             days=request.app.state.settings.result_max_age_days

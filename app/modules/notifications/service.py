@@ -105,7 +105,8 @@ def fanout(context):
                 if (
                     target.location_ids
                     and event.kind != "test"
-                    and event.payload.get("location_id") not in target.location_ids
+                    and not set(target.location_ids)
+                    & {event.payload.get("location_id"), *event.payload.get("location_ids", [])}
                 ):
                     continue
                 if (

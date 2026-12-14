@@ -15,6 +15,7 @@ def test_schema_preserves_reporting_and_security_history() -> None:
         "probes",
         "probe_invitations",
         "probe_assignment_periods",
+        "probe_extra_locations",
         "probe_outages",
         "probe_usage",
         "devices",

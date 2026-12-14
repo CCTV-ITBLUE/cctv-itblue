@@ -268,3 +268,55 @@ def read_recordings(lapi, task, report, stopping=lambda: False):
         )
         if days is not None:
             report["coverage"] = {"channel": tested, **days}
+
+
+DISKS = {
+    0: "brak dysku",
+    1: "niesformatowany",
+    2: "formatowanie",
+    3: "sprawny",
+    4: "sprawny",
+    5: "błąd",
+    7: "odłączony",
+}
+
+
+def recorder_view(task, inspection, at, before=None):
+    """Fields for the probe's screen, chosen one by one: never an account or a password."""
+    checks = {row["operation"]: row["state"] for row in inspection.get("checks", [])}
+    state = checks.get("GetDeviceInformation", "unknown")
+    channels = inspection.get("channels")
+    fresh = 86400 if task.get("recording_mode") == "motion" else 900
+
+    def recording(channel):
+        age = channel["last_recording_age_s"]
+        if channel["searched"]:
+            return age is not None and (channel["recording"] is True or age <= fresh)
+        return channel["recording"]
+
+    states = {c["id"]: recording(c) for c in channels or []}
+    disks = [d for d in inspection.get("disks") or [] if d["status_code"] != 0]
+    codes = [d["status_code"] for d in disks]
+    worst = next((c for c in codes if c not in (3, 4)), codes[0] if codes else None)
+    played = inspection.get("playback")
+    before = before or {}
+    return {
+        "name": str(task.get("name") or "")[:60],
+        "location": str(task.get("location") or "")[:60],
+        "address": str(task["ip_address"]),
+        "at": at,
+        "state": state,
+        "channels": len(states),
+        "recording": sum(value is True for value in states.values()),
+        "stopped": [
+            (c["name"] or f"kanał {c['id']}")[:40]
+            for c in channels or []
+            if states[c["id"]] is False
+        ],
+        "unread": channels is None,
+        "disk_ok": None if worst is None else worst in (3, 4),
+        "disk": "brak danych"
+        if worst is None
+        else DISKS.get(worst, f"stan {worst}") + (f" ({len(disks)})" if len(disks) > 1 else ""),
+        "playback": {"at": at, **played} if played else before.get("playback"),
+    }

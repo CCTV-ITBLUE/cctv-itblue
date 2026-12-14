@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.kernel import recorder_monitor
 from app.kernel.models import Device, Location, Probe, Recorder, utc_now
 from app.kernel.recorders import recorder_status
+from app.kernel.services import served_locations, serves
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import acknowledge, mute, snapshot
 from app.modules.notifications.channels import effective
@@ -61,6 +62,18 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
+def concerns(db, target, incident):
+    """The incident touches a location of this recipient, also one served from elsewhere."""
+    if in_scope(target, incident.location_id):
+        return True
+    probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
+    return bool(
+        probe
+        and not incident.device_id
+        and any(in_scope(target, x.id) for x in served_locations(db, probe))
+    )
+
+
 def recorder_lines(db, location, now):
     """Lines about the recorders of one place and whether something is wrong there."""
     lines, wrong = [], False
@@ -106,9 +119,7 @@ def state_text(db, target, now=None):
     ]
     lines = []
     for location in locations:
-        probe = db.scalar(
-            select(Probe).where(Probe.location_id == location.id, Probe.archived_at.is_(None))
-        )
+        probe = db.scalar(select(Probe).where(serves(location.id), Probe.archived_at.is_(None)))
         cameras = list(
             db.scalars(
                 select(Device)
@@ -193,7 +204,7 @@ def open_incidents(db, target):
         .where(Incident.closed_at.is_(None))
         .order_by(Incident.acknowledged_at.is_not(None), Incident.opened_at.desc())
     )
-    return [x for x in rows if in_scope(target, x.location_id)]
+    return [x for x in rows if concerns(db, target, x)]
 
 
 class Bot:
@@ -326,7 +337,7 @@ class Bot:
                     if target
                     else None
                 )
-                if incident and in_scope(target, incident.location_id):
+                if incident and concerns(db, target, incident):
                     answer, markup = self.change(db, incident, asked.group(1), target)
                     db.commit()
         self.answer(query["id"], answer)

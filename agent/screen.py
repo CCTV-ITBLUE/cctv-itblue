@@ -386,6 +386,18 @@ def checks(snap, host, now):
         quick = snap.get("quick_interval_s")
         often = f", sprawdzane co {quick} s" if quick else ""
         add("Kamery", "ok", f"działa {tested} z {len(cameras)}{more}{often}")
+    recorders = snap.get("recorders") or []
+    if recorders:
+        wrong = [r for r in recorders if recorder_problem(r)]
+        unsure = [r["name"] for r in recorders if r.get("unread") or r.get("disk_ok") is None]
+        if wrong:
+            names = ", ".join(r["name"] for r in wrong[:2])
+            names += f" i {len(wrong) - 2} innych" if len(wrong) > 2 else ""
+            add("Rejestratory", "bad", f"problem: {names}", recorder_problem(wrong[0]))
+        elif unsure:
+            add("Rejestratory", "dim", f"niepełne dane: {', '.join(unsure[:2])}")
+        else:
+            add("Rejestratory", "ok", f"działa {len(recorders)} z {len(recorders)}")
     health = snap.get("health") or {}
     pending, rejected = health.get("queue_pending") or 0, health.get("queue_rejected") or 0
     if rejected:
@@ -501,6 +513,124 @@ def camera_lines(snap, now, limit=None):
     return out
 
 
+def recorder_problem(recorder):
+    """The fault in words, or nothing. Missing data is not a fault."""
+    state = recorder.get("state")
+    if state == "onvif_auth":
+        return "Rejestrator odrzucił hasło. Popraw je w panelu."
+    if state in {"onvif_transport", "onvif_timeout"}:
+        return "Rejestrator nie odpowiada. Sprawdź zasilanie i sieć."
+    if stopped := recorder.get("stopped"):
+        more = f" i {len(stopped) - 3} innych" if len(stopped) > 3 else ""
+        return f"Nie nagrywa: {', '.join(stopped[:3])}{more}"
+    if recorder.get("disk_ok") is False:
+        return "Sprawdź dysk w rejestratorze."
+    if (recorder.get("playback") or {}).get("outcome") == "failed":
+        return "Ostatnia próba odtworzenia nagrania się nie udała."
+    return None
+
+
+PLAYBACK = {
+    "ok": ("udane", "ok"),
+    "failed": ("nieudane", "bad"),
+    "unavailable": ("niedostępne", "warn"),
+    "no_recording": ("brak nagrania", "warn"),
+}
+RECORDER_HEAD = ("  Rejestrator", "Adres", "Nagrywa", "Dysk", "Próba odtworzenia", "Odczyt")
+RECORDER_WIDTH = (24, 16, 12, 18, 27, 13)
+
+
+def recorder_lines(recorders, now):
+    """One row per recorder, with its fault underneath; those with a fault come first."""
+    lines = table(RECORDER_HEAD, [], RECORDER_WIDTH)
+    for recorder in sorted(recorders, key=lambda r: recorder_problem(r) is None):
+        problem = recorder_problem(recorder)
+        played = recorder.get("playback") or {}
+        word, style = PLAYBACK.get(played.get("outcome"), ("jeszcze nie było", "dim"))
+        reached = recorder.get("state") == "ok"
+        total, good = recorder.get("channels") or 0, recorder.get("recording") or 0
+        cells = [
+            (f"  {recorder.get('name')}", "plain"),
+            (recorder.get("address"), "plain"),
+            (f"{good} z {total}", "ok" if good == total else "bad")
+            if reached and total
+            else ("brak danych", "dim"),
+            (recorder.get("disk"), {True: "ok", False: "bad"}.get(recorder.get("disk_ok"), "dim"))
+            if reached
+            else ("brak danych", "dim"),
+            (word + (f", {ago(played['at'], now)}" if played else ""), style),
+            (ago(recorder.get("at"), now), "plain"),
+        ]
+        lines.append(table(RECORDER_HEAD, [cells], RECORDER_WIDTH)[1])
+        if problem:
+            lines.append(row(("    > " + problem, "warn")))
+    return lines
+
+
+def place_lines(snap, now, limit=None):
+    """Cameras and recorders, under the names of locations when the probe serves several."""
+    cameras, recorders = snap.get("cameras") or [], snap.get("recorders") or []
+    names = {item.get("location") or "" for item in [*cameras, *recorders]}
+    places = []
+    for name in names:
+        mine = [c for c in cameras if (c.get("location") or "") == name]
+        theirs = [r for r in recorders if (r.get("location") or "") == name]
+        faults = sum(camera_hint(c.get("last") or {}) is not None for c in mine)
+        faults += sum(recorder_problem(r) is not None for r in theirs)
+        places.append((faults == 0, name, mine, theirs))
+    places.sort(key=lambda x: (x[0], x[1]))
+    if len(places) == 1:
+        _fine, _name, mine, theirs = places[0]
+        below = [[], row((" REJESTRATOR", "title")), *recorder_lines(theirs, now)] if theirs else []
+        if limit is None:
+            room = None
+        else:
+            below = below[: max(0, limit - 5)]
+            room = max(3, limit - len(below) - 1)
+        above = [row((" KAMERY", "title")), *camera_lines({"cameras": mine}, now, room)]
+        return (above if mine else []) + (below if mine else below[1:])
+    out = []
+    for index, (fine, name, mine, theirs) in enumerate(places):
+        left = None if limit is None else limit - len(out)
+        rest = len(places) - index
+        if left is not None and left < 1:
+            break
+        if left is not None and left == 1 and rest > 1:
+            out.append(row((f"  i {rest} innych lokalizacji (klawisz 2)", "dim")))
+            break
+        tested = [c for c in mine if (c.get("last") or {}).get("outcome") == "online"]
+        facts = [f"kamery: działa {len(tested)} z {len(mine)}"] if mine else []
+        facts += [
+            f"{r.get('name')}: "
+            + (
+                f"nagrywa {r['recording']} z {r['channels']}"
+                if r.get("channels")
+                else "brak danych"
+            )
+            for r in theirs
+        ]
+        out.append(
+            row(
+                (f" {(name or 'BEZ NAZWY').upper()}", "title"),
+                ("  " + ", ".join(facts), "ok" if fine else "warn"),
+            )
+        )
+        about = recorder_lines(theirs, now) if theirs else []
+        if left is None:
+            out += (camera_lines({"cameras": mine}, now) if mine else []) + about
+        else:
+            # Every further location keeps its own line; one with a fault may take the rest.
+            share = max(0, left - rest) // (rest if fine else 1)
+            about = about if len(about) <= share else []
+            faulty = any(recorder_problem(x) for x in theirs)
+            room = share - len(about)
+            shown = camera_lines({"cameras": mine}, now, room) if mine and room >= 3 else []
+            out += (about + shown if faulty else shown + about)[:share]
+        if limit is None:
+            out.append([])
+    return out
+
+
 CAMERA_HEAD = (
     "  Adres",
     "Wynik",
@@ -565,11 +695,10 @@ def build(snap, host, now, width, height, view="main", check=None):
         events = list(reversed(snap.get("events") or []))
         if working:
             left = room - len(lines)
-            cameras = snap.get("cameras") or []
-            if cameras and left >= 5:
-                # Packets and events keep about half of what is left.
-                lines += [[], row((" KAMERY", "title"))]
-                lines += camera_lines(snap, now, max(3, (left - 2) // 2))
+            if (snap.get("cameras") or snap.get("recorders")) and left >= 5:
+                # Packets and events keep about half of what is left, or less with recorders.
+                part = 3 if snap.get("recorders") else 2
+                lines += [[], *place_lines(snap, now, max(4, (left - 1) * (part - 1) // part))]
             left = room - len(lines)
             if left >= 5:
                 count = min(5, left - 3)
@@ -588,8 +717,8 @@ def build(snap, host, now, width, height, view="main", check=None):
             ]
     elif view == "cameras":
         lines += (
-            camera_lines(snap, now)
-            if snap.get("cameras")
+            place_lines(snap, now)
+            if snap.get("cameras") or snap.get("recorders")
             else [row((" Brak przydzielonych kamer.", "dim"))]
         )
     elif view == "log":

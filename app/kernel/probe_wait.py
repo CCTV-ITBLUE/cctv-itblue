@@ -14,7 +14,7 @@ import uuid
 
 from sqlalchemy import event, inspect, select
 
-from app.kernel.models import Location, Probe, ProbeCommand
+from app.kernel.models import Location, Probe, ProbeCommand, ProbeExtraLocation
 
 HOLD_S = 25
 # Changes of these columns alter what the probe may do, including losing access entirely.
@@ -125,7 +125,13 @@ def watch_commits(sessions, waits):
         if locations:
             probes.update(
                 session.connection().scalars(
-                    select(Probe.id).where(Probe.location_id.in_(locations))
+                    select(Probe.id)
+                    .where(Probe.location_id.in_(locations))
+                    .union(
+                        select(ProbeExtraLocation.probe_id).where(
+                            ProbeExtraLocation.location_id.in_(locations)
+                        )
+                    )
                 )
             )
 

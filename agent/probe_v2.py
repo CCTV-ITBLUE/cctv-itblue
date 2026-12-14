@@ -564,6 +564,7 @@ class CertificateProbe(Probe):
                 "id": str(task["id"])[:8],
                 "next_test_at": next_test(task),
                 "address": str(task["ip_address"]),
+                "location": str(task.get("location") or "")[:60],
                 "port": int(task["rtsp_port"]),
                 "profile": str(task.get("camera_profile", "rtsp")),
                 "interval_s": int(task["interval_s"]),
@@ -596,6 +597,7 @@ class CertificateProbe(Probe):
                 "cycle_s": round(self.cycle_duration_s, 1),
             },
             "cameras": cameras,
+            "recorders": list(self.recorder_views.values()) if state == "active" else [],
             "quick_interval_s": self.quick_interval_s,
             "usage_today": {
                 row["category"]: row["sent"] + row["received"]

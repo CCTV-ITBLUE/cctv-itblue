@@ -24,6 +24,7 @@ from app.kernel.models import Device, Location, Operator, Probe, ProbeStatus
 from app.kernel.probe_wait import PREVIEW, ProbeWaits
 from app.kernel.schemas import ApiModel, CameraConnection, valid_ip, valid_rtsp_path
 from app.kernel.security import cipher, require_operator
+from app.kernel.services import served_locations, serves
 
 router = APIRouter(prefix="/api/v1")
 TEST_TIMEOUT = 75
@@ -232,6 +233,7 @@ class Preview:
     connections: list[DetectedConnection] | None = None
     inspect_recorder: bool = False
     recorder_inspection: RecorderInspection | None = None
+    standing: uuid.UUID | None = None  # where the probe stood when it took the job
     key: str = ""  # same camera, stream and settings: viewers share one live job
     viewers: dict[uuid.UUID, Viewer] = field(default_factory=dict)
     heard_at: float = field(default_factory=time.monotonic)
@@ -309,7 +311,7 @@ def enqueue(
         raise HTTPException(404, "Nie znaleziono aktywnej lokalizacji")
     probe = db.scalar(
         select(Probe).where(
-            Probe.location_id == location.id,
+            serves(location.id),
             Probe.draining_at.is_(None),
             Probe.is_primary.is_(True),
             Probe.archived_at.is_(None),
@@ -628,7 +630,7 @@ async def upload_frame(
     with previews.lock:
         previews.prune(time.monotonic())
         job = previews.jobs.get(preview_id)
-        if not job or job.probe_id != probe.id or job.location_id != probe.location_id:
+        if not job or job.probe_id != probe.id or job.standing != probe.location_id:
             return {"active": False}
         if not job.live or job.state != "running":
             return {"active": False}
@@ -647,11 +649,11 @@ def claim_preview(
     db: Annotated[Session, Depends(get_db)],
 ):
     previews = request.app.state.camera_previews
-    location = db.get(Location, probe.location_id) if probe.location_id else None
+    places = {x.id for x in served_locations(db, probe)}
     now = time.monotonic()
     with previews.lock:
         previews.prune(now)
-        if not location or location.archived_at or probe.draining_at:
+        if probe.location_id not in places or probe.draining_at:
             return {"test": None}
         supported = frozenset(
             name
@@ -667,7 +669,7 @@ def claim_preview(
             min(streams, MAX_LIVE_PER_PROBE),
         )
         for preview_id, job in previews.jobs.items():
-            if job.probe_id != probe.id or job.location_id != location.id or job.task is None:
+            if job.probe_id != probe.id or job.location_id not in places or job.task is None:
                 continue
             if job.snapshot and "Snapshot" not in supported:
                 continue
@@ -687,6 +689,7 @@ def claim_preview(
                 )
             job.task = None
             job.state = "running"
+            job.standing = probe.location_id
             job.heard_at = now
             return {
                 "test": {
@@ -712,7 +715,7 @@ def finish_preview(
     with previews.lock:
         previews.prune(time.monotonic())
         job = previews.jobs.get(preview_id)
-        if not job or job.probe_id != probe.id or job.location_id != probe.location_id:
+        if not job or job.probe_id != probe.id or job.standing != probe.location_id:
             raise HTTPException(404, "Test wygasł lub jest niedostępny")
         if job.state == "pending":
             raise HTTPException(409, "Sonda nie pobrała testu")

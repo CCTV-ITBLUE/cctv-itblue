@@ -53,6 +53,15 @@ nie oznaczają fizycznych dysków. Odczyt nie zmienia ustawień urządzenia.
 Przycisk **Wykryj ONVIF** sprawdza typowe porty rejestratora pod wpisanym IP.
 Po zapisaniu danych konta sonda sprawdza rejestrator co pięć minut: [Kontrola rejestratora](REJESTRATORY.md).
 
+## Jedna sonda, kilka lokalizacji
+
+Sonda stoi w jednej lokalizacji, ale może sprawdzać też inne: Sondy → Więcej → Lokalizacje sondy.
+
+- Sonda musi mieć dostęp do sieci tych lokalizacji, na przykład przez VPN.
+- Lokalizacja ma tylko jedną sondę. Dwie kamery o tym samym adresie i porcie nie mogą być na jednej sondzie.
+- Awaria sondy to jeden alarm. Wymienia pozostałe lokalizacje i trafia też do ich odbiorców.
+- Przeniesienie albo archiwizacja sondy odłącza dodatkowe lokalizacje.
+
 ## Usuwanie i ponowne dodawanie kamery
 
 Na karcie kamery wybierz **Usuń kamerę**. Kamera znika z aktywnej listy,

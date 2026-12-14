@@ -298,6 +298,20 @@ class Probe(Base):
     )
 
 
+class ProbeExtraLocation(Base):
+    """A further location tested by a probe that stands in another one."""
+
+    __tablename__ = "probe_extra_locations"
+
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("locations.id", ondelete="RESTRICT"), primary_key=True
+    )
+    probe_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("probes.id", ondelete="RESTRICT"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class ProbeInvitation(Base):
     __tablename__ = "probe_invitations"
 

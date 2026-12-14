@@ -86,3 +86,14 @@
 .recorder-answers li { display: flex; gap: var(--s2); font-size: 13px; overflow-wrap: anywhere; }
 .recorder-answers strong { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
 .recorder-card .device-card-body p.yellow { color: var(--yellow); }
+
+.import-list { list-style: none; margin: var(--s3) 0; padding: 0; display: grid; gap: var(--s2); }
+.import-list li { display: flex; gap: var(--s3); align-items: flex-start; border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); }
+.import-list li > div { flex: 1; min-width: 0; }
+.import-list input:not([type="checkbox"]) { width: 100%; }
+.import-list p, .import-list summary { font-size: 12.5px; margin: 6px 0 0; color: var(--muted); }
+.import-list summary { cursor: pointer; }
+.import-list details .field-grid { margin-top: var(--s2); }
+.import-list .import-state:empty { display: none; }
+.import-list .import-state.red { color: var(--red); }
+.import-list .import-state.green { color: var(--green); }

@@ -222,6 +222,7 @@ def test_snapshot_lists_chosen_fields_and_never_secrets():
         clock_ok=True,
         batches=[],
         quick_interval_s=10,
+        recorder_views={},
         state=SimpleNamespace(
             count=lambda: 0,
             rejected_count=lambda: 0,
@@ -317,3 +318,57 @@ def test_network_view_shows_link_numbers():
     out = text(snap, "network")
     assert "opoznienie 38 ms" in out and "-5 ms" in out
     assert "brak pomiaru" in text(snapshot(), "network")
+
+
+def lines(snap, height=45, view="main"):
+    host = {"route": ("eth0", "192.0.2.1")}
+    rows = screen.build(snap, host, NOW, 130, height, view)
+    assert len(rows) <= height
+    return ["".join(text for text, _style in row) for row in rows]
+
+
+def recorder(**changes):
+    data = dict(
+        name="NVR Biuro",
+        location="Biuro",
+        address="192.0.2.150",
+        at=at(-70),
+        state="ok",
+        channels=2,
+        recording=2,
+        stopped=[],
+        unread=False,
+        disk_ok=True,
+        disk="sprawny",
+        playback={"at": at(-70), "channel": 1, "outcome": "ok"},
+    )
+    return data | changes
+
+
+def test_recorder_has_its_own_part_of_the_screen():
+    text = "\n".join(lines(snapshot(recorders=[recorder(location="")])))
+    assert "REJESTRATOR" in text and "2 z 2" in text and "udane, 70 s temu" in text
+    broken = recorder(location="", recording=1, stopped=["Wejście"])
+    text = "\n".join(lines(snapshot(recorders=[broken])))
+    assert "problem: NVR Biuro" in text and "> Nie nagrywa: Wejście" in text
+    text = "\n".join(
+        lines(snapshot(recorders=[recorder(location="", state="onvif_timeout", channels=0)]))
+    )
+    assert "Rejestrator nie odpowiada" in text and "0 z 0" not in text
+
+
+def test_screen_groups_by_location_and_every_one_keeps_its_line():
+    cameras = [
+        {"id": str(n), "address": f"192.0.2.{n}", "port": 554, "location": f"Obiekt {n % 4}"}
+        for n in range(1, 13)
+    ]
+    snap = snapshot(cameras=cameras, recorders=[recorder(stopped=["Hala"], recording=1)])
+    for height in (24, 30, 45, 60):
+        text = "\n".join(lines(snap, height))
+        if height >= 30:
+            assert all(f"OBIEKT {n}" in text for n in range(4)), text
+            # The location with a fault comes first.
+            assert text.index(" BIURO ") < text.index("OBIEKT 0")
+    whole = "\n".join(lines(snap, 200, "cameras"))
+    assert all(camera["address"] in whole for camera in cameras)
+    assert "BIURO" not in "\n".join(lines(snapshot(recorders=[recorder(location="")])))

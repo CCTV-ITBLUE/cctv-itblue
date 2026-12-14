@@ -2,7 +2,7 @@ export function register(sdk) {
 const {$,esc,fmt,pct,badge,button,empty,toast,stat,icon,table,modal,field,selectField,formDialog,api,navigate,refresh,saved} = sdk;
 let page='dashboard', locationFilter='';
 let state={organizations:[],locations:[],devices:[],recorders:[],probes:[],events:[],dashboard:{}};
-const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','recorder.create':'Dodano rejestrator','recorder.update':'Zmieniono rejestrator','recorder.archive':'Usunięto rejestrator','recorder.channel':'Zmieniono kanał rejestratora','recorder.disks':'Przyjęto obecne dyski rejestratora','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
+const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','probe.locations':'Zmieniono lokalizacje sondy','recorder.create':'Dodano rejestrator','recorder.update':'Zmieniono rejestrator','recorder.archive':'Usunięto rejestrator','recorder.channel':'Zmieniono kanał rejestratora','recorder.disks':'Przyjęto obecne dyski rejestratora','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
 const commandDetails={test_completed:'Testy zakończone',test_requested:'Testy zlecone',delivery_limit:'Brak potwierdzenia',unsupported:'Nieobsługiwane zadanie'};
 const cameraProfiles = [{id:'rtsp',name:'RTSP (ręcznie)'},{id:'bcs',name:'BCS (RTSP)'},{id:'hikvision',name:'Hikvision (RTSP)'},{id:'onvif',name:'ONVIF'}];
 const previewMessages = {
@@ -33,6 +33,9 @@ function previewMessage(result){
 const advice = {online:'Odebrano klatkę obrazu.',offline:'Sprawdź zasilanie kamery i połączenie z siecią.',auth_error:'Sprawdź dane logowania i odblokuj testy.',stream_error:'Sprawdź ścieżkę RTSP, strumień i zgodność kodeka.',unknown:'Poczekaj na pomiar lub sprawdź profil połączenia.'};
 const byId=(kind,id)=>state[kind].find(x=>x.id===id);
 const locationName=id=>byId('locations',id)?.name || 'Nieprzypisana / archiwum';
+// Jedna sonda może obsługiwać też lokalizacje, w których nie stoi.
+const probePlaces=p=>[p.location_id,...(p.extra_location_ids||[])].filter(id=>byId('locations',id));
+const probeAt=id=>state.probes.find(p=>p.location_id===id)||state.probes.find(p=>(p.extra_location_ids||[]).includes(id));
 const orgName=id=>byId('organizations',id)?.name || 'Klient zarchiwizowany';
 const secondsAgo=iso=>iso?Math.max(0,Math.round((Date.now()-new Date(iso))/1000)):null;
 const probeHeartbeatS=p=>p.system_health?.link?.heartbeat_s||60;
@@ -65,7 +68,7 @@ function tickCountdowns(){
 function nextCameraTest(p){
     if(!p.activated_at)return 'po uruchomieniu monitoringu';
     if(p.draining_at)return 'monitoring wstrzymany';
-    const cameras=state.devices.filter(d=>d.location_id===p.location_id&&d.is_active&&!d.auth_suspended_at);
+    const cameras=state.devices.filter(d=>probePlaces(p).includes(d.location_id)&&d.is_active&&!d.auth_suspended_at);
     if(!cameras.length)return 'brak aktywnych kamer';
     const due=d=>d.last_tested_at?Date.parse(d.last_tested_at)+cameraInterval(d)*1000:0;
     const next=cameras.reduce((a,b)=>due(b)<due(a)?b:a);
@@ -78,10 +81,10 @@ function probeContact(p){
         <p class="facts-line">${probeLoad(p.system_health||{})}</p>`;
 }
 function locationConnection(id){
-    const p=state.probes.find(x=>x.location_id===id);
-    if(!p)return '<p>Brak sondy w tej lokalizacji. Dodaj ją w zakładce Sondy.</p>';
+    const p=probeAt(id);
+    if(!p)return '<p>Brak sondy w tej lokalizacji. Dodaj ją w zakładce Sondy. Jeśli sieć tej lokalizacji jest dostępna dla innej sondy, wybierz przy niej: Więcej → Lokalizacje sondy.</p>';
     const deployment=p.draining_at?'Monitoring wstrzymany':p.activated_at?'Monitoring uruchomiony':'Monitoring nieuruchomiony';
-    return `<p>Sonda: <strong>${esc(p.name)}</strong> ${badge(p.status,p.token_revoked?'Dostęp unieważniony':undefined)} ${esc(deployment)}</p>
+    return `<p>Sonda: <strong>${esc(p.name)}</strong>${p.location_id===id?'':' (stoi w: '+esc(locationName(p.location_id))+')'} ${badge(p.status,p.token_revoked?'Dostęp unieważniony':undefined)} ${esc(deployment)}</p>
         <p>IP: ${esc(p.lan_ip||'—')} · MAC: ${esc((p.mac_addresses||[]).join(', ')||'—')} · Wersja ${esc(p.software_version||'—')}</p>
         ${probeContact(p)}
         <p>Wyniki do wysłania: ${esc(p.system_health?.queue_pending??'—')}</p>
@@ -201,11 +204,18 @@ function cameraCheck(c){
 const probeUi={open:undefined,view:'state',adding:false,diagnostics:null,diagnosticsError:'',screen:null,screenError:'',expanded:new Set()};
 const probeOnline=p=>p.status==='online'&&!p.token_revoked;
 // Ta sama lista kontrolna bez dodatkowego zapytania, więc zwinięte sondy też mają swoje zdanie.
-const probeDevices=p=>state.devices.filter(d=>p.location_id&&d.location_id===p.location_id);
+const probeDevices=p=>{const places=probePlaces(p);return state.devices.filter(d=>places.includes(d.location_id));};
 const probeCameras=p=>probeDevices(p).filter(d=>d.is_active)
     .map(d=>({last:d.last_tested_at,hint:Boolean(d.last_tested_at)&&!['online','skipped_maintenance'].includes(d.status)}));
 // O kamerach decyduje ta sama ocena co w Przeglądzie, razem z brakiem świeżych pomiarów.
-const probeLocation=p=>{const l=byId('locations',p.location_id);return l?locationHealth(l,p,probeDevices(p)):null;};
+const probeLocation=p=>{
+    const all=probePlaces(p).map(id=>locationHealth(byId('locations',id),p,state.devices.filter(d=>d.location_id===id)));
+    if(!all.length)return null;
+    const rank=x=>overviewLevels.findIndex(level=>level.id===x.level);
+    const worst=all.reduce((a,b)=>rank(b)<rank(a)?b:a),sum=key=>all.reduce((n,x)=>n+x[key],0);
+    const reason=all.length>1&&worst.reason?worst.location.name+': '+worst.reason:worst.reason;
+    return {...worst,reason,working:sum('working'),total:sum('total')};
+};
 function probeSummary(p){
     const checks=probeChecks(p,probeCameras(p)).filter(c=>c.name!=='Kamery');
     const bad=checks.find(c=>c.level==='bad'),warn=checks.find(c=>c.level==='warn'),place=probeLocation(p);
@@ -241,6 +251,7 @@ document.addEventListener('toggle',e=>{
 function probeMenu(p,drained){
     const safe=[
         p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
+        !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
         button('Zużycie internetu','probe-usage',p.id),
         button('Historia poleceń','commands',p.id),
         !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',
@@ -266,6 +277,15 @@ function probeState(p){
     const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
     const outages=data?.outages||[];
     const cameras=[...(data?.cameras||[])].sort((a,b)=>Boolean(b.hint)-Boolean(a.hint));
+    const places=probePlaces(p);
+    // Przy jednej lokalizacji nazwa w nagłówku byłaby powtórzeniem.
+    const groups=places.map(id=>{
+        const mine=cameras.filter(c=>(c.location_id||p.location_id)===id),theirs=state.recorders.filter(r=>r.location_id===id);
+        if(places.length>1&&!mine.length&&!theirs.length)return `<h3>${esc(locationName(id))}</h3><p class="muted">Brak urządzeń.</p>`;
+        return (places.length>1?`<h3>${esc(locationName(id))}</h3>`:'<h3>Kamery</h3>')
+            +(mine.length?`<ul class="checks">${mine.map(cameraCheck).join('')}</ul>`:'<p class="muted">Brak aktywnych kamer.</p>')
+            +(theirs.length?(places.length>1?'':'<h3>Rejestratory</h3>')+`<ul class="checks">${theirs.map(recorderCheck).join('')}</ul>`:'');
+    }).join('');
     return `${probeOnline(p)?'':'<p class="note warn">Sonda nie odpowiada. Poniżej są ostatnie znane dane.</p>'}
         ${probeUi.diagnosticsError?`<p class="note warn">Nie udało się odczytać szczegółów: ${esc(probeUi.diagnosticsError)}</p>`:''}
         <div class="stats">
@@ -274,7 +294,7 @@ function probeState(p){
             ${tile('Temperatura',h.cpu_temp_c==null?'—':Math.round(h.cpu_temp_c)+' °C','procesor sondy')}
             ${tile('Internet dziś',u?.days.length?bytesText(internetBytes(u.today)||0):'—','dane wymienione z centralą')}
         </div>
-        <h3>Kamery</h3>${!data?'<p class="muted">Wczytywanie…</p>':cameras.length?`<ul class="checks">${cameras.map(cameraCheck).join('')}</ul>`:'<p class="muted">Brak aktywnych kamer.</p>'}
+        ${data?groups:'<h3>Kamery</h3><p class="muted">Wczytywanie…</p>'}
         <p class="facts-line">Następny test kamery: ${probeOnline(p)?nextCameraTest(p):'—'}</p>
         <h3>Sprawdzenie sondy</h3><ul class="checks">${checks.map(c=>`<li><span class="badge ${checkLevels[c.level][1]}">${checkLevels[c.level][0]}</span><strong>${esc(c.name)}</strong><span>${esc(c.value)}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`).join('')}</ul>
         ${fold('outages:'+p.id,`Przerwy w łączności (${outages.length})`,outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p>Nie zapisano żadnej przerwy.</p>')}
@@ -328,7 +348,7 @@ function probeCard(p){
         ${probeUi.view==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p)}${probeMenu(p,drained)}</div>`:'';
     return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
         <span hidden>${esc([p.lan_ip,...(p.mac_addresses||[])].join(' '))}</span>
-        <p>${esc(locationName(p.location_id))}</p><p class="probe-summary">${summary.text}</p></div>
+        <p>${esc(probePlaces(p).map(locationName).join(', ')||locationName(p.location_id))}</p><p class="probe-summary">${summary.text}</p></div>
         <div class="actions">${main}<button type="button" class="secondary" data-action="probe-open" data-id="${esc(p.id)}" aria-expanded="${opened}">${opened?'Zwiń':'Szczegóły'}</button></div></div>${body}</article>`;
 }
 function probesPage(){
@@ -579,9 +599,8 @@ function locationHealth(location,probe,cameras){
 }
 function overviewHealth(){
     const cameras=Map.groupBy?Map.groupBy(state.devices,d=>d.location_id):state.devices.reduce((m,d)=>m.set(d.location_id,[...(m.get(d.location_id)||[]),d]),new Map());
-    const probes=new Map(state.probes.filter(p=>p.location_id).map(p=>[p.location_id,p]));
     const order=new Map(overviewLevels.map((level,i)=>[level.id,i]));
-    return state.locations.map(l=>locationHealth(l,probes.get(l.id),cameras.get(l.id)||[]))
+    return state.locations.map(l=>locationHealth(l,probeAt(l.id),cameras.get(l.id)||[]))
         .sort((a,b)=>order.get(a.level)-order.get(b.level)||a.location.name.localeCompare(b.location.name,'pl',{numeric:true}));
 }
 function overviewRow(item){
@@ -729,11 +748,123 @@ function recorderCard(recorder){
         <div class="device-card-body"><p>${esc(locationName(recorder.location_id))}</p>
         <ul class="recorder-answers">${rows}</ul>${daysText(recorder)}${clockText(recorder)}${other}
         <p>Ostatni odczyt: ${recorder.last_checked_at?ago(recorder.last_checked_at):'jeszcze nie było'}</p></div>
-        <div class="actions">${recorder.channels.length?button('Kanały','recorder-channels',recorder.id):''}
+        <div class="actions">${importable(recorder).length?button(`Importuj kamery (${importable(recorder).length})`,'recorder-import',recorder.id,'primary'):''}
+        ${recorder.channels.length?button('Kanały','recorder-channels',recorder.id):''}
         ${gone?button('Przyjmij obecne dyski','recorder-accept-disks',recorder.id):''}
         ${button('Odczytaj dane','inspect-recorder',recorder.id)}
         ${button('Edytuj','edit-recorder',recorder.id,'quiet')}
         ${button('Usuń rejestrator','remove-recorder',recorder.id,'quiet')}</div></article>`;
+}
+function recorderCheck(recorder){
+    const answers=[recordingAnswer(recorder),diskAnswer(recorder),playbackAnswer(recorder)];
+    return `<li>${recorderBadge(recorder,answers)}<strong>${esc(recorder.name)}</strong><span>${esc(answers[0][1])}<em>Dysk: ${esc(answers[1][1])}</em></span></li>`;
+}
+// Import: nazwy i adresy zna rejestrator, haseł nie podaje.
+const importable=recorder=>{
+    const known=new Set(state.devices.filter(d=>d.location_id===recorder.location_id).map(d=>d.ip_address));
+    const times=address=>recorder.channels.filter(x=>x.address===address).length;
+    return recorder.channels.filter(x=>x.address&&!x.device_id&&!known.has(x.address)&&times(x.address)===1);
+};
+async function showImport(id){
+    const opened=Date.now();
+    modal('Importuj kamery','<p id="import-wait" role="status">Sonda odczytuje listę kamer z rejestratora. To może potrwać do dwóch minut…</p><p class="muted">Możesz zamknąć to okno i wrócić później przyciskiem „Importuj kamery” przy rejestratorze.</p>');
+    const wait=$('#import-wait');
+    let recorder;
+    while(true){
+        state.recorders=await api('/recorders');
+        if(!wait.isConnected||!$('#modal').open)return;
+        recorder=byId('recorders',id);
+        if(!recorder)return $('#modal').close();
+        if(recorder.channels.length)break;
+        const refused={auth_error:'Rejestrator odrzucił logowanie. Popraw konto w edycji rejestratora.',unconfigured:'Wpisz konto rejestratora w jego edycji.'}[recorder.status];
+        if(refused){wait.textContent=refused;return;}
+        if(recorder.status==='online'){wait.textContent='Ten rejestrator nie podał listy kamer. Na razie działa to z rejestratorami BCS Point. Dodaj kamery ręcznie.';return;}
+        if(Date.now()-opened>300000){wait.textContent='Sonda nadal nie odczytała rejestratora. Sprawdź adres rejestratora i sondę.';return;}
+        await pause(5000);
+    }
+    state.devices=await api('/devices');
+    if(!wait.isConnected||!$('#modal').open)return;
+    const channels=importable(recorder),left=recorder.channels.filter(x=>!x.device_id&&!channels.includes(x)).length;
+    if(!channels.length){
+        modal('Importuj kamery · '+recorder.name,`<p>Nie ma kamer do dodania. ${left?'Pozostałe kanały mają kamerę już zapisaną w systemie albo wspólny adres. Powiąż je w oknie Kanały.':'Wszystkie są już w systemie.'}</p>`);
+        return;
+    }
+    modal('Importuj kamery · '+recorder.name,`<form id="import-form">
+        <p>Wpisz konto kamer. Rejestrator nie podaje haseł, więc trzeba je wpisać raz dla wszystkich. Sonda najpierw sprawdzi jedną kamerę.</p>
+        <div class="field-grid">${field('Użytkownik kamer','username','admin','text','',true)}${field('Hasło kamer','password','','password','',true)}</div>
+        <ul class="import-list">${channels.map(x=>`<li data-channel="${esc(x.channel)}">
+            <label class="check-label"><input type="checkbox" name="take" aria-label="Dodaj kamerę z kanału ${esc(x.channel)}" ${x.online===false?'':'checked'}></label>
+            <div><input name="name" aria-label="Nazwa kamery z kanału ${esc(x.channel)}" maxlength="200" value="${esc(x.name||'Kamera '+x.channel)}">
+                <p>Kanał ${esc(x.channel)} · ${esc(x.address)}${x.online===false?' · <span class="red">rejestrator jej nie widzi</span>':''}</p>
+                <details><summary>Inne konto tej kamery</summary><div class="field-grid"><input name="own-username" aria-label="Użytkownik kamery z kanału ${esc(x.channel)}" placeholder="Użytkownik" autocomplete="off"><input name="own-password" type="password" aria-label="Hasło kamery z kanału ${esc(x.channel)}" placeholder="Hasło" autocomplete="new-password"></div></details>
+                <p class="import-state" role="status"></p></div></li>`).join('')}</ul>
+        ${left?`<p class="muted">Pominięte kanały: ${left}. Ich kamery są już w systemie albo mają wspólny adres.</p>`:''}
+        <p id="import-result" role="alert"></p>
+        <div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button><button type="submit" class="primary">Sprawdź i dodaj</button></div></form>`);
+    const form=$('#import-form');
+    form.addEventListener('submit',event=>{event.preventDefault();runImport(form,recorder,channels);});
+}
+async function runImport(form,recorder,channels){
+    const result=$('#import-result'),submit=$('button[type="submit"]',form);
+    const current=()=>form.isConnected&&$('#modal').open;
+    const rows=channels.map(channel=>({channel,row:$(`[data-channel="${channel.channel}"]`,form)})).filter(x=>!x.row.dataset.done&&$('[name="take"]',x.row).checked);
+    if(!rows.length){result.textContent='Zaznacz co najmniej jedną kamerę.';return;}
+    const common={username:form.elements.namedItem('username').value.trim(),password:form.elements.namedItem('password').value};
+    submit.disabled=true;result.textContent='';
+    let trusted=false,stopped=false;
+    for(const {channel,row} of rows){
+        const note=$('.import-state',row),own=$('[name="own-username"]',row).value.trim(),ownPassword=$('[name="own-password"]',row).value;
+        const tell=(text,color='')=>{note.textContent=text;note.className='import-state '+color;};
+        const account=own||ownPassword?{username:own||common.username,password:ownPassword}:common;
+        try{
+            tell('Sonda szuka kamery…');
+            const base={location_id:recorder.location_id,ip_address:channel.address};
+            const search=await api('/camera-previews/discover','POST',base);
+            const found=await waitForPreview(search.id,current);
+            if(!current())break;
+            const onvif=(found?.connections||[]).find(x=>x.protocol==='onvif');
+            if(!onvif){tell((found?.connections||[]).length?'Kamera odpowiada, ale bez ONVIF. Dodaj ją ręcznie.':'Sonda nie widzi kamery pod tym adresem.','red');continue;}
+            tell('Sonda sprawdza hasło…');
+            const settings={...base,...account,camera_profile:'onvif',rtsp_port:554,rtsp_path:'/',onvif_port:onvif.port,onvif_tls:onvif.tls};
+            const test=await api('/camera-previews','POST',{...settings,read_parameters:true});
+            const answer=await waitForPreview(test.id,current);
+            if(!current())break;
+            if(!answer?.parameters){
+                tell(previewMessage(answer),'red');
+                // Złe wspólne hasło na wszystkich kamerach mogłoby zablokować konta.
+                if(account===common&&!trusted&&(answer.outcome==='auth_error'||answer.detail==='onvif_auth')){stopped=true;break;}
+                continue;
+            }
+            if(account===common)trusted=true;
+            const {model,serial_number}=answer.parameters;
+            const name=$('[name="name"]',row).value.trim()||channel.name||'Kamera '+channel.channel;
+            await api('/devices','POST',{...settings,name,model:(model||'').slice(0,100)||null,serial_number:(serial_number||'').slice(0,150)||null});
+            await api(`/recorders/${recorder.id}/channels/${channel.channel}`,'PUT',{watched:channel.watched,device_id:null,automatic:true});
+            row.dataset.done='1';$('[name="take"]',row).checked=false;$('[name="take"]',row).disabled=true;
+            tell('Dodana i połączona z kanałem.','green');
+        }catch(error){tell(error.message,'red');}
+    }
+    const added=form.querySelectorAll('[data-done]').length;
+    await refresh(true);
+    if(!form.isConnected)return;
+    submit.disabled=false;
+    result.textContent=stopped?'Pierwsza kamera odrzuciła to konto. Pozostałych nie sprawdzano, żeby ich nie zablokować. Popraw hasło i spróbuj ponownie.'
+        :`Dodane kamery: ${added} z ${channels.length}.`+(added<channels.length?' Przyczynę widać przy pozostałych.':'');
+    result.scrollIntoView({block:'nearest'});
+}
+function editProbeLocations(id){
+    const p=byId('probes',id);
+    if(!p)return;
+    const free=state.locations.filter(l=>l.id!==p.location_id&&(!probeAt(l.id)||probeAt(l.id).id===id));
+    const busy=state.locations.filter(l=>l.id!==p.location_id&&!free.includes(l));
+    formDialog('Lokalizacje sondy · '+p.name,`<p>Sonda stoi w: <strong>${esc(locationName(p.location_id))}</strong>. Zaznacz inne lokalizacje, które ma też obsługiwać.</p>
+        <p class="note">Sonda musi mieć dostęp do sieci tej lokalizacji, na przykład przez VPN. Adresy kamer nie mogą się powtarzać.</p>
+        ${free.map(l=>`<label class="check-label"><input type="checkbox" name="place:${esc(l.id)}" ${(p.extra_location_ids||[]).includes(l.id)?'checked':''}>${esc(l.name)} · ${esc(orgName(l.organization_id))}</label>`).join('')||'<p>Każda inna lokalizacja ma już własną sondę.</p>'}
+        ${busy.length?`<p class="muted">Mają już sondę: ${esc(busy.map(l=>l.name).join(', '))}</p>`:''}`,
+        async data=>{
+            await api(`/probes/${id}/locations`,'PUT',{location_ids:Object.keys(data).filter(x=>x.startsWith('place:')).map(x=>x.slice(6))});
+            await saved('Lokalizacje sondy zapisane');
+        });
 }
 const channelStates={recording:['online','Nagrywa'],quiet:['auth_error','Brak świeżego nagrania'],stopped:['offline','Nie nagrywa'],
     unknown:['unknown','Brak danych'],unwatched:['unknown','Nie pilnujemy']};
@@ -1001,8 +1132,9 @@ if(kind==='devices'){
             const settings = connection(b);
             if(b.device_kind === 'recorder'){
                 const {location_id,ip_address,onvif_port,onvif_tls,username,password} = settings;
-                await api('/recorders','POST',{name:b.name,location_id,ip_address,onvif_port,onvif_tls,username,password});
+                const created=await api('/recorders','POST',{name:b.name,location_id,ip_address,onvif_port,onvif_tls,username,password});
                 await saved('Rejestrator zapisany');
+                if(username&&password)showImport(created.id).catch(error=>toast(error.message));
                 return;
             }
             delete b.password;
@@ -1288,6 +1420,8 @@ if(name==='archive-probe'){
 if(name==='edit-recorder')return editRecorder(id);
 if(name==='recorder-channels'){const recorder=byId('recorders',id);if(recorder)return showChannels(recorder);}
 if(name==='recorder-channel')return editChannel(id);
+if(name==='recorder-import')return showImport(id);
+if(name==='probe-locations')return editProbeLocations(id);
 if(name==='recorder-accept-disks')return confirmAction('Przyjmij obecne dyski',
     'Zrób to tylko wtedy, gdy dysk wyjęto lub wymieniono celowo. Alarm o brakującym dysku się zamknie.',
     ()=>api(`/recorders/${id}/accept-disks`,'POST'));

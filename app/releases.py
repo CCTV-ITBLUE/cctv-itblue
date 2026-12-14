@@ -27,7 +27,7 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
-        version="1.4.0",
+        version="1.5.0",
         changes=(
             "Rejestrator odpowiada na trzy pytania: czy nagrywa, czy dysk jest sprawny i czy "
             "nagranie da się odtworzyć.",

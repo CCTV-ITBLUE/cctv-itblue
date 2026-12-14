@@ -27,6 +27,7 @@ from app.kernel.models import (
     Probe,
     ProbeAssignmentPeriod,
     ProbeCommand,
+    ProbeExtraLocation,
     ProbeInvitation,
     ProbeOutage,
     ProbeStatus,
@@ -42,9 +43,16 @@ from app.kernel.schemas import (
     MaintenanceInput,
     OrganizationInput,
     ProbeAssignment,
+    ProbeLocations,
 )
 from app.kernel.security import cipher, digest, require_operator, verify_password
-from app.kernel.services import audit, check_stale_probes, revise_policy
+from app.kernel.services import (
+    audit,
+    check_stale_probes,
+    revise_policy,
+    served_locations,
+    serves,
+)
 
 router = APIRouter(prefix="/api/v1")
 LOGIN_WINDOW = timedelta(minutes=5)
@@ -519,6 +527,13 @@ def device_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get
 @router.get("/probes")
 def probes(archived: bool = False, user=Depends(require_operator), db=Depends(get_db)):
     selection = Probe.archived_at.is_not(None) if archived else Probe.archived_at.is_(None)
+    extra = {}
+    for row in db.scalars(
+        select(ProbeExtraLocation).order_by(
+            ProbeExtraLocation.created_at, ProbeExtraLocation.location_id
+        )
+    ):
+        extra.setdefault(row.probe_id, []).append(row.location_id)
     rows = db.execute(
         select(Probe, Location.name)
         .outerjoin(Location, Location.id == Probe.location_id)
@@ -545,9 +560,92 @@ def probes(archived: bool = False, user=Depends(require_operator), db=Depends(ge
             "drained_at",
             "archived_at",
         )
-        | {"location_name": location_name}
+        | {"location_name": location_name, "extra_location_ids": extra.get(x.id, [])}
         for x, location_name in rows
     ]
+
+
+def refuse_served_location(db, location, probe_id=None):
+    """One location, one probe: two of them would write one history and raise double alarms."""
+    other = db.scalar(
+        select(Probe.name).where(
+            serves(location.id), Probe.archived_at.is_(None), Probe.id != probe_id
+        )
+    )
+    if other:
+        raise HTTPException(409, f"Lokalizację {location.name} obsługuje już sonda {other}")
+
+
+def release_locations(db, probe, location_ids=None, now=None):
+    """The probe no longer tests these further locations (all of them by default)."""
+    query = select(ProbeExtraLocation).where(ProbeExtraLocation.probe_id == probe.id)
+    if location_ids is not None:
+        query = query.where(ProbeExtraLocation.location_id.in_(location_ids))
+    for row in list(db.scalars(query)):
+        for period in db.scalars(
+            select(ProbeAssignmentPeriod).where(
+                ProbeAssignmentPeriod.probe_id == probe.id,
+                ProbeAssignmentPeriod.location_id == row.location_id,
+                ProbeAssignmentPeriod.closed_at.is_(None),
+            )
+        ):
+            period.closed_at = now or utc_now()
+        db.get(Location, row.location_id).config_version += 1
+        db.delete(row)
+
+
+@router.put("/probes/{id}/locations")
+def extra_locations(
+    id: uuid.UUID, body: ProbeLocations, user=Depends(require_operator), db=Depends(get_db)
+):
+    """Further locations tested by this probe, besides the one where it stands."""
+    probe = active_item(db, Probe, id)
+    if not probe.location_id:
+        raise HTTPException(409, "Najpierw przypisz sondę do lokalizacji, w której stoi")
+    if probe.token_revoked or probe.status == ProbeStatus.CONFLICT or probe.draining_at:
+        raise HTTPException(409, "Sonda nie może teraz przyjąć lokalizacji")
+    wanted = set(body.location_ids) - {probe.location_id}
+    current = set(
+        db.scalars(select(ProbeExtraLocation.location_id).where(ProbeExtraLocation.probe_id == id))
+    )
+    added = [active_item(db, Location, x) for x in sorted(wanted - current)]
+    for location in added:
+        refuse_served_location(db, location, id)
+    places = wanted | {probe.location_id}
+    seen = {}
+    for device, name in db.execute(
+        select(Device, Location.name)
+        .join(Location, Location.id == Device.location_id)
+        .where(Device.location_id.in_(places), Device.archived_at.is_(None))
+        .order_by(Device.name)
+    ):
+        address = (device.ip_address, device.rtsp_port, device.rtsp_path)
+        other = seen.setdefault(address, (device.location_id, device.name, name))
+        if added and other[0] != device.location_id:
+            raise HTTPException(
+                409,
+                f"Kamery {other[1]} ({other[2]}) i {device.name} ({name}) mają ten sam adres "
+                f"{device.ip_address}. Jedna sonda nie odróżni ich od siebie.",
+            )
+    now = utc_now()
+    release_locations(db, probe, current - wanted, now)
+    for location in added:
+        db.add(ProbeExtraLocation(location_id=location.id, probe_id=id, created_at=now))
+        db.add(
+            ProbeAssignmentPeriod(
+                id=uuid.uuid4(),
+                probe_id=id,
+                location_id=location.id,
+                created_at=now,
+                activated_at=probe.activated_at and now,
+            )
+        )
+        location.config_version += 1
+    if added or current - wanted:
+        db.get(Location, probe.location_id).config_version += 1
+        audit(db, user.username, "probe.locations", id, {"locations": len(wanted)})
+    db.commit()
+    return {"id": id}
 
 
 @router.put("/probes/{id}/assignment")
@@ -556,8 +654,10 @@ def assign_probe(
 ):
     item = active_item(db, Probe, id)
     old = item.location_id
-    if body.location_id:
-        active_item(db, Location, body.location_id)
+    if body.location_id and body.location_id != old:
+        release_locations(db, item, [body.location_id])  # it may move into one it already tests
+        db.flush()
+        refuse_served_location(db, active_item(db, Location, body.location_id), id)
     if item.identity_version == 2 and body.location_id != old:
         if item.token_revoked or item.status == ProbeStatus.CONFLICT:
             raise HTTPException(409, "Dostęp sondy jest wstrzymany")
@@ -580,6 +680,8 @@ def assign_probe(
         item.draining_at = item.drained_at = None
     item.location_id = body.location_id
     if body.location_id != old:
+        # It stands somewhere else now, perhaps without access to the other networks.
+        release_locations(db, item)
         # A new location is never auto-activated: it must be confirmed on site again.
         item.activated_at = None
     for loc_id in {old, body.location_id} - {None}:
@@ -605,7 +707,13 @@ def activate_probe(id: uuid.UUID, user=Depends(require_operator), db=Depends(get
     if not item.activated_at:
         item.activated_at = utc_now()
         if item.assignment_id:
-            db.get(ProbeAssignmentPeriod, item.assignment_id).activated_at = item.activated_at
+            for period in db.scalars(
+                select(ProbeAssignmentPeriod).where(
+                    ProbeAssignmentPeriod.probe_id == id,
+                    ProbeAssignmentPeriod.closed_at.is_(None),
+                )
+            ):
+                period.activated_at = item.activated_at
         audit(db, user.username, "probe.activate", id)
         db.commit()
     return {"id": id, "activated_at": item.activated_at}
@@ -683,7 +791,7 @@ def probe_diagnostics(id: uuid.UUID, user=Depends(require_operator), db=Depends(
         devices = db.scalars(
             select(Device)
             .where(
-                Device.location_id == probe.location_id,
+                Device.location_id.in_([x.id for x in served_locations(db, probe)]),
                 Device.archived_at.is_(None),
                 Device.is_active,
             )
@@ -702,7 +810,7 @@ def probe_diagnostics(id: uuid.UUID, user=Depends(require_operator), db=Depends(
                 last = {**public(test, "outcome", "tested_at", "latency_ms"), **stages}
             cameras.append(
                 {
-                    **public(device, "id", "name", "ip_address", "rtsp_port"),
+                    **public(device, "id", "name", "ip_address", "rtsp_port", "location_id"),
                     "last": last,
                     "hint": camera_hint(last, device.rtsp_port),
                 }
@@ -764,7 +872,7 @@ def test_device(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db
     probe = db.scalar(
         select(Probe)
         .where(
-            Probe.location_id == device.location_id,
+            serves(device.location_id),
             Probe.is_primary.is_(True),
             Probe.archived_at.is_(None),
             Probe.token_revoked.is_(False),
@@ -849,11 +957,7 @@ def archive(kind: str, id: uuid.UUID, user=Depends(require_operator), db=Depends
                 .where(Device.location_id == id, Device.archived_at.is_(None))
                 .limit(1)
             )
-            or db.scalar(
-                select(Probe.id)
-                .where(Probe.location_id == id, Probe.archived_at.is_(None))
-                .limit(1)
-            )
+            or db.scalar(select(Probe.id).where(serves(id), Probe.archived_at.is_(None)).limit(1))
             or db.scalar(
                 select(Recorder.id)
                 .where(Recorder.location_id == id, Recorder.archived_at.is_(None))
@@ -876,6 +980,7 @@ def archive(kind: str, id: uuid.UUID, user=Depends(require_operator), db=Depends
     if model is Probe:
         if item.assignment_id:
             db.get(ProbeAssignmentPeriod, item.assignment_id).closed_at = item.archived_at
+        release_locations(db, item, now=item.archived_at)
         item.token_revoked = True
         item.status = ProbeStatus.REVOKED
         item.is_primary = False

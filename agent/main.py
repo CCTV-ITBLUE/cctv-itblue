@@ -28,6 +28,7 @@ from agent.onvif import OnvifError, read_parameters
 from agent.queue import State
 from agent.quick import QuickChecks
 from agent.recorder import inspect_recorder
+from agent.recordings import recorder_view
 from agent.screen import default_route
 
 log = logging.getLogger("cctv.probe")
@@ -128,6 +129,7 @@ class Probe:
         self.lock = threading.Lock()
         self.diagnostic_lock = threading.Lock()
         self.recorder_lock = threading.Lock()
+        self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
         self.quick = QuickChecks(self)
         self.quick_interval_s = 0  # off until the central says otherwise
@@ -418,6 +420,19 @@ class Probe:
             # The slow claim also keeps telling the central what this probe supports.
             self.pause(self.preview_ready, 45 if self.waits and not failed else 5)
 
+    def note_recorder(self, task, inspection):
+        at = utcnow().isoformat(timespec="seconds")
+        views = self.recorder_views
+        try:
+            view = recorder_view(task, inspection, at, views.get(task["id"]))
+        except (KeyError, TypeError, AttributeError) as exc:
+            log.warning("Rejestratora nie pokazano na ekranie (%s).", type(exc).__name__)
+            return
+        # Read every five minutes, or once an hour after a refused password.
+        oldest = (utcnow() - timedelta(minutes=130)).isoformat(timespec="seconds")
+        kept = {key: value for key, value in views.items() if value["at"] > oldest}
+        self.recorder_views = kept | {task["id"]: view}  # replaced whole: the screen reads it
+
     def recorder_loop(self):
         while not self.closing():
             task, pause = None, 60
@@ -426,6 +441,7 @@ class Probe:
                 if task:
                     with self.recorder_lock:
                         inspection = inspect_recorder(task, status_only=True, stopping=self.closing)
+                    self.note_recorder(task, inspection)
                     self.request(
                         "POST",
                         f"recorders/{task['id']}/status",

@@ -1,5 +1,14 @@
 # Zmiany
 
+## 1.5.0 (agent 1.3.0)
+
+- Import kamer z rejestratora: lista kanałów, jedno wspólne konto kamer, kontrola najpierw jednej kamery (docs/REJESTRATORY.md).
+- Rejestrator na ekranie sondy i w zakładce Sondy: połączenie, nagrywanie, dysk, ostatnia próba odtworzenia.
+- Jedna sonda może obsługiwać kilka lokalizacji. Kamery i rejestratory są wtedy pogrupowane.
+- Migracja 0015: nowa tabela `probe_extra_locations`. Nie zmienia dotychczasowych danych.
+- Kolejność: migracja, centrala, potem sonda. Starsza sonda działa, ale nie pokazuje rejestratora ani grup.
+- Powrót do 1.4.0: bez zmian w bazie, ale dodatkowe lokalizacje przestają być sprawdzane (docs/SERWER.md).
+
 ## 1.4.0 (agent 1.2.0)
 
 - Kontrola rejestratora BCS Point: nagrywanie kanałów, ostatnie nagranie, dni archiwum, dyski, SMART, zegar i próba odtworzenia.
