@@ -28,7 +28,7 @@ from agent.onvif import OnvifError, read_parameters
 from agent.queue import State
 from agent.quick import QuickChecks
 from agent.recorder import inspect_recorder
-from agent.recordings import recorder_view
+from agent.recordings import plain, recorder_view
 from agent.screen import default_route
 
 log = logging.getLogger("cctv.probe")
@@ -441,11 +441,25 @@ class Probe:
 
         return {key: view for key, view in self.recorder_views.items() if recent(view)}
 
+    def keep_recorders(self, known):
+        """Forget what the operator removed. A central before 1.6.0 does not say; age decides."""
+        if known is None:
+            return
+        told = {row["id"]: row for row in known}
+        self.recorder_views = {
+            key: view
+            | {"name": plain(told[key]["name"])[:60], "location": plain(told[key]["location"])[:60]}
+            for key, view in self.recorder_views.items()
+            if key in told
+        }
+
     def recorder_loop(self):
         while not self.closing():
             task, pause = None, 60
             try:
-                task = self.request("GET", "recorders/next")["recorder"]
+                answer = self.request("GET", "recorders/next")
+                self.keep_recorders(answer.get("known"))
+                task = answer["recorder"]
                 if task:
                     place = self.assignment
                     with self.recorder_lock:

@@ -308,8 +308,15 @@ def recorder_monitor_task(
         or not probe.activated_at
         or probe.draining_at
     ):
-        return {"recorder": None}
+        return {"recorder": None, "known": []}
     now = utc_now()
+    # A removed or renamed recorder changes on the probe's own screen at the next question.
+    known = [
+        {"id": x.id, "name": x.name, "location": places[x.location_id].name}
+        for x in db.scalars(
+            select(Recorder).where(Recorder.location_id.in_(places), Recorder.archived_at.is_(None))
+        )
+    ]
     candidates = db.scalars(
         select(Recorder)
         .where(
@@ -334,7 +341,7 @@ def recorder_monitor_task(
         None,
     )
     if recorder is None or not recorder.username:
-        return {"recorder": None}
+        return {"recorder": None, "known": known}
     task = public(
         recorder,
         "id",
@@ -354,7 +361,7 @@ def recorder_monitor_task(
         today=now.astimezone(ZoneInfo(location.timezone_name)).date().isoformat(),
     )
     task["password"] = cipher(request).decrypt(recorder.password_encrypted.encode()).decode()
-    return {"recorder": task}
+    return {"recorder": task, "known": known}
 
 
 def save_recorder_monitor_result(

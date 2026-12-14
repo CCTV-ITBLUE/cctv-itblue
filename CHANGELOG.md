@@ -1,5 +1,13 @@
 # Zmiany
 
+## 1.6.0 (agent 1.4.0)
+
+- Nowy ekran sondy (docs/EKRAN_SONDY.md): pasek stanu, cztery duże liczby, problemy z radą na górze, nazwy kamer. Długa lista przewija się sama.
+- Poprawka: rejestrator usunięty w panelu był na ekranie sondy jeszcze do 30 minut, pod starą nazwą lokalizacji.
+- `deploy/setup-probe-appliance.sh`: ekran startowy IT-BLUE CCTV, start bez pulpitu i odinstalowanie pulpitu.
+- Bez migracji. Kolejność: centrala, potem sonda. Nowy ekran na starej centrali nie ma podglądu w panelu.
+- Powrót do 1.5.0: najpierw sonda, potem centrala. Baza bez zmian.
+
 ## 1.5.0 (agent 1.3.0)
 
 - Import kamer z rejestratora: lista kanałów, jedno wspólne konto kamer, kontrola najpierw jednej kamery (docs/REJESTRATORY.md).

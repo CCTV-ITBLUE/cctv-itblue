@@ -55,12 +55,19 @@
 .probe-fold summary { padding: var(--s3) 0; cursor: pointer; font-size: 13px; }
 .probe-fold[open] { padding-bottom: var(--s3); }
 .probe-risky { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
-.probe-screen { margin: var(--s2) 0 0; padding: var(--s4); overflow-x: auto; background: #0c1016; border: 1px solid var(--line); border-radius: var(--r-md); font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
+.probe-screen { margin: var(--s2) 0 0; padding: var(--s4); overflow-x: auto; background: #0c1016; border: 1px solid var(--line); border-radius: var(--r-md); font: 12.5px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
 .screen-dim { color: var(--muted); }
 .screen-ok { color: var(--ok); }
 .screen-warn { color: var(--warn); }
 .screen-bad { color: var(--bad); font-weight: 700; }
 .screen-title, .screen-head { color: var(--accent-text); }
+.screen-title { font-weight: 700; }
+.screen-frame { color: var(--line-strong); }
+.screen-bar { background: var(--accent-bg); color: var(--text); }
+.screen-okbar, .screen-warnbar, .screen-badbar { color: var(--bg); font-weight: 700; }
+.screen-okbar { background: var(--ok); }
+.screen-warnbar { background: var(--warn); }
+.screen-badbar { background: var(--bad); }
 @media (max-width: 760px) {
   .probe-head { flex-direction: column; align-items: stretch; padding: var(--s3) var(--s4); }
   .probe-body { padding: var(--s3) var(--s4); }

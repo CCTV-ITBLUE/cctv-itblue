@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 
 from agent import screen, status
+from agent.main import Probe
 from agent.probe_v2 import CertificateProbe
 from tests.test_agent import make_probe
 
@@ -97,29 +98,30 @@ def text(snap, view="main", height=50, width=110, check=None):
     return screen.render_text(snap, HOST, NOW, width, height, view, check)
 
 
-def test_main_screen_shows_cameras_packets_and_server_answers():
-    out = text(snapshot())
-    assert "POLACZONA, DO SPRAWDZENIA 1 SPRAWA" in out and "centrala odrzucila 1" in out
-    assert "192.0.2.50" in out and "Dziala" in out and "Czeka na test" in out
-    assert "Przyjeta przez centrale" in out and "182 ms" in out
-    assert "Nieudana, ponowie (ConnectError)" in out
-    assert "Przyjeta, odrzucono 1" in out
+def test_main_screen_says_the_state_first_and_only_then_the_details():
+    out = text(snapshot()).splitlines()
+    assert "DO SPRAWDZENIA: 1" in "".join(out[:3])
+    out = "\n".join(out)
+    assert "centrala odrzucila 1" in out and "192.0.2.50" in out
+    assert "Dziala" in out and "Czeka na test" in out
     healthy = text(snapshot(health={"queue_pending": 0, "queue_rejected": 0}))
-    assert "POLACZONA Z CENTRALA" in healthy and "UWAGA" not in healthy
+    assert "WSZYSTKO DZIALA" in healthy and "DO SPRAWDZENIA" not in healthy
+    log = text(snapshot(), "log")
+    assert "Przyjeta przez centrale" in log and "182 ms" in log
+    assert "Nieudana, ponowie (ConnectError)" in log and "Przyjeta, odrzucono 1" in log
 
 
-def test_screen_names_the_failed_stage_and_says_what_to_do():
+def test_screen_names_the_failed_camera_and_says_what_to_do():
     snap = snapshot()
-    snap["cameras"][1]["last"] = {
-        "tested_at": at(-9),
-        "outcome": "offline",
-        "ping_ok": True,
-        "tcp_rtsp_ok": False,
+    snap["cameras"][1] |= {
+        "name": "Wjazd",
+        "last": {"tested_at": at(-9), "outcome": "offline", "ping_ok": True, "tcp_rtsp_ok": False},
     }
     snap["central"] = {"failures": 3, "last_error": "HTTP 502", "waits": False}
     lines = text(snap, width=140).splitlines()
-    failed = next(i for i, line in enumerate(lines) if line.startswith("  192.0.2.51"))
-    healthy = next(i for i, line in enumerate(lines) if line.startswith("  192.0.2.50"))
+    assert "problem: 1 z 2 (Wjazd)" in "\n".join(lines)
+    failed = next(i for i, line in enumerate(lines) if line.startswith(" * Wjazd"))
+    healthy = next(i for i, line in enumerate(lines) if line.startswith(" * 192.0.2.50"))
     assert failed < healthy and "port 554 nie odpowiada" in lines[failed + 1]
     out = "\n".join(lines)
     assert "brama dziala, ale centrala za nia nie (HTTP 502), nieudane proby: 3" in out
@@ -128,13 +130,45 @@ def test_screen_names_the_failed_stage_and_says_what_to_do():
     assert "za slabe zasilanie" in out and "brak polaczenia z siecia" in out
 
 
-def test_many_cameras_leave_room_for_packets_and_events():
+def test_many_cameras_turn_pages_without_a_keyboard():
     snap = snapshot()
-    snap["cameras"] = [{**snap["cameras"][0], "address": f"10.0.0.{n}"} for n in range(40)]
-    out = text(snap, height=45)
-    assert "innych (klawisz 2)" in out and "OSTATNIE PACZKI" in out
-    assert "Heartbeat nieudany" in out
-    assert all(f"10.0.0.{n} " in text(snap, "cameras", height=60) for n in range(40))
+    snap["cameras"] = [{**snap["cameras"][0], "address": f"10.0.0.{n}"} for n in range(90)]
+    seen = set()
+    for turn in range(12):
+        now = NOW + timedelta(seconds=turn * screen.PAGE_S)
+        rows = screen.build(snap, HOST, now, 160, 45)
+        shown = "\n".join("".join(t for t, _ in line) for line in rows)
+        assert "strona" in shown and len(rows) <= 43
+        seen |= {n for n in range(90) if f"10.0.0.{n} " in shown}
+    assert seen == set(range(90))
+    assert all(f"10.0.0.{n} " in text(snap, "cameras", height=120) for n in range(90))
+
+
+def test_every_size_fits_and_every_row_is_a_known_style():
+    from app.kernel.probe_screen import ScreenPicture
+
+    snap = snapshot(recorders=[recorder(stopped=["Hala"], recording=1)])
+    snap["cameras"] = [
+        {**snap["cameras"][n % 2], "address": f"10.0.0.{n}", "name": "Długa nazwa kamery " * 4}
+        for n in range(40)
+    ]
+    snaps = [snap, {"agent": "missing"}, {"agent": "starting"}]
+    snaps.append(snapshot(phase="waiting", waiting={"code": "A1B2C3D4"}))
+    for one in snaps:
+        for width in (60, 80, 99, 100, 130, 160, 240):
+            for height in (5, 12, 24, 35, 36, 45, 60):
+                rows = screen.build(one, HOST, NOW, width, height)
+                assert len(rows) <= max(1, height - 2)
+        ScreenPicture(lines=screen.picture(one, HOST, NOW))
+    for line in screen.build(snap, HOST, NOW, 160, 45):
+        assert sum(len(t) for t, _ in line) <= 175
+
+
+def test_start_of_the_device_is_not_a_fault():
+    assert screen.settle({"agent": "missing"}, {"uptime_s": 20}) == {"agent": "starting"}
+    assert screen.settle({"agent": "missing"}, {"uptime_s": 900}) == {"agent": "missing"}
+    assert screen.settle({"agent": "missing"}, {}) == {"agent": "missing"}
+    assert "URUCHAMIANIE" in text({"agent": "starting"})
 
 
 def test_each_state_has_one_readable_headline():
@@ -347,7 +381,7 @@ def recorder(**changes):
 
 def test_recorder_has_its_own_part_of_the_screen():
     text = "\n".join(lines(snapshot(recorders=[recorder(location="")])))
-    assert "REJESTRATOR" in text and "2 z 2" in text and "udane, 70 s temu" in text
+    assert "NVR Biuro" in text and "nagrywa 2 z 2" in text and "udane 70 s temu" in text
     broken = recorder(location="", recording=1, stopped=["Wejście"])
     text = "\n".join(lines(snapshot(recorders=[broken])))
     assert "problem: NVR Biuro" in text and "> Nie nagrywa: Wejście" in text
@@ -357,18 +391,25 @@ def test_recorder_has_its_own_part_of_the_screen():
     assert "Rejestrator nie odpowiada" in text and "0 z 0" not in text
 
 
-def test_screen_groups_by_location_and_every_one_keeps_its_line():
+def test_screen_groups_by_location_and_a_fault_comes_first():
     cameras = [
         {"id": str(n), "address": f"192.0.2.{n}", "port": 554, "location": f"Obiekt {n % 4}"}
         for n in range(1, 13)
     ]
     snap = snapshot(cameras=cameras, recorders=[recorder(stopped=["Hala"], recording=1)])
-    for height in (24, 30, 45, 60):
-        text = "\n".join(lines(snap, height))
-        if height >= 30:
-            assert all(f"OBIEKT {n}" in text for n in range(4)), text
-            # The location with a fault comes first.
-            assert text.index(" BIURO ") < text.index("OBIEKT 0")
+    text = "\n".join(lines(snap, 60))
+    assert all(f"OBIEKT {n}" in text for n in range(4)), text
+    assert text.index(" BIURO") < text.index("OBIEKT 0")
     whole = "\n".join(lines(snap, 200, "cameras"))
     assert all(camera["address"] in whole for camera in cameras)
-    assert "BIURO" not in "\n".join(lines(snapshot(recorders=[recorder(location="")])))
+
+
+def test_removed_or_renamed_recorder_changes_on_the_screen_at_once():
+    view = {"at": datetime.now(UTC).isoformat(), "state": "ok", "name": "Stara", "location": "A"}
+    agent = SimpleNamespace(recorder_views={"1": view, "2": dict(view)})
+    Probe.keep_recorders(agent, None)  # a central that does not say
+    assert len(agent.recorder_views) == 2
+    Probe.keep_recorders(agent, [{"id": "2", "name": "Nowa", "location": "B"}])
+    assert [(x["name"], x["location"]) for x in agent.recorder_views.values()] == [("Nowa", "B")]
+    Probe.keep_recorders(agent, [])
+    assert agent.recorder_views == {}

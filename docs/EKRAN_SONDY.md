@@ -15,14 +15,17 @@ Sonda (Raspberry Pi) pokazuje swój stan na podłączonym monitorze. To zwykły 
 
 ## Co widać
 
-1. Jedno duże hasło stanu: POŁĄCZONA Z CENTRALĄ, DO SPRAWDZENIA (liczba spraw), BRAK ŁĄCZNOŚCI,
-   CZEKA NA DODANIE (z kodem porównania), BEZ LOKALIZACJI, USUNIĘTA, CERTYFIKAT WYGASŁ, ZEGAR
-   ROZSTROJONY albo AGENT NIE DZIAŁA.
-2. Lista kontrolna w kolejności szukania usterki: agent, sieć (IP, router, Wi‑Fi), urządzenie
-   (obciążenie, temperatura, dysk, za słabe zasilanie), centrala, stałe połączenie, certyfikat,
-   zegar, przypisanie, kamery, wysyłka wyników. Przy `UWAGA` i `BŁĄD` jest rada, co zrobić.
-3. Kamery z etapami testu Ping, Port, Hasło, Obraz. Kamery z problemem są na górze, z przyczyną.
-4. Ostatnie paczki z wynikami i odpowiedź centrali, potem zdarzenia od najnowszych.
+1. Kolorowy pasek stanu: WSZYSTKO DZIAŁA, DO SPRAWDZENIA (liczba spraw), BRAK ŁĄCZNOŚCI, CZEKA NA DODANIE
+   (z dużym kodem porównania), BEZ LOKALIZACJI, USUNIĘTA, CERTYFIKAT WYGASŁ, ZEGAR ROZSTROJONY, AGENT NIE DZIAŁA
+   albo URUCHAMIANIE (do 150 s po włączeniu urządzenia).
+2. Cztery duże liczby: działające kamery, nagrywane kanały, opóźnienie centrali w ms i temperatura sondy.
+3. DO SPRAWDZENIA: tylko to, co nie działa, zawsze z radą. Gdy wszystko działa, tej części nie ma.
+4. Urządzenia według lokalizacji, najpierw lokalizacje z problemem. Przy kamerze jest nazwa, adres, wynik i czas testu.
+   Gdy lista się nie mieści, strony zmieniają się same co 12 s.
+5. Stan samej sondy (sieć, zegar, certyfikat, dane) i ostatnie zdarzenia, jeśli jest miejsce.
+
+Widok `Kamery` (klawisz 2) ma etapy testu Ping, Port, Hasło i Obraz, a `Dziennik` (3) ostatnie paczki z wynikami.
+Centrala podaje sondzie listę rejestratorów, które nadal istnieją, więc usunięty znika z ekranu w około minutę.
 
 W panelu, w zakładce **Sondy**, widok **Stan** pokazuje te same nazwy wierszy i przerwy w łączności,
 a widok **Ekran sondy** ten sam ekran na żywo. Treść rad przy kamerach jest wspólna: `agent/hints.py`.
@@ -53,3 +56,23 @@ sudo bash deploy/install-probe-screen.sh --remove   # przywraca zwykłe logowani
 Instalator dodaje agentowi `RuntimeDirectory=cctv-probe-v2` i restartuje go. SSH nie jest zmieniane.
 Nowe wydanie agenta kładzie się w `/opt/itblue-probe-v2/releases/agent-<wersja>` i przełącza dowiązanie
 `current`; poprzednie wydania zostają do cofnięcia.
+
+## Sonda bez pulpitu
+
+`deploy/setup-probe-appliance.sh` zmienia Raspberry Pi z pulpitem w urządzenie, które startuje od razu do ekranu sondy.
+Skrypt sam niczego nie uruchamia ponownie. Rób to etapami, najlepiej gdy ktoś jest przy urządzeniu:
+
+```bash
+sudo bash deploy/setup-probe-appliance.sh --check            # tylko lista pakietów do usunięcia
+sudo bash deploy/setup-probe-appliance.sh --boot             # ekran startowy i start bez pulpitu
+# uruchom ponownie i obejrzyj ekran
+sudo bash deploy/setup-probe-appliance.sh --remove-desktop   # odinstalowanie pulpitu
+sudo bash deploy/setup-probe-appliance.sh --undo-boot        # powrót do poprzedniego startu
+```
+
+- Znika pulpit, VNC, przeglądarki, LibreOffice, KiCad, Scratch, drukowanie i Bluetooth. Pliki w `/home` zostają.
+- Zostają SSH, WireGuard, sieć, Docker, `ffmpeg` i terminal Raspberry Pi Connect. Skrypt przerywa pracę, gdy na liście
+  do usunięcia jest coś potrzebnego sondzie.
+- Poprzednie ustawienia startu i lista pakietów są w `/var/backups/itblue/appliance`. `--undo-boot` nie instaluje pulpitu;
+  pakiety trzeba doinstalować z tej listy.
+- Obrazy ekranu startowego są w `deploy/plymouth/itblue`.

@@ -221,7 +221,7 @@ def test_previews_and_recorders_of_a_further_location(two):
     }
     made = send(two, "post", "/recorders", recorder, 201)["id"]
     url = "/api/v1/probes/recorders/next"
-    assert two.client.get(url, headers=two.headers).json()["recorder"] is None
+    assert two.client.get(url, headers=two.headers).json() == {"recorder": None, "known": []}
     serve(two, two.garage)
     task = two.client.get(url, headers=two.headers).json()["recorder"]
     assert (task["name"], task["location"]) == ("NVR", "Garaż")
@@ -230,6 +230,10 @@ def test_previews_and_recorders_of_a_further_location(two):
         f"/api/v1/probes/recorders/{made}/status", json=body, headers=two.headers
     )
     assert answer.json() == {"accepted": True}
+    known = [{"id": made, "name": "NVR", "location": "Garaż"}]
+    assert two.client.get(url, headers=two.headers).json() == {"recorder": None, "known": known}
+    send(two, "post", f"/recorders/{made}/archive")
+    assert two.client.get(url, headers=two.headers).json() == {"recorder": None, "known": []}
 
     headers = two.headers | {"X-Probe-Discovery": "1"}
     claim = "/api/v1/probes/camera-previews/claim"

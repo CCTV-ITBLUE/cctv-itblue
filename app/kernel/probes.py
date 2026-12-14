@@ -204,6 +204,7 @@ def tasks(request: Request, probe, db):
             devices.append(
                 DeviceTask(
                     id=device.id,
+                    name=device.name,
                     location=names[device.location_id],
                     quick=device.location_id in quick,
                     ip_address=device.ip_address,

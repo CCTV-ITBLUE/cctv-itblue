@@ -90,7 +90,7 @@ def test_screen_needs_an_operator_and_a_valid_probe(site):  # noqa: F811
         [[["x", "blink"]]],
         [[["x" * 201, "ok"]]],
         [[["x", "ok"]]] * 61,
-        [[["x", "ok"]] * 17],
+        [[["x", "ok"]] * 61],
     ):
         assert send(site, wrong).status_code == 422
     with site.sessions() as db:
@@ -126,7 +126,7 @@ def test_agent_sends_its_screen_until_nobody_looks(site, tmp_path, monkeypatch):
     probe.screen_thread.join(timeout=10)
     assert not probe.screen_thread.is_alive() and len(taken) == 3
     text = "\n".join("".join(t for t, _ in line) for line in look(site).json()["lines"])
-    assert "Agent" in text and "działa, wersja 1.1.0" in text
+    assert "program 1.1.0" in text
     waiting.close()
     finish(probe)
 

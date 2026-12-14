@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=IT-BLUE CCTV
+Description=Ekran startowy sondy IT-BLUE CCTV
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/itblue
+ScriptFile=/usr/share/plymouth/themes/itblue/itblue.script

@@ -1,0 +1,45 @@
+// Kolory jak w panelu (app/static/css/tokens.css): tło #171b21.
+Window.SetBackgroundTopColor(0.0902, 0.1059, 0.1294);
+Window.SetBackgroundBottomColor(0.0902, 0.1059, 0.1294);
+
+width = Window.GetWidth();
+height = Window.GetHeight();
+left = Window.GetX();
+top = Window.GetY();
+unit = height / 1440;
+
+size = 300 * unit;
+logo.image = Image("logo.png").Scale(size, size);
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetPosition(left + width / 2 - size / 2, top + height * 0.28, 10);
+
+mode = Plymouth.GetMode();
+if (mode == "shutdown" || mode == "reboot")
+    name = "stop.png";
+else
+    name = "start.png";
+title.image = Image(name).Scale(900 * unit, 190 * unit);
+title.sprite = Sprite(title.image);
+title.sprite.SetPosition(left + width / 2 - 450 * unit, top + height * 0.28 + size + 30 * unit, 10);
+
+// Trzy punkty zapalane po kolei: widać, że urządzenie pracuje.
+for (i = 0; i < 3; i++) {
+    cell[i].image = Image("dot.png").Scale(18 * unit, 18 * unit);
+    cell[i].sprite = Sprite(cell[i].image);
+    cell[i].sprite.SetPosition(left + width / 2 + (i - 1) * 46 * unit - 9 * unit,
+        top + height * 0.28 + size + 270 * unit, 10);
+    cell[i].sprite.SetOpacity(0.25);
+}
+tick = 0;
+
+fun refresh_callback() {
+    tick++;
+    active = Math.Int(tick / 25) % 3;
+    for (i = 0; i < 3; i++) {
+        if (i == active)
+            cell[i].sprite.SetOpacity(1);
+        else
+            cell[i].sprite.SetOpacity(0.25);
+    }
+}
+Plymouth.SetRefreshFunction(refresh_callback);

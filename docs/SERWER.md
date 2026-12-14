@@ -149,6 +149,9 @@ jego usługę i usuń go z `ENABLED_MODULES`. Inaczej nie uruchomi się ani API,
 (powrót do 1.1.0): `sudo systemctl disable --now cctv-module@telegram_bot`, potem wpis w `/etc/cctv-itblue.env`,
 przestawienie `current` i restart.
 
+Powrót z 1.6.0 do 1.5.0 nie wymaga zmian w bazie. Najpierw cofnij sondy do agenta 1.3.0: centrala 1.5.0 nie przyjmie
+podglądu nowego ekranu.
+
 Powrót z 1.5.0 do 1.4.0 nie wymaga zmian w bazie. Starsza wersja nie zna dodatkowych lokalizacji sondy, więc przestaje je
 sprawdzać. Przed powrotem odznacz je w panelu (Sondy → Więcej → Lokalizacje sondy).
 `scripts.check_config --check-database` z wersji 1.4.0 zgłosi wtedy `MIGRATIONS_REQUIRED`, a `scripts.migrate` nie rozpozna

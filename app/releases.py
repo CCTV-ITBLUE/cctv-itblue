@@ -27,6 +27,14 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.6.0",
+        changes=(
+            "Nowy ekran sondy: duże liczby, problemy na górze, nazwy kamer zamiast samych adresów.",
+            "Usunięte urządzenie i zmieniona nazwa lokalizacji znikają z ekranu sondy w minutę.",
+            "Sonda może działać bez pulpitu Raspberry Pi i startować od razu do swojego ekranu.",
+        ),
+    ),
+    Release(
         version="1.5.0",
         changes=(
             "Kamery z rejestratora można dodać razem: lista kanałów i jedno wspólne konto.",

@@ -19,8 +19,21 @@ WATCH_S = 15  # after the last look; the panel asks every 3 s
 ASK_S = 8  # without a picture: ring again, the previous answer may have been lost
 
 Text = Annotated[str, StringConstraints(max_length=200)]
-Style = Literal["plain", "dim", "ok", "warn", "bad", "title", "head"]
-Line = Annotated[list[tuple[Text, Style]], Field(max_length=16)]
+Style = Literal[
+    "plain",
+    "dim",
+    "ok",
+    "warn",
+    "bad",
+    "title",
+    "head",
+    "frame",
+    "bar",
+    "okbar",
+    "warnbar",
+    "badbar",
+]
+Line = Annotated[list[tuple[Text, Style]], Field(max_length=60)]
 
 
 class ScreenPicture(ApiModel):

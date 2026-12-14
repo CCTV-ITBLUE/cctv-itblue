@@ -39,6 +39,7 @@ from agent.main import (
     parse_time,
     utcnow,
 )
+from agent.recordings import plain
 from agent.state_lock import DirectoryLock
 
 PEM = serialization.Encoding.PEM
@@ -566,7 +567,8 @@ class CertificateProbe(Probe):
                 "id": str(task["id"])[:8],
                 "next_test_at": next_test(task),
                 "address": str(task["ip_address"]),
-                "location": str(task.get("location") or "")[:60],
+                "name": plain(task.get("name"))[:60],
+                "location": plain(task.get("location"))[:60],
                 "port": int(task["rtsp_port"]),
                 "profile": str(task.get("camera_profile", "rtsp")),
                 "interval_s": int(task["interval_s"]),
