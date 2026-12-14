@@ -1220,6 +1220,12 @@ def paint_console():
     os.write(1, "".join(f"\033]P{i:X}{color}" for i, color in enumerate(CONSOLE)).encode())
 
 
+def repaint_after(host):
+    """Seconds between full repaints: often after power on, then rarely, as it can flicker."""
+    uptime = host.get("uptime_s")
+    return 10 if uptime is None or uptime < 300 else 300
+
+
 def run(screen, args):
     import curses
 
@@ -1250,7 +1256,7 @@ def run(screen, args):
     host, view, check, running = Host(), "main", [], []
     ascii_only = args.ascii
     info = safe_read(host)
-    refreshed = 0.0
+    refreshed = painted = 0.0
     while True:
         if time.monotonic() - refreshed >= 2:
             info, refreshed = safe_read(host), time.monotonic()
@@ -1277,6 +1283,10 @@ def run(screen, args):
             screen.addnstr(height - 1, 0, footer(view, args.kiosk), width - 1, attrs["head"])
         except curses.error:
             pass
+        # The system also writes on this console, mostly while starting. Paint over it all.
+        if args.kiosk and time.monotonic() - painted >= repaint_after(info):
+            screen.clearok(True)
+            painted = time.monotonic()
         screen.refresh()
         key = screen.getch()
         if key in (ord("q"), ord("Q")) and not args.kiosk:

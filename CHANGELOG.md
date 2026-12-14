@@ -1,5 +1,9 @@
 # Zmiany
 
+## Agent 1.4.1
+
+- Komunikaty systemu wypisywane na konsoli przy starcie nie zostają już na ekranie sondy. Centrala bez zmian.
+
 ## 1.6.0 (agent 1.4.0)
 
 - Nowy ekran sondy (docs/EKRAN_SONDY.md): pasek stanu, cztery duże liczby, problemy z radą na górze, nazwy kamer. Długa lista przewija się sama.
