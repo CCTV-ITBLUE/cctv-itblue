@@ -101,6 +101,7 @@ def fanout(context):
             .with_for_update(skip_locked=True)
         ):
             allocated = False
+            system = event.kind in {"backup_ok", "backup_failed", "logins"}
             dedup = (
                 event.kind + ":" + event.payload["incident_id"]
                 if event.kind in {"opened", "recovered"}
@@ -113,6 +114,10 @@ def fanout(context):
                         continue
                 if event.payload.get("target_id") and event.payload["target_id"] != str(target.id):
                     continue
+                if system and not decrypt(context.settings, target.config_encrypted).get(
+                    "system", True
+                ):
+                    continue  # Account names and addresses are for the administrator only.
                 if (
                     event.kind in {"recovered", "reminder", "backup_ok", "backup_failed", "logins"}
                     and event.created_at < target.created_at
@@ -378,7 +383,7 @@ def deliver_one(context, delivery_id, sender=None):
             attempt.status = "failed"
             wait = error.retry_after or min(3600, 15 * 2 ** min(item.attempts - 1, 8))
             item.next_attempt_at = utc_now() + timedelta(seconds=wait)
-            if error.code == "push_expired":
+            if error.code in {"push_expired", "telegram_blocked"}:
                 db.get(NotificationTarget, item.target_id).enabled = False
         else:
             item.status = attempt.status = "sent"

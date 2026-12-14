@@ -20,6 +20,7 @@ class InviteInput(ApiModel):
     location_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
     minimum_severity: str = Field(default="warning", pattern="^(warning|critical)$")
     hide_customer: bool = False
+    system: bool = False  # Failed logins and backups, with account names and addresses.
 
 
 class InviteOutput(ApiModel):
@@ -55,6 +56,7 @@ def create_invite(
         body.location_ids,
         body.minimum_severity,
         body.hide_customer,
+        body.system,
     )
     db.commit()
     return InviteOutput(link=f"https://t.me/{username}?start={code}", valid_until=until)

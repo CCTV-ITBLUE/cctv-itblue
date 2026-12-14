@@ -102,6 +102,8 @@ operator, który je dodał, jest aktywny. „Wyłącz” przy odbiorcy odbiera d
 - Przyciski pod alarmem: „Przyjmuję”, „Wycisz na godzinę”, „Wznów powiadomienia”. Wpis w dzienniku ma nazwę osoby.
 - `/stan` i `/alarmy` nie podają adresów IP, haseł ani nazw klientów. Nazwę klienta można też ukryć w samych alarmach.
 - Centrala sama pyta Telegram o wiadomości (`getUpdates`), więc nie otwiera portu i nie używa webhooka.
+- Nieudane logowania (nazwy kont, adresy) i stan kopii bazy dostaje tylko osoba, dla której to zaznaczysz.
+- Kto zablokuje bota, zostaje wyłączony z listy odbiorców.
 - Grupę można dodać tylko przez API (`chat_id`). Dostaje alarmy bez przycisków.
 
 ## Próby wysyłki

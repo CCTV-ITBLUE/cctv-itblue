@@ -32,7 +32,7 @@ def chat_target(db, chat_id, lock=False):
     return target if owner and owner.active else None
 
 
-def invite(db, settings, user, label, location_ids, minimum_severity, hide_customer):
+def invite(db, settings, user, label, location_ids, minimum_severity, hide_customer, system):
     now = utc_now()
     for old in db.scalars(
         select(NotificationTarget).where(
@@ -53,7 +53,11 @@ def invite(db, settings, user, label, location_ids, minimum_severity, hide_custo
         fingerprint=_print("telegram-invite", code),
         config_encrypted=encrypt(
             settings,
-            {"invited_until": (now + VALID_FOR).isoformat(), "hide_customer": hide_customer},
+            {
+                "invited_until": (now + VALID_FOR).isoformat(),
+                "hide_customer": hide_customer,
+                "system": system,
+            },
         ),
         location_ids=[str(x) for x in location_ids],
         minimum_severity=minimum_severity,
@@ -82,7 +86,10 @@ def accept(db, settings, code, chat_id):
         select(NotificationTarget).where(NotificationTarget.fingerprint == chat).with_for_update()
     )
     if known and known.owner_id != target.owner_id:
-        return None
+        before = db.get(Operator, known.owner_id) if known.owner_id else None
+        if known.enabled and (before is None or before.active):
+            return None
+        known.owner_id = target.owner_id  # Nobody uses the old entry any more.
     if known:
         # The same phone again: keep its history, take the new name and scope.
         known.label, known.location_ids = target.label, target.location_ids
@@ -92,7 +99,12 @@ def accept(db, settings, code, chat_id):
         target = known
     target.fingerprint, target.enabled, target.created_at = chat, True, utc_now()
     target.config_encrypted = encrypt(
-        settings, {"chat_id": str(chat_id), "hide_customer": config.get("hide_customer", False)}
+        settings,
+        {
+            "chat_id": str(chat_id),
+            "hide_customer": config.get("hide_customer", False),
+            "system": config.get("system", False),
+        },
     )
     db.flush()
     replay_open(db, target)

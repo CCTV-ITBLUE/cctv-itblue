@@ -83,7 +83,9 @@ def telegram(cfg, target, message, delivery_id):
         if response.status_code == 429:
             wait = response.json().get("parameters", {}).get("retry_after", 60)
             raise DeliveryError("telegram_rate_limit", retry_after=min(3600, max(1, int(wait))))
-        if response.status_code in {400, 401, 403, 404}:
+        if response.status_code == 403:
+            raise DeliveryError("telegram_blocked", permanent=True)
+        if response.status_code in {400, 401, 404}:
             raise DeliveryError("telegram_rejected", permanent=True)
         if response.status_code != 200 or not response.json().get("ok"):
             raise DeliveryError("telegram_failed")

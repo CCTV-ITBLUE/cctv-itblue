@@ -4,10 +4,12 @@ import pytest
 from sqlalchemy import select
 
 from app.kernel.contracts import Context
+from app.kernel.events import publish
 from app.kernel.models import AuditEvent, Device, KernelEvent, Operator, utc_now
 from app.kernel.runtime import consume
 from app.modules.alarms.models import Incident
 from app.modules.notifications import transports
+from app.modules.notifications.health import health
 from app.modules.notifications.models import NotificationDelivery, NotificationTarget
 from app.modules.notifications.service import dispatch, encrypt
 from app.modules.notifications.settings import NotificationSettings
@@ -292,3 +294,59 @@ def test_new_person_gets_lasting_outage(fleet, telegram):
     assert len(deliver(fleet)) == 1
     with fleet.sessions() as db:
         assert db.scalar(select(NotificationDelivery)).status == "sent"
+
+
+def test_system_messages_only_for_chosen_people(fleet, telegram):
+    telegram.say("/start " + invite(fleet))
+    telegram.say("/start " + invite(fleet, label="Szef", system=True), chat=777)
+    with fleet.sessions() as db:
+        publish(db, "system.backup.v1", "backup", {"ok": False, "problem": "failed"})
+        db.commit()
+    assert [target["chat_id"] for target, _ in deliver(fleet)] == ["777"]
+
+
+def test_blocked_bot_switches_the_person_off_without_alarming_health(fleet, telegram):
+    telegram.say("/start " + invite(fleet))
+    send(fleet, [result(fleet, "offline")])
+    ctx = Context(fleet.settings, fleet.sessions, fleet.app.state.modules, "notifications")
+    consume(ctx)
+
+    def blocked(cfg, target, message, id):
+        raise transports.DeliveryError("telegram_blocked", permanent=True)
+
+    dispatch(ctx, sender=blocked)
+    with fleet.sessions() as db:
+        assert db.scalar(select(NotificationTarget)).enabled is False
+        assert next(x for x in health(ctx, db) if x["job"] == "delivery")["ready"]
+
+
+def test_chat_left_by_another_operator_can_be_taken_over(fleet, telegram):
+    telegram.say("/start " + invite(fleet))
+    with fleet.sessions() as db:
+        other = Operator(username="dawny", password_hash="x")
+        db.add(other)
+        db.flush()
+        db.scalar(select(NotificationTarget)).owner_id = other.id
+        db.commit()
+    assert telegram.say("/start " + invite(fleet)) == [bot.HELP]
+    with fleet.sessions() as db:
+        db.scalar(select(Operator).where(Operator.username == "dawny")).active = False
+        db.commit()
+    assert "Połączono" in telegram.say("/start " + invite(fleet, label="Nowy"))[0]
+
+
+def test_mute_never_shortens_and_failure_is_told(fleet, telegram, monkeypatch):
+    telegram.say("/start " + invite(fleet))
+    send(fleet, [result(fleet, "offline")])
+    item = incident(fleet)
+    fleet.client.post(f"/api/v1/incidents/{item.id}/mute", json={"minutes": 600})
+    until = incident(fleet).muted_until
+    assert "na dłużej" in telegram.press(f"mute:{item.id}")
+    assert incident(fleet).muted_until == until
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(bot, "chat_target", broken)
+    assert "Spróbuj ponownie" in telegram.press(f"ack:{item.id}")
+    assert incident(fleet).acknowledged_at is None

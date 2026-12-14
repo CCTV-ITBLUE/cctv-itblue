@@ -20,7 +20,9 @@ def health(context, db):
     failed = db.scalar(
         select(func.count())
         .select_from(NotificationDelivery)
-        .where(NotificationDelivery.status == "dead")
+        .join(NotificationTarget, NotificationDelivery.target_id == NotificationTarget.id)
+        # A person who left (blocked the bot, removed the browser) is no failure of the system.
+        .where(NotificationDelivery.status == "dead", NotificationTarget.enabled.is_(True))
     )
     retries = db.scalar(
         select(func.count())

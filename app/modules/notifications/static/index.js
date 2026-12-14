@@ -7,8 +7,8 @@ export function register(sdk){
  function add(){return formDialog('Dodaj e-mail',field('Nazwa odbiorcy','label','','text','Np. Dyżur serwisowy',true)+field('Adres e-mail','address','','email','',true)+scopeFields(),async b=>{b.channel='email';b.location_ids=b.location_id?[b.location_id]:[];delete b.location_id;await api('/notifications/targets','POST',b);await saved('Dodano odbiorcę. Wyślij test i sprawdź jego odbiór.');});}
  function addTelegram(){
  if(!config.channels.telegram)throw new Error('Najpierw trzeba wpisać token bota na serwerze.');
- return formDialog('Połącz Telegram',field('Imię lub nazwa osoby','label','','text','Ta nazwa pojawi się przy przyjętym alarmie.',true)+scopeFields()+selectField('Nazwa klienta w wiadomościach','hide_customer',[{id:'0',name:'Pokazuj'},{id:'1',name:'Ukryj'}],'0'),async b=>{
- b.location_ids=b.location_id?[b.location_id]:[];delete b.location_id;b.hide_customer=b.hide_customer==='1';
+ return formDialog('Połącz Telegram',field('Imię lub nazwa osoby','label','','text','Ta nazwa pojawi się przy przyjętym alarmie.',true)+scopeFields()+selectField('Nazwa klienta w wiadomościach','hide_customer',[{id:'0',name:'Pokazuj'},{id:'1',name:'Ukryj'}],'0')+selectField('Nieudane logowania i kopie bazy','system',[{id:'0',name:'Nie wysyłaj'},{id:'1',name:'Wysyłaj (tylko administrator)'}],'0'),async b=>{
+ b.location_ids=b.location_id?[b.location_id]:[];delete b.location_id;b.hide_customer=b.hide_customer==='1';b.system=b.system==='1';
  const invite=await api('/telegram/invites','POST',b);await render();
  sdk.modal('Link do bota',`<p>Otwórz ten link na telefonie osoby <strong>${esc(b.label)}</strong> i naciśnij <strong>Start</strong> w Telegramie.</p><p><a class="invite-link" href="${esc(invite.link)}" target="_blank" rel="noopener noreferrer">${esc(invite.link)}</a></p><div class="actions">${button('Kopiuj link','notify-copy',invite.link,'primary')}</div><p class="note">Link działa raz, do ${esc(fmt(invite.valid_until))}. Kto go otworzy, dostaje alarmy i może je przyjmować, więc wyślij go tylko tej osobie.</p>`);
  });}

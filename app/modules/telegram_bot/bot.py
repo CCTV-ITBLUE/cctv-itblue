@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import uuid
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -198,6 +199,23 @@ class Bot:
                 log.warning("Telegram reply failed (%s)", exc.code)
             except Exception as exc:
                 log.error("Telegram update failed (%s)", type(exc).__name__)
+                self.apologise(update)
+
+    def apologise(self, update):
+        """A lost button press must not look like an accepted alarm."""
+        query = (update.get("callback_query") or {}).get("id")
+        try:
+            if query:
+                self.answer(query, "Nie udało się. Spróbuj ponownie.")
+        except TelegramError as exc:
+            log.warning("Telegram reply failed (%s)", exc.code)
+
+    def answer(self, query_id, text):
+        try:
+            self.api("answerCallbackQuery", {"callback_query_id": query_id, "text": text})
+        except TelegramError as exc:
+            if exc.code != "rejected":  # Too old to answer; the buttons still get updated.
+                raise
 
     def handle(self, update):
         if "callback_query" in update:
@@ -249,7 +267,10 @@ class Bot:
     def pressed(self, query):
         message = query.get("message") or {}
         chat, sender = message.get("chat") or {}, query.get("from") or {}
-        asked = re.fullmatch(r"(ack|mute|unmute):([0-9a-f-]{36})", str(query.get("data") or ""))
+        asked = re.fullmatch(
+            r"(ack|mute|unmute):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})",
+            str(query.get("data") or ""),
+        )
         answer, markup = "Nie masz dostępu do tej awarii.", None
         if asked and chat.get("type") == "private" and chat.get("id") == sender.get("id"):
             with self.context.sessions() as db:
@@ -262,7 +283,7 @@ class Bot:
                 if incident and in_scope(target, incident.location_id):
                     answer, markup = self.change(db, incident, asked.group(1), target)
                     db.commit()
-        self.api("answerCallbackQuery", {"callback_query_id": query["id"], "text": answer})
+        self.answer(query["id"], answer)
         if markup is not None:
             try:
                 self.api(
@@ -288,6 +309,10 @@ class Bot:
             else:
                 acknowledge(db, incident, actor)
                 answer = "Przyjęte. Przypomnienia zatrzymane."
+        elif action == "mute" and (incident.muted_until or utc_now()) > utc_now() + timedelta(
+            minutes=60
+        ):
+            answer = "Już wyciszone na dłużej."
         elif action == "mute":
             mute(db, incident, 60, actor)
             answer = "Wyciszone na godzinę."
