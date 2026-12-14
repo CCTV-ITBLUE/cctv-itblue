@@ -10,7 +10,15 @@ from sqlalchemy import select
 
 from agent import recordings
 from app.kernel import recorder_monitor as monitor
-from app.kernel.models import Device, KernelEvent, Recorder, RecorderChannel, utc_now
+from app.kernel.models import (
+    Device,
+    KernelEvent,
+    Probe,
+    ProbeOutage,
+    Recorder,
+    RecorderChannel,
+    utc_now,
+)
 from app.modules.alarms import service
 from app.modules.alarms.models import Incident
 
@@ -152,7 +160,7 @@ def test_many_channels_make_one_alarm(nvr):
     stopped = [source(n, recording=False, age=None) for n in numbers]
     found = check(nvr, reading(*stopped), start + timedelta(minutes=30))
     assert found == {("not_recorded", None): "Kanały bez nagrywania: 6 z 6"}
-    partly = [source(n, recording=n > 2, age=None) for n in numbers]
+    partly = [source(n, recording=n > 2, age=60 if n > 2 else None) for n in numbers]
     found = check(nvr, reading(*partly), start + timedelta(minutes=35))
     assert set(found) == {("not_recorded", 1), ("not_recorded", 2)}
     assert closed_kinds(nvr) == ["changed"]
@@ -240,7 +248,7 @@ def test_retention_limit_has_a_margin(nvr):
     assert "z 14 dni" in kept(9)["retention_short", None]
     with nvr.sessions() as db:
         assert db.scalar(select(Incident.severity)) == "warning"
-    assert kept(14) != {} and kept(16) == {} and kept(15) == {}
+    assert kept(13) != {} and kept(14) == {} and kept(13) == {} and kept(12) != {}
 
 
 def test_recorder_that_stopped_answering(nvr):
@@ -394,7 +402,8 @@ def test_probe_says_what_it_could_not_check(monkeypatch):
     del data["Channels/1/Media/Video/Streams/0/Records"]
     report = {"checks": []}
     recordings.read_recordings(lapi(data), task, report)
-    assert report["channels"][0]["searched"] is False and "playback" not in report
+    assert report["channels"][0]["searched"] is False
+    assert report["playback"]["outcome"] == "unavailable"
 
 
 def test_long_list_of_clips_is_read_to_the_end():
@@ -411,7 +420,8 @@ def test_long_list_of_clips_is_read_to_the_end():
 
 
 @pytest.mark.parametrize(
-    "url", ["http://x/a", "rtsp://x", "rtsp://x/a b", None, "rtsp://x:99999/a"]
+    "url",
+    ["http://x/a", "rtsp://x", "rtsp://x/a b", None, "rtsp://x:99999/replay/", "rtsp://x/live/1"],
 )
 def test_strange_playback_address_is_refused(url):
     with pytest.raises(recordings.LapiError):
@@ -462,3 +472,136 @@ def test_warning_reminds_once_a_day_and_never_becomes_urgent(nvr):
         query = select(KernelEvent.payload).where(KernelEvent.topic == "alarm.reminder.v1")
         body = next(x for x in db.scalars(query) if x["cause"] == "disk_smart")
     assert body["escalated"] is False and body["severity"] == "warning"
+
+
+def test_status_alone_does_not_prove_recording(nvr):
+    start = utc_now() - timedelta(hours=5)
+    check(nvr, reading(source()), start)
+    for half_hour in range(1, 5):
+        at = start + timedelta(minutes=30 * half_hour)
+        found = check(nvr, reading(source(recording=True, age=None)), at)
+    assert list(found) == [("not_recorded", 1)]
+    # A list read once more with a clip in it and the same status ends the alarm.
+    assert check(nvr, reading(source(age=600)), start + timedelta(hours=3)) == {}
+
+
+def test_motion_without_a_list_is_unknown(nvr):
+    with nvr.sessions() as db:
+        db.scalar(select(Recorder)).recording_mode = "motion"
+        db.commit()
+    start = utc_now() - timedelta(days=3)
+    for half_hour in range(0, 60):
+        at = start + timedelta(minutes=30 * half_hour)
+        blind = reading(source(recording=False, age=None, searched=False))
+        assert ("not_recorded", 1) not in check(nvr, blind, at)
+
+
+def test_poor_link_does_not_hide_a_channel(nvr):
+    start = utc_now() - timedelta(hours=5)
+    gone = {"checks": reading(state="onvif_timeout")["checks"], "recordings": []}
+    check(nvr, reading(source()), start)
+    for step in range(1, 8):
+        bad = reading(source(recording=False, age=300 * step))
+        found = check(nvr, gone if step % 3 == 0 else bad, start + timedelta(minutes=5 * step))
+    assert list(found) == [("not_recorded", 1)]
+
+
+def test_alarm_of_many_channels_ends_when_one_camera_is_off(nvr):
+    start = utc_now() - timedelta(hours=3)
+    sources = [source(n, address=nvr.camera_ip if n == 6 else "") for n in range(1, 7)]
+    check(nvr, reading(*sources), start)
+    stopped = [{**x, "recording": False, "last_recording_age_s": None} for x in sources]
+    found = check(nvr, reading(*stopped), start + timedelta(minutes=30))
+    assert list(found) == [("not_recorded", None)]
+    with nvr.sessions() as db:
+        db.scalar(select(Device)).status = "offline"
+        db.commit()
+    assert check(nvr, reading(*sources[:5], stopped[5]), start + timedelta(minutes=35)) == {}
+
+
+def test_playback_queue_moves_on_past_a_silent_or_removed_channel(nvr):
+    now = utc_now()
+    check(nvr, reading(source(1), source(2), source(3)), now)
+    silent = {"channel": 1, "outcome": "unavailable"}
+    check(nvr, reading(source(2), source(3), playback=silent), now)
+    with nvr.sessions() as db:
+        assert monitor.playback_due(db, db.scalar(select(Recorder)), now) == 2
+    check(nvr, reading(source(2), source(3), playback={**silent, "channel": 2}), now)
+    with nvr.sessions() as db:
+        assert monitor.playback_due(db, db.scalar(select(Recorder)), now) == 3
+
+
+def test_old_number_of_days_does_not_pretend_to_grow(nvr):
+    days = {"channel": 1, "oldest_day": "2026-01-01", "missing_days": 0}
+    check(nvr, reading(source(), coverage=days, playback={"channel": 1, "outcome": "ok"}))
+    check(nvr, reading(source(), playback={"channel": 1, "outcome": "ok"}))
+    with nvr.sessions() as db:
+        assert db.scalar(select(RecorderChannel.oldest_day)) is None
+
+
+def test_lost_channels_are_noticed_without_the_right_to_see_disks(nvr):
+    def no_disks(*channels):
+        return {**reading(*channels), "disks": None}
+
+    check(nvr, no_disks(source()))
+    for _ in range(3):
+        found = check(nvr, {**no_disks(), "channels": None})
+    assert list(found) == [("recorder_no_data", None)]
+
+
+def test_probe_that_just_came_back_gets_time_for_the_first_reading(nvr, monkeypatch):
+    now = utc_now()
+    monkeypatch.setattr(service, "STARTED_AT", now - timedelta(days=1))
+    blind = {"checks": reading()["checks"], "recordings": []}
+    check(nvr, blind, now - timedelta(hours=2))
+    with nvr.sessions() as db:
+        probe = db.scalar(select(Probe))
+        probe.status, probe.activated_at = "online", now - timedelta(days=1)
+        outage = ProbeOutage(probe_id=probe.id, started_at=now - timedelta(hours=2), ended_at=now)
+        db.add(outage)
+        db.commit()
+        places = {probe.location_id: probe}
+        service.sweep_recorders(db, places, now + timedelta(minutes=1))
+        db.commit()
+        assert alarms(nvr) == {}
+        service.sweep_recorders(db, places, now + timedelta(minutes=40))
+        db.commit()
+    assert list(alarms(nvr)) == [("recorder_no_data", None)]
+    # Any fresh reading answers it, also from a recorder that never gives the details.
+    assert check(nvr, blind, now + timedelta(minutes=41)) == {}
+
+
+def test_partly_refused_account_is_tried_once_an_hour(nvr):
+    refused = {"checks": reading()["checks"], "recordings": []}
+    refused["checks"].append({"operation": "BCS: dyski", "state": "onvif_auth", "http_status": 401})
+    check(nvr, refused)
+    check(nvr, refused)
+    with nvr.sessions() as db:
+        assert monitor.check_every(db.scalar(select(Recorder))) == timedelta(hours=1)
+
+
+def test_control_characters_and_impossible_numbers(nvr):
+    task = nvr.client.get("/api/v1/probes/recorders/next", headers=nvr.headers).json()["recorder"]
+    body = {
+        "config_version": task["config_version"],
+        "inspection": reading(source(name="Bra\x00ma\ud800")),
+    }
+    url = f"/api/v1/probes/recorders/{nvr.recorder}/status"
+    sent = nvr.client.post(
+        url,
+        content=json.dumps(body),
+        headers={**nvr.headers, "Content-Type": "application/json"},
+    )
+    assert sent.status_code == 200
+    view = nvr.client.get("/api/v1/recorders").json()[0]
+    assert view["channels"][0]["name"].split() == ["Bra", "ma"]
+    url = f"/api/v1/recorders/{nvr.recorder}/channels/{2**40}"
+    assert nvr.client.put(url, json={"watched": False}).status_code == 422
+
+
+def test_slow_answer_and_stop_end_the_reading(monkeypatch):
+    monkeypatch.setattr(recordings, "ANSWER_S", -1)
+    with pytest.raises(recordings.LapiError):
+        lapi(answers([])).get("System/Time")
+    with pytest.raises(recordings.LapiError):
+        recordings.coverage(lapi(answers([])), 1, date(2026, 3, 5), lambda: True)

@@ -5,7 +5,7 @@ Sonda niczego w rejestratorze nie zmienia. Pobrany obraz sprawdza w pamięci i n
 
 | Pytanie | Skąd wiemy | Jak często |
 |---|---|---|
-| Czy nagrywa? | Stan kanału i lista nagrań z ostatnich godzin | co 5 minut |
+| Czy nagrywa? | Lista nagrań z ostatnich godzin; sam stan kanału nie wystarcza, gdy lista jest pusta | co 5 minut |
 | Czy dysk jest sprawny? | Stan dysku i SMART podane przez rejestrator | co 5 minut |
 | Czy nagranie da się odtworzyć? | Sonda odczytuje klatkę z nagrania przez RTSP | każdy kanał co 6 godzin |
 | Z ilu dni są nagrania? | Kalendarz nagrań kanału | razem z próbą odtworzenia |
@@ -19,12 +19,13 @@ Sonda niczego w rejestratorze nie zmienia. Pobrany obraz sprawdza w pamięci i n
 | Problem z dyskiem | Błąd, brak, formatowanie lub zniknięcie dysku widzianego wcześniej |
 | Brak połączenia, odrzucone logowanie | Dwa odczyty z rzędu. Po złym haśle sonda próbuje co godzinę, żeby nie zablokować konta |
 | Ostrzeżenie SMART | Rejestrator podał słowo oznaczające problem. Kody liczbowe tylko pokazujemy |
-| Zbyt krótkie archiwum | Mniej dni niż ustawiono w edycji rejestratora |
+| Zbyt krótkie archiwum | Co najmniej dwa dni mniej, niż ustawiono. Jeden dzień różnicy daje zwykłe nadpisywanie |
 | Nie można sprawdzić nagrywania | Rejestrator przestał podawać dane, które podawał wcześniej |
 
 - Brak odpowiedzi to „brak danych”: nie otwiera i nie zamyka alarmu.
 - Wyłączona kamera ma własny alarm, więc alarm nagrywania wtedy nie powstaje.
 - Gdy stanie więcej niż trzy kanały naraz, przychodzi jeden alarm całego rejestratora.
+- Macierzy RAID, dysków sieciowych i trybu tylko do odczytu nie oceniamy. Skutek, czyli brak nagrań, jest wykrywany.
 - Pełny dysk nie jest awarią. Rejestrator nadpisuje najstarsze nagrania.
 
 ## Konto w rejestratorze

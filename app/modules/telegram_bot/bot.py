@@ -84,8 +84,8 @@ def recorder_lines(db, location, now):
         rows = [x for x in recorder_monitor.channels_of(db, recorder) if x.watched]
         states = [recorder_monitor.channel_state(x, recorder, now) for x in rows]
         if rows and "unknown" not in states:
-            working = len(rows) - states.count("stopped")
-            lines.append(f"{name}: nagrywa {working} z {len(rows)} kanałów")
+            lines.append(f"{name}: nagrywa {states.count('recording')} z {len(rows)} kanałów")
+            wrong = wrong or "quiet" in states
         elif not problems:
             lines.append(f"{name}: nie podaje pełnych danych o nagrywaniu")
         else:

@@ -94,7 +94,13 @@ def playback_due(db, recorder, now):
             return now - timedelta(days=3650)
         return row.playback_at + (PLAYBACK_AGAIN if row.playback_failures else PLAYBACK_EVERY)
 
-    due = [row for row in channels_of(db, recorder) if row.watched and due_at(row) <= now]
+    reported = (recorder.last_inspection or {}).get("channels") or []
+    present = {item["id"] for item in reported}
+    due = [
+        row
+        for row in channels_of(db, recorder)
+        if row.watched and row.channel in present and due_at(row) <= now
+    ]
     return min(due, key=lambda row: (due_at(row), row.channel)).channel if due else None
 
 
@@ -121,12 +127,14 @@ def record(db, recorder, inspection, now):
     long_silence = stale(recorder, now)
     recorder.last_checked_at = now
     recorder.last_inspection = inspection
-    if state != "online" or long_silence:
-        # After a power cut it needs a moment to record again; the outage has its own alarm.
+    if state != "online":
+        recorder.failed_checks += 1
+    # After a power cut it needs a moment to record again; the outage has its own alarm.
+    # One lost reading is not a power cut: excusing it would hide a channel behind a poor link.
+    if long_silence or (state != "online" and recorder.failed_checks >= 2):
         for row in channels_of(db, recorder):
             row.excused_at = now
     if state != "online":
-        recorder.failed_checks += 1
         return
     recorder.failed_checks = 0
     rows = {row.channel: row for row in channels_of(db, recorder)}
@@ -145,20 +153,28 @@ def record(db, recorder, inspection, now):
                 )
                 db.add(row)
             row.name, row.address = item["name"], item["address"]
-            row.online, row.recording = item["online"], item["recording"]
-            age = item["last_recording_age_s"]
-            if age is not None:
-                at = now - timedelta(seconds=age)
-                row.recorded_at = max(row.recorded_at or at, at)
-            if row.recording:
-                row.recorded_at = now
-            elif row.recording is None and item["searched"]:
+            row.online = item["online"]
+            age, status = item["last_recording_age_s"], item["recording"]
+            if item["searched"]:
+                # The list of recordings is the proof. A status alone may say "recording"
+                # while nothing reaches the disk.
                 gap = GAP[recorder.recording_mode].total_seconds()
-                row.recording = age is not None and age <= gap
+                row.recording = age is not None and (status is True or age <= gap)
+                if age is not None:
+                    at = now - timedelta(seconds=age)
+                    row.recorded_at = max(row.recorded_at or at, at)
+            elif status is False and recorder.recording_mode == "motion":
+                row.recording = None  # Waiting for motion looks the same as a fault.
+            else:
+                row.recording = status
+                if status:
+                    row.recorded_at = now
         present = {item["id"] for item in reported}
         for number, row in rows.items():
             if number not in present:  # Its camera was removed from the recorder.
                 row.online, row.recording = False, False
+                row.playback_at = row.playback_state = row.oldest_day = row.missing_days = None
+                row.playback_failures = 0
         link_cameras(db, recorder, list(rows.values()))
     else:
         for row in rows.values():
@@ -172,6 +188,8 @@ def record(db, recorder, inspection, now):
             row.playback_failures, recorder.playback_ok_at = 0, now
         elif played["outcome"] == "failed":
             row.playback_failures += 1
+        # Without a new answer the old one would pretend that the archive keeps growing.
+        row.oldest_day = row.missing_days = None
     days = inspection.get("coverage")
     if days and (row := rows.get(days["channel"])):
         oldest = days["oldest_day"]
@@ -183,7 +201,8 @@ def record(db, recorder, inspection, now):
         recorder.disks_seen = sorted({*present_disks(disks), *(recorder.disks_seen or [])})
     watched = [row for row in rows.values() if row.watched]
     complete = (
-        disks is not None
+        # An account without the right to see disks must not hide a later loss of the channels.
+        (disks is not None or not recorder.disks_seen)
         and reported is not None
         and (not watched or any(row.recording is not None for row in watched))
     )
@@ -193,13 +212,17 @@ def record(db, recorder, inspection, now):
         recorder.data_failures += 1
 
 
+def camera_off(db, row):
+    """The camera has its own alarm."""
+    camera = db.get(Device, row.device_id) if row.device_id else None
+    return bool(camera and camera.is_active and camera.status.value in {"offline", "stream_error"})
+
+
 def excuse(db, recorder, rows, now):
     """A camera that is off, or planned service, explains the gap: its time does not count."""
     service = in_maintenance(db, recorder.location_id, now)
     for row in rows:
-        camera = db.get(Device, row.device_id) if row.device_id else None
-        off = camera and camera.is_active and camera.status.value in {"offline", "stream_error"}
-        if service or off:
+        if service or camera_off(db, row):
             row.excused_at = now
 
 
@@ -226,24 +249,28 @@ def assess(db, recorder, now):
     """
     state = device_state(recorder.last_inspection)
     offline, refused = ("recorder_offline", None), ("recorder_auth", None)
+    blind = ("recorder_no_data", None)
     if state == "unreachable":
         address = f"Adres {recorder.ip_address} nie odpowiada"
-        return {offline: address, refused: False} if recorder.failed_checks >= 2 else {}
+        return (
+            {offline: address, refused: False, blind: False} if recorder.failed_checks >= 2 else {}
+        )
     if state == "auth_error":
         text = "Sprawdź konto i hasło rejestratora"
-        return {refused: text, offline: None} if recorder.failed_checks >= 2 else {}
+        return {refused: text, offline: None, blind: False} if recorder.failed_checks >= 2 else {}
     if state != "online":
-        blind = ("recorder_no_data", None)
         return {blind: "Rejestrator odpowiada niezrozumiale"} if recorder.failed_checks >= 3 else {}
     found = {offline: None, refused: None}
     inspection = recorder.last_inspection or {}
-    if recorder.data_failures == 0:
-        found["recorder_no_data", None] = None
-    elif recorder.data_ok_at and recorder.data_failures >= 3:
-        found["recorder_no_data", None] = "Rejestrator przestał podawać stan nagrywania lub dysków"
+    lost = recorder.data_ok_at and recorder.data_failures >= 3
+    found[blind] = "Rejestrator przestał podawać stan nagrywania lub dysków" if lost else None
 
     zone = ZoneInfo(db.get(Location, recorder.location_id).timezone_name)
     rows = [row for row in channels_of(db, recorder) if row.watched]
+    reported = inspection.get("channels")
+    present = {item["id"] for item in reported or []}
+    if reported is None:  # The list was not read this time.
+        present = {row.channel for row in rows}
 
     def gather(cause, verdicts, summary):
         """One alarm per channel, or one for the whole recorder when many fail together."""
@@ -254,18 +281,16 @@ def assess(db, recorder, now):
             found[cause, row.channel] = False if many else bad.get(row.channel)
         if many:
             found[cause, None] = f"{summary}: {len(bad)} z {len(rows)}"
-        elif bad:
-            found[cause, None] = False
-        elif known and len(known) == len(rows):
-            found[cause, None] = None
+        # With so few left unknown, what remains is told channel by channel.
+        elif known and len(bad) + len(rows) - len(known) <= MANY:
+            found[cause, None] = False if bad else None
 
     def recording(row):
         current = channel_state(row, recorder, now)
         if current == "unknown":
             return None
         if current != "stopped":
-            fresh = row.recorded_at and now - row.recorded_at <= GAP[recorder.recording_mode]
-            return False if fresh else None
+            return False if current == "recording" or camera_off(db, row) else None
         last = (
             f"ostatnie nagranie {row.recorded_at.astimezone(zone):%d.%m.%Y %H:%M}"
             if row.recorded_at
@@ -275,7 +300,7 @@ def assess(db, recorder, now):
         return f"{label(db, row)}: {last}{lost}"
 
     def playback(row):
-        if row.playback_state == "ok":
+        if row.playback_state == "ok" or row.channel not in present:
             return False
         # Never played anything yet: perhaps this model needs another method, so no alarm.
         if row.playback_failures >= 2 and recorder.playback_ok_at:
@@ -301,15 +326,15 @@ def assess(db, recorder, now):
     else:
         today = now.astimezone(zone).date()
         days = {row: (today - row.oldest_day).days for row in rows if row.oldest_day}
-        short = [row for row in days if days[row] < recorder.min_days]
+        # The oldest day is overwritten daily, so one day less is not a fault yet.
+        short = [row for row in days if days[row] < recorder.min_days - 1]
         if short:
             worst = min(short, key=days.get)
             found["retention_short", None] = (
                 f"{label(db, worst)}: {days[worst]} z {recorder.min_days} dni"
                 + (f" (kanałów poniżej: {len(short)})" if len(short) > 1 else "")
             )
-        # The oldest day is overwritten daily; exactly at the limit nothing changes.
-        elif days and min(days.values()) > recorder.min_days:
+        elif days and min(days.values()) >= recorder.min_days:
             found["retention_short", None] = None
     return found
 
@@ -337,13 +362,19 @@ def disk_text(recorder, disks, other_storage):
 
 def check_every(recorder):
     """A refused password is not tried every five minutes: recorders lock such accounts."""
-    refused = device_state(recorder.last_inspection) == "auth_error"
-    return timedelta(hours=1) if refused and recorder.failed_checks >= 2 else MONITOR_INTERVAL
+    checks = (recorder.last_inspection or {}).get("checks", [])
+    refused = recorder.failed_checks >= 2 and device_state(recorder.last_inspection) == "auth_error"
+    # The same account may pass ONVIF and still be refused by the maker's own interface.
+    partly = recorder.data_failures >= 2 and any(x.get("http_status") == 401 for x in checks)
+    return timedelta(hours=1) if refused or partly else MONITOR_INTERVAL
 
 
-def stale(recorder, now):
-    limit = STALE_AFTER + check_every(recorder)
-    return bool(recorder.last_checked_at and now - recorder.last_checked_at > limit)
+def stale(recorder, now, *, since=None):
+    """No reading for too long; `since` is when the probe was last able to start working."""
+    if not recorder.last_checked_at:
+        return False
+    last = max(recorder.last_checked_at, since or recorder.last_checked_at)
+    return now - last > STALE_AFTER + check_every(recorder)
 
 
 def forget(db, recorder):

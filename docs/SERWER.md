@@ -152,6 +152,8 @@ przestawienie `current` i restart.
 Powrót z 1.4.0 do 1.3.0: starsza wersja nie odczyta listy awarii, jeśli jest na niej alarm rejestratora. Zatrzymaj
 usługi i **po zgodzie właściciela** wykonaj z katalogu 1.4.0 `scripts.migrate downgrade 0013`. To usuwa alarmy
 rejestratorów z historii i ustawienia kanałów. Bez takich alarmów wystarczy przełączyć `current`.
+Sondy z agentem 1.2.0 cofnij wtedy do 1.1.0, bo centrala 1.3.0 odrzuca ich odczyty rejestratora. Przy wgrywaniu kolejność
+jest odwrotna: najpierw centrala, potem sondy.
 
 Powrót z 1.3.0 do 1.2.0 nie wymaga zmian w bazie. Starsza wersja nie zna jednak ustawień z panelu, więc bot i poczta
 zamilkną, dopóki ich dane nie trafią do `/etc/cctv-notifications.env`. Push działa dalej.

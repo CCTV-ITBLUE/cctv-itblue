@@ -7,13 +7,14 @@ import hashlib
 import json
 import threading
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -137,7 +138,21 @@ class RecorderCoverage(ApiModel):
     missing_days: int = Field(ge=0, le=10000)
 
 
+def printable(value):
+    """Names typed into a recorder may hold characters that the database refuses."""
+    if isinstance(value, str):
+        return "".join(" " if unicodedata.category(x) in {"Cc", "Cs"} else x for x in value)
+    if isinstance(value, dict):
+        return {key: printable(item) for key, item in value.items()}
+    return [printable(item) for item in value] if isinstance(value, list) else value
+
+
 class RecorderInspection(ApiModel):
+    @model_validator(mode="before")
+    @classmethod
+    def clean(cls, value):
+        return printable(value)
+
     checks: list[RecorderCheck] = Field(max_length=24)
     recordings: list[RecorderRecording] = Field(max_length=8)
     manufacturer: str = Field(default="", max_length=120)

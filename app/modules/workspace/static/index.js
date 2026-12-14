@@ -664,7 +664,7 @@ function recordingAnswer(recorder){
     if(!watched.length)return ['unknown',recorder.channels.length?'Żaden kanał nie jest pilnowany':'Brak danych o kanałach'];
     if(having('stopped').length)return ['bad','Nie nagrywa: '+channelNames(having('stopped'))];
     if(having('unknown').length)return ['unknown',`Brak danych dla ${having('unknown').length} z ${plural(watched.length,'kanału','kanałów','kanałów')}`];
-    if(having('quiet').length&&recorder.recording_mode!=='motion')return ['warn','Krótka przerwa: '+channelNames(having('quiet'))];
+    if(having('quiet').length)return ['warn','Brak świeżego nagrania: '+channelNames(having('quiet'))];
     return ['ok',recorder.recording_mode==='motion'?`Nagrywa na ruch: ${plural(watched.length,'kanał','kanały','kanałów')}`:`Nagrywa ${watched.length} z ${plural(watched.length,'kanału','kanałów','kanałów')}`];
 }
 function diskAnswer(recorder){
@@ -675,13 +675,16 @@ function diskAnswer(recorder){
     const present=recorder.disks.filter(d=>d.status_code!==0);
     if(!present.length)return ['unknown','Zapis poza lokalnymi dyskami'];
     if(present.some(d=>d.status_code==null))return ['unknown','Rejestrator nie podał stanu dysku'];
+    // 3 = normal, 4 = asleep; only these two are known to be healthy.
+    const unsure=present.find(d=>![3,4].includes(d.status_code));
+    if(unsure)return ['unknown',`Dysk ${unsure.id} w nieustalonym stanie (kod ${unsure.status_code})`];
     const states=[...new Set(present.map(d=>d.smart_status||'brak danych'))].join(', ');
     return ['ok',`${plural(present.length,'dysk sprawny','dyski sprawne','dysków sprawnych')} · SMART: ${states}`];
 }
 function playbackAnswer(recorder){
     const failed=problemTexts(recorder,'playback_failed');
     if(failed)return ['bad',failed];
-    const watched=recorder.channels.filter(x=>x.state!=='unwatched'),tested=watched.filter(x=>x.playback_at);
+    const watched=recorder.channels.filter(x=>x.state!=='unwatched'),tested=watched.filter(x=>x.playback_at&&Date.now()-Date.parse(x.playback_at)<86400000);
     const bad=tested.filter(x=>x.playback_state==='failed');
     if(bad.length)return ['warn','Nie udało się odtworzyć: '+channelNames(bad)];
     const good=tested.filter(x=>x.playback_state==='ok');
@@ -732,14 +735,13 @@ function recorderCard(recorder){
         ${button('Edytuj','edit-recorder',recorder.id,'quiet')}
         ${button('Usuń rejestrator','remove-recorder',recorder.id,'quiet')}</div></article>`;
 }
-const channelStates={recording:['online','Nagrywa'],quiet:['unknown','Przerwa'],stopped:['offline','Nie nagrywa'],
+const channelStates={recording:['online','Nagrywa'],quiet:['auth_error','Brak świeżego nagrania'],stopped:['offline','Nie nagrywa'],
     unknown:['unknown','Brak danych'],unwatched:['unknown','Nie pilnujemy']};
 const playbackStates={ok:'udana',failed:'nieudana',unavailable:'niedostępna',no_recording:'brak nagrania do próby'};
 function showChannels(recorder){
     modal('Kanały · '+recorder.name,`<div class="card-list">${recorder.channels.map(channel=>{
         const camera=channelCamera(channel);
-        const quiet=channel.state==='quiet'&&recorder.recording_mode==='motion'?['online','Czeka na ruch']:channelStates[channel.state];
-        return `<article class="row-card"><div><h3>${esc(channelName(channel))} ${badge(...quiet)}</h3>
+        return `<article class="row-card"><div><h3>${esc(channelName(channel))} ${badge(...channelStates[channel.state])}</h3>
             <p>Kanał ${esc(channel.channel)}${channel.name?' „'+esc(channel.name)+'”':''} · ${camera?'kamera '+esc(camera.name):'bez powiązanej kamery'}${channel.online===false?' · <span class="red">rejestrator nie widzi kamery</span>':''}</p>
             <p>Ostatnie nagranie: ${channel.recorded_at?esc(fmt(channel.recorded_at)):'nie znaleziono'}${channel.oldest_day?' · sięga '+plural(daysBack(channel.oldest_day),'dzień','dni','dni')+' wstecz'+(channel.missing_days?', bez '+plural(channel.missing_days,'dnia','dni','dni'):''):''}</p>
             <p>Próba odtworzenia: ${channel.playback_at?esc(playbackStates[channel.playback_state]||channel.playback_state)+', '+esc(agoText(channel.playback_at)):'jeszcze nie było'}</p></div>
@@ -766,7 +768,7 @@ function recordingLine(device){
     for(const recorder of state.recorders){
         const channel=recorder.channels.find(x=>x.device_id===device.id);
         if(!channel)continue;
-        const [color,text]={recording:['green','tak'],quiet:recorder.recording_mode==='motion'?['green','czeka na ruch']:['yellow','krótka przerwa'],
+        const [color,text]={recording:['green','tak'],quiet:['yellow','brak świeżego nagrania'],
             stopped:['red',channel.recorded_at?'nie, od '+fmt(channel.recorded_at):'nie'],unknown:['blue','brak danych'],unwatched:['blue','nie pilnujemy']}[channel.state];
         return `<p>Nagrywanie: <span class="${color}">${esc(text)}</span> · ${esc(recorder.name)}</p>`;
     }

@@ -13,6 +13,8 @@ import httpx
 from agent.diagnostics import frame, tcp
 
 BODY_LIMIT = 512 * 1024
+ANSWER_S = 10  # one answer, also when it comes byte by byte
+COVERAGE_S = 30
 BUDGET_S = 60  # for the recordings of all channels together
 PAGE = 100  # a recorder may cut its answer here
 CLIP_S = 30
@@ -38,6 +40,7 @@ class Lapi:
         """Data of one resource. After a refused login nothing more is asked."""
         if self.rejected:
             raise LapiError("onvif_auth")
+        until = time.monotonic() + ANSWER_S
         url = urlunsplit((self.origin.scheme, self.origin.netloc, "/LAPI/V1.0/" + path, query, ""))
         status = None
         try:
@@ -49,7 +52,7 @@ class Lapi:
                 response.raise_for_status()
                 body = bytearray()
                 for chunk in response.iter_bytes():
-                    if len(body) + len(chunk) > BODY_LIMIT:
+                    if time.monotonic() > until or len(body) + len(chunk) > BODY_LIMIT:
                         raise LapiError("onvif_response", status)
                     body.extend(chunk)
             envelope = json.loads(body)["Response"]
@@ -123,10 +126,13 @@ def segments(lapi, channel, begin, end):
     raise LapiError("onvif_response", 200)  # Unusually many: better "unknown" than an old answer.
 
 
-def coverage(lapi, channel, today):
+def coverage(lapi, channel, today, stopping=lambda: False):
     """The oldest day with recordings and the number of empty days after it."""
     days, year, month = {}, today.year, today.month
+    until = time.monotonic() + COVERAGE_S
     for back in range(MONTHS_BACK):
+        if stopping() or time.monotonic() > until:
+            raise LapiError("onvif_timeout")  # Half of the calendar would be a false answer.
         data = lapi.get(
             f"Channels/{channel}/Media/Video/Streams/Records/DailyDistribution",
             f"Year={year}&Month={month}",
@@ -185,6 +191,8 @@ def replay_stream(task, url):
         parsed = urlsplit(url)
         if parsed.scheme != "rtsp" or not parsed.hostname or not parsed.path.startswith("/"):
             raise ValueError("Invalid playback URL")
+        if "/replay/" not in parsed.path.lower() + "/":
+            raise ValueError("A live picture would prove nothing about recordings")
         port = parsed.port or 554
     except ValueError as exc:
         raise LapiError("onvif_response", 200) from exc
@@ -224,7 +232,8 @@ def read_recordings(lapi, task, report, stopping=lambda: False):
 
     window, tested = task.get("window_s", 7200), task.get("playback_channel")
     deadline, failure, clips = time.monotonic() + BUDGET_S, None, None
-    for channel in channels:
+    # The channel to be played goes first, so a slow recorder cannot put its test off forever.
+    for channel in sorted(channels, key=lambda row: row["id"] != tested):
         if stopping() or time.monotonic() > deadline:
             break
         now = time.time() + skew
@@ -243,7 +252,10 @@ def read_recordings(lapi, task, report, stopping=lambda: False):
         entry["http_status"] = failure.status
     report["checks"].append(entry)
 
-    if clips is None or stopping():
+    if tested is None or stopping():
+        return
+    if clips is None:
+        report["playback"] = {"channel": tested, "outcome": "unavailable"}
         return
     outcome = step(
         "BCS: próba odtworzenia", lambda: play(lapi, task, tested, clips, time.time() + skew)
@@ -252,7 +264,7 @@ def read_recordings(lapi, task, report, stopping=lambda: False):
     if task.get("today") and not stopping():
         days = step(
             "BCS: dni z nagraniami",
-            lambda: coverage(lapi, tested, date.fromisoformat(task["today"])),
+            lambda: coverage(lapi, tested, date.fromisoformat(task["today"]), stopping),
         )
         if days is not None:
             report["coverage"] = {"channel": tested, **days}

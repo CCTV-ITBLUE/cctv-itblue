@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.kernel import recorder_monitor
 from app.kernel.events import publish
@@ -14,6 +14,7 @@ from app.kernel.models import (
     MaintenanceWindow,
     Organization,
     Probe,
+    ProbeOutage,
     Recorder,
     utc_now,
 )
@@ -36,6 +37,7 @@ CAUSES = {
 # Nothing stops working at once, so one reminder a day is enough and it never becomes urgent.
 SLOW = recorder_monitor.WARNINGS
 SLOW_REMINDER_S = 86400
+STARTED_AT = utc_now()
 
 
 def alarm_timing(db, location_id, cfg):
@@ -286,12 +288,20 @@ def sweep_recorders(db, by_location, now):
                 close(db, incident, now, "disabled")
             continue
         probe = by_location.get(recorder.location_id)
+        # A probe that has just come back, like a server that has just started, needs time
+        # for the first reading.
+        back = STARTED_AT
+        if probe:
+            ended = db.scalar(
+                select(func.max(ProbeOutage.ended_at)).where(ProbeOutage.probe_id == probe.id)
+            )
+            back = max(x for x in (back, probe.activated_at, ended) if x)
         if (
             probe
             and probe.status == "online"
             and probe.activated_at
             and not probe.draining_at
-            and recorder_monitor.stale(recorder, now)
+            and recorder_monitor.stale(recorder, now, since=back)
         ):
             text = "Sonda nie przekazuje odczytów z rejestratora"
             judge_recorder(db, recorder, now, {("recorder_no_data", None): text})

@@ -4,7 +4,7 @@ import uuid
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import Field, SecretStr, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -236,7 +236,7 @@ def publish_observed(db, recorder):
 @router.put("/{recorder_id}/channels/{channel}")
 def edit_channel(
     recorder_id: uuid.UUID,
-    channel: int,
+    channel: Annotated[int, Path(ge=0, le=2**31 - 1)],
     body: ChannelInput,
     operator: Annotated[Operator, Depends(require_operator)],
     db: Annotated[Session, Depends(get_db)],

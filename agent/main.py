@@ -420,7 +420,7 @@ class Probe:
 
     def recorder_loop(self):
         while not self.closing():
-            task = None
+            task, pause = None, 60
             try:
                 task = self.request("GET", "recorders/next")["recorder"]
                 if task:
@@ -431,12 +431,13 @@ class Probe:
                         f"recorders/{task['id']}/status",
                         json={"config_version": task["config_version"], "inspection": inspection},
                     )
+                    pause = 5  # Each recorder is due every five minutes.
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code != 404:
                     log.warning("Odczyt stanu NVR odłożony (HTTP %s).", exc.response.status_code)
             except Exception as exc:
                 log.warning("Odczyt stanu NVR odłożony (%s).", type(exc).__name__)
-            self.stop.wait(5 if task else 60)  # Each recorder is due every five minutes.
+            self.stop.wait(pause)  # A refused result is not repeated at once.
 
     def preview_once(self):
         test = self.request(
