@@ -411,7 +411,7 @@ def checks(snap, host, now):
             "Kamery",
             "warn",
             f"bez aktualnego testu: {late} z {len(cameras)}",
-            "Testy kamer stoją. Uruchom sondę ponownie, jeśli to nie minie.",
+            "Zwykle mija po kilku minutach. Jeśli nie, uruchom sondę ponownie.",
         )
     else:
         waiting, service = states.count("untested"), states.count("service")
@@ -422,6 +422,8 @@ def checks(snap, host, now):
         level = "ok" if working == len(cameras) else "dim"
         add("Kamery", level, f"działa {working} z {len(cameras)}{more}{often}")
     recorders = snap.get("recorders") or []
+    if not recorders and not snap.get("recorders_told", True):
+        add("Rejestratory", "dim", "lista z centrali jeszcze nieznana")
     if recorders:
         wrong = [r for r in recorders if recorder_problem(r)]
         unsure = [str(r.get("name")) for r in recorders if recorder_level(r) == "dim"]
@@ -479,6 +481,8 @@ def device_check(add, host):
     if host.get("undervoltage"):
         value.append("za słabe zasilanie")
         level, hint = "bad", "Użyj oryginalnego zasilacza Raspberry Pi."
+    if not value:
+        level = "dim"
     add("Urządzenie", level, ", ".join(value) or "brak odczytu", hint)
 
 
@@ -531,11 +535,14 @@ def camera_lines(snap, now, limit=None):
             (f"{camera.get('profile', '')}:{camera.get('port')}", "dim"),
         ]
         hint = camera_hint(last, camera.get("port"))
+        late = camera_state(camera, now) == "late"
+        if late:
+            cells[2] = ("Brak testu", "warn")
         # Cameras that need attention come first; the order is otherwise the central's.
         group = [table(CAMERA_HEAD, [cells], CAMERA_WIDTH)[1]]
         if hint:
             group.append(row(("    > " + hint, "warn")))
-        lines.append((hint is None, group))
+        lines.append((hint is None and not late, group))
     lines.sort(key=lambda item: item[0])
     out = table(CAMERA_HEAD, [], CAMERA_WIDTH)
     shown = 0
@@ -558,12 +565,9 @@ def camera_state(camera, now):
         return "untested"
     tested = parse(last.get("tested_at"))
     allowed = 3 * (camera.get("interval_s") or 300) + 60
-    if not tested or (now - tested).total_seconds() > allowed:
+    if not tested or not -120 <= (now - tested).total_seconds() <= allowed:
         return "late"
     return "ok" if last["outcome"] == "online" else "service"
-
-
-STATE_LEVELS = {"ok": "ok", "bad": "bad", "late": "warn"}
 
 
 def recorder_level(recorder):
@@ -645,14 +649,14 @@ def recorder_lines(recorders, now):
     return lines
 
 
-def places_of(snap):
+def places_of(snap, now):
     """(fine, name, cameras, recorders) of every location; those with a fault come first."""
     cameras, recorders = snap.get("cameras") or [], snap.get("recorders") or []
     out = []
     for name in {item.get("location") or "" for item in [*cameras, *recorders]}:
         mine = [c for c in cameras if (c.get("location") or "") == name]
         theirs = [r for r in recorders if (r.get("location") or "") == name]
-        fine = all(camera_hint(c.get("last") or {}) is None for c in mine) and not any(
+        fine = all(camera_state(c, now) not in {"bad", "late"} for c in mine) and not any(
             recorder_problem(r) for r in theirs
         )
         out.append((fine, name, mine, theirs))
@@ -668,7 +672,7 @@ def place_title(name, cameras, now):
 def all_places(snap, now):
     """The whole list with every stage of every test, for the view opened with a key."""
     out = []
-    for _fine, name, cameras, recorders in places_of(snap):
+    for _fine, name, cameras, recorders in places_of(snap, now):
         out.append(place_title(name, cameras, now))
         out += recorder_lines(recorders, now) if recorders else []
         out += camera_lines({"cameras": cameras}, now) if cameras else []
@@ -713,7 +717,7 @@ def recorder_row(recorder, now, width):
     elif reached:
         facts += [("nagrywanie nieznane", "dim")]
     elif not problem:
-        facts += [("brak odczytu, sprawdź konto rejestratora w panelu", "dim")]
+        facts += [("czeka na odczyt", "dim")]
     if reached and recorder.get("disk"):
         level = {True: "ok", False: "bad"}.get(recorder.get("disk_ok"), "dim")
         facts += [(f"dysk {recorder['disk']}", level)]
@@ -737,7 +741,7 @@ def place_lines(snap, now, width):
     out = []
     columns = 2 if width >= 130 else 1
     cell = width // columns
-    for _fine, name, cameras, recorders in places_of(snap):
+    for _fine, name, cameras, recorders in places_of(snap, now):
         out.append(("head", place_title(name, cameras, now)))
         for recorder in sorted(recorders, key=lambda r: recorder_problem(r) is None):
             out.append(("row", recorder_row(recorder, now, width)))
@@ -1066,6 +1070,8 @@ def main_view(snap, host, now, width, room):
     left = room - len(lines)
     # Devices must not disappear under a long list of other matters.
     allowed = max(3, left - min(len(places), max(3, left // 2)))
+    if len(trouble) > allowed and not trouble[-1]:
+        trouble = trouble[:-1]
     if len(trouble) > allowed:
         rest = sum(line[0][0] == " ● " for line in trouble[allowed - 1 :] if line)
         trouble = [*trouble[: allowed - 1], row((f"   i {rest} innych spraw", "warn"))]

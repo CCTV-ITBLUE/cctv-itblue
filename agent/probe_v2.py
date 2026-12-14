@@ -523,7 +523,9 @@ class CertificateProbe(Probe):
         tasks = [task | {"assignment_id": assignment} for task in data["devices"]]
         with self.lock:
             if assignment != self.assignment:
-                self.recorder_views = {}  # they belong to the previous place
+                with self.views_lock:  # they belong to the previous place
+                    self.recorder_views, self.known_recorders = {}, {}
+                    self.recorders_told = False
             self.assignment = assignment
             self.assignment_state = state
             self.task_ttl = ttl
@@ -602,6 +604,7 @@ class CertificateProbe(Probe):
             },
             "cameras": cameras,
             "recorders": self.screen_recorders() if state == "active" else [],
+            "recorders_told": self.recorders_told or state != "active",
             "quick_interval_s": self.quick_interval_s,
             "usage_today": {
                 row["category"]: row["sent"] + row["received"]

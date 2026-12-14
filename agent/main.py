@@ -131,6 +131,7 @@ class Probe:
         self.recorder_lock = threading.Lock()
         self.assignment = None
         self.views_lock = threading.Lock()
+        self.recorders_told = False  # until the central answers, none is not the same as no
         self.known_recorders = {}  # as the central last told; empty with a central before 1.6.0
         self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
@@ -445,6 +446,7 @@ class Probe:
 
     def keep_recorders(self, known):
         """Forget what the operator removed. A central before 1.6.0 does not say; age decides."""
+        self.recorders_told = True
         if known is None:
             return
         told = {

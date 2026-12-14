@@ -264,6 +264,7 @@ def test_snapshot_lists_chosen_fields_and_never_secrets():
         batches=[],
         quick_interval_s=10,
         screen_recorders=list,
+        recorders_told=True,
         state=SimpleNamespace(
             count=lambda: 0,
             rejected_count=lambda: 0,
@@ -464,6 +465,17 @@ def test_never_green_while_something_is_unknown():
         title, got, found = state(cameras=[cameras[0], cameras[1] | {"last": last}])
         assert got == style and title != "WSZYSTKO DZIAŁA"
         assert "działa 2" not in str(found)
+    assert state(recorders=[], recorders_told=False)[1] == "info"
+    assert "Brak testu" in text(
+        well(cameras=[cameras[0] | {"last": {"tested_at": at(-86400), "outcome": "online"}}]),
+        "cameras",
+        width=140,
+    )
+    offline = {"tested_at": at(-30), "outcome": "offline"}
+    for height in range(8, 46):
+        for width in (80, 160):
+            broken = well(cameras=[c | {"last": offline} for c in cameras * 2])
+            assert "i 0 innych" not in text(broken, height=height, width=width)
     assert state(central={"last_ok_at": at(-7200), "failures": 0})[1] == "warn"
     assert state(central={"last_ok_at": None, "failures": 0})[1] == "info"
 

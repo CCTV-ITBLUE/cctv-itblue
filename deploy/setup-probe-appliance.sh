@@ -113,7 +113,6 @@ ADDED=(quiet splash plymouth.ignore-serial-consoles logo.nologo vt.global_cursor
 MARK='# IT-BLUE CCTV: bez tęczowego obrazu przed ekranem startowym'
 
 boot() {
-  check_access
   compgen -G '/usr/lib/*/plymouth/script.so' >/dev/null || die "brak modułu script w plymouth"
   save
   install -d -m 755 "$THEME"
@@ -199,7 +198,7 @@ case "$MODE" in
     say "Razem z zależnościami do usunięcia: ${#removed[@]}"
     printf '  %s\n' "${removed[@]}"
     ;;
-  --boot) boot ;;
+  --boot) check_access; boot ;;
   --undo-boot) undo_boot ;;
   --remove-desktop) remove_desktop ;;
   *) die "nieznana opcja $MODE" ;;
