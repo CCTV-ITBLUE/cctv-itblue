@@ -1,5 +1,9 @@
 # Zmiany
 
+## Sonda 1.5.1
+
+- Pierwsza wersja wgrana z panelu (próba aktualizacji zdalnej). Program bez zmian względem 1.5.0; w paczce jest też plik strażnika sieci, którego program nie używa.
+
 ## Sonda: strażnik sieci (`deploy/install-probe-netwatch.sh`)
 
 - Osobna usługa root `cctv-probe-netwatch`. Działa, gdy sonda od 3 minut nie ma kontaktu z centralą i nie odpowiada jej własny router, czyli zawiodło łącze samej sondy.
