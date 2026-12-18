@@ -214,7 +214,7 @@ Od wersji 1.5.0 program sondy aktualizuje się z panelu: menu sondy, „Aktualiz
 Monitoring przerywa się na około minutę.
 
 1. Przy wdrożeniu centrali root podpisuje paczkę programu sondy:
-   `scripts/agent_package.py build --key /etc/cctv-itblue/agent-signing.key --source <wydanie> --output /var/lib/cctv-itblue/agent-packages`.
+   `scripts/agent_package.py build --key /etc/itblue/agent-signing.key --source <wydanie> --output /var/lib/cctv-itblue/agent-packages`.
    Klucz tworzy raz `scripts/agent_package.py keygen`. Czyta go tylko root.
 2. Panel tworzy polecenie `ota_update` z opisem paczki i podpisem. Polecenie wygasa po 15 minutach.
 3. Sonda sprawdza podpis, pobiera paczkę i zostawia ją w `/var/lib/cctv-probe-v2/update`.

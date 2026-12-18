@@ -9,6 +9,7 @@ After=cctv-probe-v2.service
 Type=oneshot
 ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -I /usr/local/lib/itblue-probe-update/probe_update.py
 TimeoutStartSec=900
+TimeoutStopSec=300
 UMask=0022
 PrivateTmp=true
 PrivateDevices=true

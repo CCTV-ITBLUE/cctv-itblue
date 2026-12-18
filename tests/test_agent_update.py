@@ -263,3 +263,13 @@ def test_unreadable_marker_goes_back_to_the_older_release(site):
     assert update.recover(site.base, results, lambda: restarts.append(1), None) is None
     assert (site.base / "current").resolve() == site.old and restarts == [1]
     assert not (results / "pending.json").exists()
+
+
+@LINUX
+def test_unreadable_marker_before_the_switch_changes_nothing(site):
+    release(site.base / "releases" / "agent-9.0.0", "9.0.0")  # unpacked, never switched to
+    results = site.tmp / "results"
+    results.mkdir()
+    (results / "pending.json").write_bytes(b"")
+    assert update.recover(site.base, results, lambda: None, None) is None
+    assert (site.base / "current").resolve() == site.old

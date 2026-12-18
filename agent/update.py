@@ -157,7 +157,11 @@ def open_spool(spool, owner=PROBE_USER):
     if owner is not None:
         import pwd
 
-        if os.fstat(fd).st_uid != pwd.getpwnam(owner).pw_uid:
+        try:
+            uid = pwd.getpwnam(owner).pw_uid
+        except KeyError:
+            uid = None
+        if os.fstat(fd).st_uid != uid:
             os.close(fd)
             raise Rejected("update_package")
     return fd
@@ -324,17 +328,18 @@ def recover(base, results, restart, healthy):
         command_id, version = pending["command_id"], pending["version"]
         release, previous = Path(pending["release"]), Path(pending["previous"])
     except (OSError, ValueError, KeyError, TypeError):
-        # Unreadable: go back to the newest release older than the running one.
-        running = version_key(installed_version(current))
-        older = [
+        # Unreadable: if the newest release runs, the switch happened, so go back to the
+        # newest older one (also an on-site release such as agent.XXXXXXXX). Otherwise the
+        # switch never happened and there is nothing to undo.
+        releases = [
             path
             for path in (base / "releases").iterdir()
-            if RELEASE_NAME.fullmatch(path.name)
-            and not path.name.startswith(".")
-            and path.is_dir()
-            and version_key(installed_version(path)) < running
+            if not path.name.startswith(".") and path.is_dir() and not path.is_symlink()
         ]
-        if older:
+        running = version_key(installed_version(current))
+        newest = max((version_key(installed_version(p)) for p in releases), default=running)
+        older = [p for p in releases if version_key(installed_version(p)) < running]
+        if running >= newest and older:
             go_back(base, max(older, key=lambda p: version_key(installed_version(p))), restart)
         marker.unlink(missing_ok=True)
         sync()
