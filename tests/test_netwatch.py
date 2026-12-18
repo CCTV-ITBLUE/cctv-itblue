@@ -20,6 +20,8 @@ class Site:
         self.routed = ("wlan0", "192.168.1.1")
         self.actions = []
         self.up = uptime
+        self.updating = False
+        self.ticks = 0.0
         self.watch = self.make(tmp_path)
 
     def make(self, tmp_path):
@@ -27,6 +29,7 @@ class Site:
             state=tmp_path / "state.json",
             report=tmp_path / "report.json",
             status=lambda: {
+                "phase": "working",
                 "written_at": self.written.isoformat(),
                 "central": {"last_ok_at": self.contact and self.contact.isoformat()},
             },
@@ -35,10 +38,13 @@ class Site:
             act=lambda step, interface: self.actions.append((step, interface)),
             uptime=lambda: self.up,
             clock=lambda: self.now,
+            monotonic=lambda: self.ticks,
+            busy=lambda: self.updating,
         )
 
     def wait(self, seconds, program_runs=True):
         self.now += timedelta(seconds=seconds)
+        self.ticks += seconds
         self.up += seconds
         if program_runs:
             self.written = self.now
@@ -48,6 +54,8 @@ class Site:
 
 
 def lose_link(site, minutes):
+    if not site.watch.state["answered"]:
+        site.wait(30)  # the router answered at least once while all worked
     site.router, site.routed = False, None
     return [site.wait(30) for _ in range(minutes * 2)]
 
@@ -83,6 +91,11 @@ def test_link_back_after_reconnect_starts_over(tmp_path):
     site.router, site.routed = True, ("wlan0", "192.168.1.1")
     assert site.wait(30) == "ok"
     lose_link(site, 6)
+    assert [a[0] for a in site.actions] == ["reconnect"]  # not twice within 10 minutes
+    site.router, site.routed = True, ("wlan0", "192.168.1.1")
+    for _ in range(10):
+        site.wait(30)
+    lose_link(site, 6)
     assert [a[0] for a in site.actions] == ["reconnect", "reconnect"]
 
 
@@ -112,3 +125,64 @@ def test_report_for_the_screen(tmp_path):
     site.watch.publish(site.wait(30))
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["phase"] == "ok" and report["actions"] == 0
+
+
+def test_router_that_never_answered_is_not_blamed(tmp_path):
+    site = Site(tmp_path)
+    site.router = False  # blocks ping from the start
+    site.central = False
+    phases = [site.wait(30) for _ in range(40)]
+    assert phases[-1] == "router_unknown" and site.actions == []
+
+
+def test_probe_not_connected_yet_is_not_a_lost_link(tmp_path):
+    site = Site(tmp_path)
+    site.wait(30)
+    site.contact = None
+    site.router, site.routed = False, None
+    phases = [site.wait(30) for _ in range(40)]
+    assert phases[-1] == "unknown" and site.actions == []
+
+
+def test_nothing_is_restarted_while_the_probe_updates(tmp_path):
+    site = Site(tmp_path)
+    site.wait(30)
+    site.updating = True
+    assert lose_link(site, 16)[-1] == "update_running" and site.actions == []
+
+
+def test_a_flapping_link_restarts_the_network_rarely(tmp_path):
+    site = Site(tmp_path)
+    site.wait(30)
+    for _ in range(3):
+        lose_link(site, 10)
+        site.router, site.routed = True, ("wlan0", "192.168.1.1")
+        site.wait(30)
+    assert [a[0] for a in site.actions].count("restart_network") == 1
+
+
+def test_clock_jump_does_not_hurry_the_steps(tmp_path):
+    site = Site(tmp_path)
+    site.wait(30)
+    lose_link(site, 6)
+    site.now += timedelta(hours=3)  # NTP catches up; the monotonic clock does not jump
+    lose_link(site, 1)
+    assert [a[0] for a in site.actions] == ["reconnect"]
+
+
+def test_tunnels_and_routes_without_router_are_not_the_own_link(monkeypatch):
+    routes = [
+        {"dst": "default", "dev": "wg0"},
+        {"dst": "default", "dev": "docker0", "gateway": "172.17.0.1"},
+        {"dst": "default", "dev": "eth0", "gateway": "192.168.1.1"},
+    ]
+    done = type("Done", (), {"returncode": 0, "stdout": json.dumps(routes)})
+    monkeypatch.setattr(netwatch, "run", lambda *a, **k: done)
+    assert netwatch.default_route() == ("eth0", "192.168.1.1")
+
+
+def test_damaged_state_file_starts_clean(tmp_path):
+    (tmp_path / "state.json").write_text("[1, 2]", encoding="utf-8")
+    assert Site(tmp_path).watch.state["actions"] == 0
+    (tmp_path / "state.json").write_text('{"actions": "x"}', encoding="utf-8")
+    assert Site(tmp_path).watch.state["actions"] == 0

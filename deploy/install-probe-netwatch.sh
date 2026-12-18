@@ -27,7 +27,9 @@ install -m 644 -o root -g root "$source_dir/../agent/netwatch.py" "$lib/netwatch
 import importlib.util as u
 s = u.spec_from_file_location('netwatch', '$lib/netwatch.py')
 m = u.module_from_spec(s); s.loader.exec_module(m)
-print('trasa domyślna:', m.default_route())"
+r = m.default_route()
+print('trasa domyślna:', r)
+print('router odpowiada:' if m.router_answers(r) else 'UWAGA: router nie odpowiada na ping; strażnik zadziała dopiero, gdy odpowie choć raz.')"
 install -m 644 -o root -g root "$source_dir/cctv-probe-netwatch.service" "$unit"
 systemctl daemon-reload
 systemctl enable --now cctv-probe-netwatch.service

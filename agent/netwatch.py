@@ -33,6 +33,11 @@ STEPS = ((120, "reconnect"), (360, "restart_network"), (720, "reboot"))
 REBOOT_EVERY_S = 6 * 3600
 REBOOT_AFTER_BOOT_S = 20 * 60
 INTERFACE = re.compile(r"[A-Za-z0-9_.:-]{1,15}")
+# Tunnels and containers are never the probe's own link to its router.
+NOT_OWN_LINK = ("wg", "docker", "br-", "veth", "tun", "lo")
+# A step again within one loss only after this gap (a flapping link restarts nothing often).
+STEP_GAP_S = {"reconnect": 10 * 60, "restart_network": 30 * 60}
+UPDATE_UNIT = "cctv-probe-update.service"
 
 
 def run(*command, timeout=60):
@@ -72,23 +77,43 @@ def age(value, now):
 
 
 def default_route():
-    """(interface, gateway) of the default IPv4 route, or None when there is none."""
+    """(interface, gateway) of the probe's own default IPv4 route, or None."""
     done = run("ip", "-j", "-4", "route", "show", "default", timeout=10)
     try:
         routes = json.loads(done.stdout) if done and done.returncode == 0 else []
     except ValueError:
         routes = []
-    for route in routes:
+    for route in routes if isinstance(routes, list) else []:
         device, gateway = route.get("dev"), route.get("gateway")
-        if isinstance(device, str) and INTERFACE.fullmatch(device):
-            return device, gateway if isinstance(gateway, str) else None
+        if (
+            isinstance(device, str)
+            and INTERFACE.fullmatch(device)
+            and not device.startswith(NOT_OWN_LINK)
+            and isinstance(gateway, str)
+        ):
+            return device, gateway
     return None
 
 
 def router_answers(route):
-    if not route or not route[1]:
+    """The router answers ping, or the kernel saw it recently (routers may block ping)."""
+    if not route:
         return False
     done = run("ping", "-n", "-q", "-c", "3", "-W", "2", "-I", route[0], route[1], timeout=20)
+    if done and done.returncode == 0:
+        return True
+    neigh = run("ip", "-j", "neigh", "show", route[1], "dev", route[0], timeout=10)
+    try:
+        entries = json.loads(neigh.stdout) if neigh and neigh.returncode == 0 else []
+    except ValueError:
+        entries = []
+    return any(
+        "REACHABLE" in (entry.get("state") or []) for entry in entries if isinstance(entry, dict)
+    )
+
+
+def updating():
+    done = run("systemctl", "is-active", "--quiet", UPDATE_UNIT, timeout=10)
     return bool(done and done.returncode == 0)
 
 
@@ -110,11 +135,15 @@ class Watch:
         act=None,
         uptime=uptime_s,
         clock=lambda: datetime.now(UTC),
+        monotonic=time.monotonic,
+        busy=updating,
     ):
         self.state_path, self.report_path = Path(state), Path(report)
         self.status, self.route, self.router = status, route, router
         self.act = act or self.perform
-        self.uptime, self.clock = uptime, clock
+        self.uptime, self.clock, self.monotonic, self.busy = uptime, clock, monotonic, busy
+        self.lost_at = None  # monotonic: clock jumps do not hurry the steps
+        self.last_step = {}
         self.state = self.load()
 
     def load(self):
@@ -122,20 +151,40 @@ class Watch:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
+        if not isinstance(data, dict):
+            data = {}
+        try:
+            actions = int(data.get("actions") or 0)
+        except (TypeError, ValueError):
+            actions = 0
+        gateways = data.get("answered")
         return {
-            "interface": data.get("interface"),
-            "last_reboot": data.get("last_reboot"),
+            "interface": data.get("interface") if isinstance(data.get("interface"), str) else None,
+            "answered": [g for g in gateways if isinstance(g, str)][-8:]
+            if isinstance(gateways, list)
+            else [],
+            "last_reboot": data.get("last_reboot")
+            if isinstance(data.get("last_reboot"), str)
+            else None,
             "lost_since": None,
             "done": [],
-            "last_action": data.get("last_action"),
-            "actions": int(data.get("actions") or 0),
+            "last_action": data.get("last_action")
+            if isinstance(data.get("last_action"), dict)
+            else None,
+            "actions": actions,
         }
 
     def save(self):
-        keep = {k: self.state[k] for k in ("interface", "last_reboot", "last_action", "actions")}
+        keep = {
+            k: self.state[k]
+            for k in ("interface", "answered", "last_reboot", "last_action", "actions")
+        }
         self.state_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         temporary = self.state_path.with_name(".state.tmp")
-        temporary.write_text(json.dumps(keep), encoding="utf-8")
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(keep))
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(temporary, self.state_path)
 
     def publish(self, phase):
@@ -156,7 +205,18 @@ class Watch:
             pass
 
     def healthy(self):
-        self.state["lost_since"], self.state["done"] = None, []
+        self.state["lost_since"], self.state["done"], self.lost_at = None, [], None
+
+    def remember(self, route):
+        """The link works: note the interface and that this router answers."""
+        changed = False
+        if route and route[0] != self.state["interface"]:
+            self.state["interface"], changed = route[0], True
+        if route and route[1] not in self.state["answered"]:
+            self.state["answered"] = [*self.state["answered"], route[1]][-8:]
+            changed = True
+        if changed:
+            self.save()
 
     def once(self):
         """One look; returns the phase for the log and the report."""
@@ -168,55 +228,73 @@ class Watch:
             return "no_program"
         central = snapshot.get("central") if isinstance(snapshot.get("central"), dict) else {}
         contact = age(central.get("last_ok_at"), now)
-        if contact is not None and contact <= CENTRAL_STALE_S:
-            route = self.route()
-            if route and route[0] != self.state["interface"]:
-                self.state["interface"] = route[0]
-                self.save()
+        if contact is None or snapshot.get("phase") != "working":
+            self.healthy()
+            return "unknown"  # Not connected yet (start, pairing, refused): not a lost link.
+        route = self.route()
+        if contact <= CENTRAL_STALE_S:
+            fresh = route and (
+                route[0] != self.state["interface"] or route[1] not in self.state["answered"]
+            )
+            if fresh and self.router(route):
+                self.remember(route)
             self.healthy()
             return "ok"
-        route = self.route()
         if self.router(route):
+            self.remember(route)
             self.healthy()
             return "router_ok"  # The link works: the central or the internet is down, not us.
-        lost = self.state["lost_since"]
-        if lost is None:
+        known = route is None or route[1] in self.state["answered"]
+        if route is None and not self.state["answered"]:
+            known = False
+        if not known:
+            self.healthy()
+            return "router_unknown"  # This router never answered: it may just block ping.
+        if self.lost_at is None:
+            self.lost_at = self.monotonic()
             self.state["lost_since"] = now.isoformat(timespec="seconds")
             print("Sonda nie widzi routera ani centrali; strażnik czeka.", flush=True)
             return "lost"
-        lasted = age(lost, now) or 0
+        if self.busy():
+            return "update_running"
+        lasted = self.monotonic() - self.lost_at
         for after, step in STEPS:
-            if lasted >= after and step not in self.state["done"]:
-                self.state["done"].append(step)
-                if step == "reboot" and not self.may_reboot(now):
-                    return "reboot_held"
-                interface = (route[0] if route else None) or self.state["interface"]
-                print(f"Strażnik sieci: {step} ({interface or 'brak interfejsu'}).", flush=True)
-                self.state["last_action"] = {"step": step, "at": now.isoformat(timespec="seconds")}
-                self.state["actions"] += 1
-                if step == "reboot":
-                    self.state["last_reboot"] = now.isoformat(timespec="seconds")
+            if lasted < after or step in self.state["done"]:
+                continue
+            self.state["done"].append(step)
+            gap = STEP_GAP_S.get(step)
+            previous = self.last_step.get(step)
+            if gap and previous is not None and self.monotonic() - previous < gap:
+                return f"{step}_held"
+            if step == "reboot" and not self.may_reboot(now):
+                return "reboot_held"
+            interface = (route[0] if route else None) or self.state["interface"]
+            print(f"Strażnik sieci: {step} ({interface or 'brak interfejsu'}).", flush=True)
+            self.last_step[step] = self.monotonic()
+            self.state["last_action"] = {"step": step, "at": now.isoformat(timespec="seconds")}
+            self.state["actions"] += 1
+            if step == "reboot":
+                self.state["last_reboot"] = now.isoformat(timespec="seconds")
+            try:
                 self.save()
-                self.act(step, interface)
-                return step
+            except OSError:
+                pass
+            self.act(step, interface)
+            return step
         return "lost"
 
     def may_reboot(self, now):
         if self.uptime() < REBOOT_AFTER_BOOT_S:
             return False
         last = age(self.state["last_reboot"], now)
-        return last is None or last >= REBOOT_EVERY_S
+        return last is None or abs(last) >= REBOOT_EVERY_S
 
     @staticmethod
     def perform(step, interface):
-        if step == "reconnect":
-            if interface:
-                run("nmcli", "device", "reconnect", interface)
-            else:
-                run("nmcli", "networking", "off")
-                time.sleep(5)
-                run("nmcli", "networking", "on")
-        elif step == "restart_network":
+        run("nmcli", "networking", "on", timeout=30)  # never left off by anyone
+        if step == "reconnect" and interface:
+            run("nmcli", "device", "reconnect", interface, timeout=120)
+        elif step in {"reconnect", "restart_network"}:
             run("systemctl", "restart", "NetworkManager", timeout=120)
         elif step == "reboot":
             run("systemctl", "reboot")
@@ -227,6 +305,7 @@ def main():
         print("Strażnik sieci działa tylko jako root.", file=sys.stderr)
         return 2
     os.umask(0o022)
+    run("nmcli", "networking", "on", timeout=30)
     watch = Watch()
     while True:
         try:

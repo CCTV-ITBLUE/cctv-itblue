@@ -245,5 +245,7 @@ Działa tylko wtedy, gdy sonda od 3 minut nie ma kontaktu z centralą i nie odpo
 - około 15 minut: restart sondy, najwyżej raz na 6 godzin, nigdy w pierwszych 20 minutach po starcie.
 
 Gdy router odpowiada, winna jest centrala albo internet, więc strażnik nic nie robi.
+Nic nie robi też przy routerze, który nigdy nie odpowiedział na ping, przy sondzie jeszcze niepołączonej z centralą i w trakcie aktualizacji sondy.
+Ponowne połączenie najwyżej co 10 minut, restart NetworkManagera najwyżej co 30 minut. Kroki liczy zegarem, którego nie przestawia NTP.
 Nie zmienia sieci Wi-Fi, haseł ani adresów. Kroki zapisuje w dzienniku: `journalctl -u cctv-probe-netwatch`.
 Instalacja: `sudo bash deploy/install-probe-netwatch.sh`, usunięcie: `--remove`.
