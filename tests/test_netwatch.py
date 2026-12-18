@@ -202,3 +202,30 @@ def test_damaged_state_file_starts_clean(tmp_path):
     assert Site(tmp_path).watch.state["actions"] == 0
     (tmp_path / "state.json").write_text('{"actions": "x"}', encoding="utf-8")
     assert Site(tmp_path).watch.state["actions"] == 0
+
+
+def test_failed_reconnect_counts_as_a_network_restart(tmp_path, monkeypatch):
+    calls = []
+
+    def run(*command, timeout=60):
+        calls.append(command[:3])
+        failed = command[:3] == ("nmcli", "device", "connect")
+        return type("Done", (), {"returncode": 4 if failed else 0, "stdout": ""})
+
+    monkeypatch.setattr(netwatch, "run", run)
+    assert netwatch.Watch.perform("reconnect", "wlan0") is True
+    assert ("systemctl", "restart", "NetworkManager") in calls
+    site = Site(tmp_path)
+    site.watch.act = lambda step, interface: site.actions.append(step) or step == "reconnect"
+    lose_link(site, 16)
+    assert site.actions == ["reconnect", "reboot"]  # no second NM restart 4 minutes later
+
+
+def test_router_blocking_ping_found_by_address_check(monkeypatch):
+    def run(*command, timeout=60):
+        reply = '[{"dst": "192.168.1.1", "state": ["REACHABLE"]}]' if command[1] == "-j" else ""
+        return type("Done", (), {"returncode": 1 if command[0] == "ping" else 0, "stdout": reply})
+
+    monkeypatch.setattr(netwatch, "run", run)
+    monkeypatch.setattr(netwatch, "sleep", lambda s: None)
+    assert netwatch.router_answers(("wlan0", "192.168.1.1"))

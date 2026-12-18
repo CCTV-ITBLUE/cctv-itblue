@@ -32,7 +32,7 @@ STATUS_STALE_S = 120  # older: the probe program itself is not running; systemd 
 STEPS = ((120, "reconnect"), (360, "restart_network"), (720, "reboot"))
 REBOOT_EVERY_S = 6 * 3600
 REBOOT_AFTER_BOOT_S = 20 * 60
-INTERFACE = re.compile(r"[A-Za-z0-9_.:-]{1,15}")
+INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,14}")
 # Tunnels and containers are never the probe's own link to its router.
 NOT_OWN_LINK = ("wg", "docker", "br-", "veth", "tun", "lo")
 # A step again within one loss only after this gap (a flapping link restarts nothing often).
@@ -102,14 +102,26 @@ def router_answers(route):
     done = run("ping", "-n", "-q", "-c", "3", "-W", "2", "-I", route[0], route[1], timeout=20)
     if done and done.returncode == 0:
         return True
-    neigh = run("ip", "-j", "neigh", "show", route[1], "dev", route[0], timeout=10)
-    try:
-        entries = json.loads(neigh.stdout) if neigh and neigh.returncode == 0 else []
-    except ValueError:
-        entries = []
-    return any(
-        "REACHABLE" in (entry.get("state") or []) for entry in entries if isinstance(entry, dict)
-    )
+    # A router that blocks ping still answers the kernel's own address checks, which the ping
+    # set off; they confirm it within a few seconds.
+    for wait in (7, 4):
+        sleep(wait)
+        neigh = run("ip", "-j", "neigh", "show", route[1], "dev", route[0], timeout=10)
+        try:
+            entries = json.loads(neigh.stdout) if neigh and neigh.returncode == 0 else []
+        except ValueError:
+            entries = []
+        if any(
+            "REACHABLE" in (entry.get("state") or [])
+            for entry in entries
+            if isinstance(entry, dict)
+        ):
+            return True
+    return False
+
+
+def sleep(seconds):
+    time.sleep(seconds)
 
 
 def updating():
@@ -290,7 +302,8 @@ class Watch:
                 self.save()
             except OSError:
                 pass
-            self.act(step, interface)
+            if self.act(step, interface) is True and step == "reconnect":
+                self.last_step["restart_network"] = self.monotonic()  # fell back to it
             return step
         return "lost"
 
@@ -298,22 +311,28 @@ class Watch:
         if self.uptime() < REBOOT_AFTER_BOOT_S:
             return False
         last = age(self.state["last_reboot"], now)
-        return last is None or abs(last) >= REBOOT_EVERY_S
+        if last is not None and last < 0:  # the clock went back: wait the full time again
+            self.state["last_reboot"] = now.isoformat(timespec="seconds")
+            return False
+        return last is None or last >= REBOOT_EVERY_S
 
     @staticmethod
     def perform(step, interface):
+        """Returns True when NetworkManager was restarted."""
         run("nmcli", "networking", "on", timeout=30)  # never left off by anyone
         if step == "reconnect" and interface:
             done = run("nmcli", "device", "connect", interface, timeout=120)
             if done is not None and done.returncode == 0:
-                return
+                return False
             print(
                 "Strażnik sieci: ponowne połączenie nieudane, restart NetworkManagera.", flush=True
             )
         if step in {"reconnect", "restart_network"}:
             run("systemctl", "restart", "NetworkManager", timeout=120)
-        elif step == "reboot":
+            return True
+        if step == "reboot":
             run("systemctl", "reboot")
+        return False
 
 
 def main():
