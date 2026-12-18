@@ -350,7 +350,7 @@ function probeCard(p){
         ${probeUi.view==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p)}${probeMenu(p,drained)}</div>`:'';
     return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
         <span hidden>${esc([p.lan_ip,...(p.mac_addresses||[])].join(' '))}</span>
-        <p>${esc(probePlaces(p).map(locationName).join(', ')||locationName(p.location_id))}</p><p class="probe-summary">${summary.text}</p></div>
+        <p>${esc(probePlaces(p).map(locationName).join(', ')||locationName(p.location_id))} · wersja ${esc(p.software_version||'—')}</p><p class="probe-summary">${summary.text}</p></div>
         <div class="actions">${main}<button type="button" class="secondary" data-action="probe-open" data-id="${esc(p.id)}" aria-expanded="${opened}">${opened?'Zwiń':'Szczegóły'}</button></div></div>${body}</article>`;
 }
 function probesPage(){

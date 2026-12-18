@@ -836,10 +836,11 @@ BATCH_WIDTH = (11, 7, 36, 9, 9)
 
 def system_line(snap, host, now):
     identity, version = snap.get("identity") or {}, snap.get("agent_version")
+    # The version first: the line is cut to the screen width from the right.
     return (
-        f" IT-BLUE CCTV   {now.astimezone():%d.%m.%Y %H:%M:%S}   {host.get('hostname', '--')}"
-        f"  {identity.get('lan_ip') or 'brak adresu'}  działa od {span(host.get('uptime_s'))}"
-        + (f"   program {version}" if version else "")
+        f" IT-BLUE CCTV {version or '--'}   {now.astimezone():%d.%m.%Y %H:%M:%S}"
+        f"   {host.get('hostname', '--')}  {identity.get('lan_ip') or 'brak adresu'}"
+        f"  działa od {span(host.get('uptime_s'))}"
     )
 
 

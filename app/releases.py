@@ -31,6 +31,7 @@ RELEASES = (
         changes=(
             "Aktualizacja programu sondy z panelu: Sondy, menu sondy, Aktualizacja programu.",
             "Sonda instaluje tylko paczkę z podpisem centrali i sama wraca do starej wersji.",
+            "Wersja programu sondy widoczna na karcie sondy, bez rozwijania szczegółów.",
         ),
     ),
     Release(
