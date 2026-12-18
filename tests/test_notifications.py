@@ -18,7 +18,7 @@ from app.modules.notifications.models import (
 from app.modules.notifications.service import dispatch
 from app.modules.notifications.settings import NotificationSettings
 from app.modules.notifications.transports import DeliveryError, validate_push_endpoint
-from tests.conftest import post, result, send
+from tests.conftest import failure, post, result, send
 
 
 def context(fleet):
@@ -57,7 +57,7 @@ def deliveries(fleet):
 def test_a1_full_context_link_and_recovery(fleet):
     recipient(fleet)
     messages = []
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
     assert len(messages) == 1
     assert all(
@@ -76,7 +76,7 @@ def test_a5_failure_does_not_rollback_other_recipient_or_retry_success(fleet):
     recipient(fleet)
     recipient(fleet, "second@example.test")
     sent = []
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
 
     def sender(cfg, target, message, id):
         if target["address"].startswith("second"):
@@ -103,7 +103,7 @@ def test_a5_failure_does_not_rollback_other_recipient_or_retry_success(fleet):
 def test_a7_maintenance_delays_existing_incident_without_erasing_it(fleet):
     recipient(fleet)
     sent = []
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     with fleet.sessions() as db:
         db.add(
             MaintenanceWindow(
@@ -124,8 +124,11 @@ def test_a7_maintenance_delays_existing_incident_without_erasing_it(fleet):
     assert len(sent) == 1
 
 
-def test_short_outage_one_summary_and_replay_deduplication(fleet):
-    send(fleet, [result(fleet, "offline")])
+def test_unannounced_outage_one_summary_and_replay_deduplication(fleet):
+    send(fleet, failure(fleet))
+    with fleet.sessions() as db:
+        db.scalar(select(Incident)).opened_at = utc_now() - timedelta(minutes=5)
+        db.commit()
     recipient(fleet)
     # Create/replay the same endpoint twice while its original opening is still pending.
     recipient(fleet)
@@ -137,8 +140,22 @@ def test_short_outage_one_summary_and_replay_deduplication(fleet):
     assert len(rows) == 2 and sorted(x.status for x in rows) == ["cancelled", "sent"]
 
 
+def test_short_unannounced_break_stays_in_history_only(fleet):
+    recipient(fleet)
+    send(fleet, failure(fleet))
+    send(fleet, [result(fleet)])
+    messages = []
+    deliver(fleet, lambda cfg, t, m, id: messages.append(m))
+    assert messages == []
+    rows = deliveries(fleet)
+    assert sorted((x.status, x.error_code or "") for x in rows) == [
+        ("cancelled", ""),
+        ("cancelled", "short_break"),
+    ]
+
+
 def test_new_recipient_gets_no_old_outages(fleet):
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     send(fleet, [result(fleet)])
     messages = []
     sender = lambda cfg, t, m, id: messages.append(m)  # noqa: E731
@@ -149,7 +166,7 @@ def test_new_recipient_gets_no_old_outages(fleet):
     deliver(fleet, sender)
     assert messages == []
     # What happens afterwards reaches both.
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     deliver(fleet, sender)
     send(fleet, [result(fleet)])
     deliver(fleet, sender)
@@ -158,7 +175,7 @@ def test_new_recipient_gets_no_old_outages(fleet):
 
 
 def test_new_recipient_gets_one_alarm_without_old_reminders(fleet):
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     messages = []
     sender = lambda cfg, t, m, id: messages.append(m["title"])  # noqa: E731
     deliver(fleet, sender)
@@ -175,7 +192,7 @@ def test_new_recipient_gets_one_alarm_without_old_reminders(fleet):
 
 
 def test_new_recipient_hears_about_the_end_of_a_running_outage(fleet):
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     messages = []
     sender = lambda cfg, t, m, id: messages.append(m["title"])  # noqa: E731
     deliver(fleet, sender)
@@ -189,7 +206,7 @@ def test_new_recipient_hears_about_the_end_of_a_running_outage(fleet):
 def test_cause_change_and_archive_are_not_reported_as_recovery(fleet):
     recipient(fleet)
     messages = []
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
     send(fleet, [result(fleet, "stream_error")])
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
@@ -204,7 +221,7 @@ def test_cause_change_and_archive_are_not_reported_as_recovery(fleet):
 def test_reminders_escalate_and_acknowledgement_stops_them(fleet):
     recipient(fleet)
     messages = []
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
     with fleet.sessions() as db:
         incident = db.scalar(select(Incident))
@@ -261,7 +278,7 @@ def test_push_endpoint_cannot_target_arbitrary_network(url):
 
 def test_expired_lease_can_be_retried_and_old_sent_never_replays(fleet):
     recipient(fleet)
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     deliver(fleet, lambda *args: (_ for _ in ()).throw(DeliveryError("temporary")))
     with fleet.sessions() as db:
         item = db.scalar(select(NotificationDelivery))
@@ -389,7 +406,7 @@ def test_telegram_rate_limit_is_retryable_without_real_request(monkeypatch):
 
 def test_unmute_wakes_deferred_delivery(fleet):
     recipient(fleet)
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     id = fleet.client.get("/api/v1/incidents?state=open").json()[0]["id"]
     fleet.client.post("/api/v1/incidents/" + id + "/mute", json={"minutes": 60})
     sent = []
@@ -398,3 +415,27 @@ def test_unmute_wakes_deferred_delivery(fleet):
     fleet.client.post("/api/v1/incidents/" + id + "/mute", json={"minutes": 0})
     deliver(fleet, lambda *args: sent.append(args))
     assert len(sent) == 1
+
+
+def test_site_alarm_waits_while_the_probe_itself_is_out_of_contact(fleet):
+    from app.kernel.models import Probe
+
+    recipient(fleet)
+    other = post(
+        fleet.client,
+        "/devices",
+        {"location_id": fleet.location, "name": "Rampa", "ip_address": "192.0.2.43"},
+    )["id"]
+    send(fleet, failure(fleet))
+    send(fleet, failure(fleet, device_id=other))
+    with fleet.sessions() as db:
+        probe = db.get(Probe, uuid.UUID(fleet.probe))
+        probe.last_seen_at = utc_now() - timedelta(minutes=10)
+        db.commit()
+    sweep(Context(fleet.settings, fleet.sessions, fleet.app.state.modules, "alarms"))
+    messages = []
+    deliver(fleet, lambda cfg, t, m, id: messages.append(m["short"] + m["body"]))
+    assert messages and all("Utrata kontaktu z sondą" in m for m in messages)
+    with fleet.sessions() as db:
+        site = db.scalar(select(Incident).where(Incident.detail == "cameras_unreachable"))
+        assert site.closed_at is None and site.notification_sent_at is None

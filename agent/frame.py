@@ -43,6 +43,8 @@ def main():
         [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000],
     )
     try:
+        if not cap.isOpened():
+            return 3  # The stream did not open: no RTSP session or no supported track.
         if task.get("live"):
             next_frame = 0.0
             while True:

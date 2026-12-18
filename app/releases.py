@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.6.1",
+        changes=(
+            "Alarm kamery dopiero po dwóch nieudanych testach z rzędu, nie po jednym.",
+            "Gdy sonda traci naraz wszystkie kamery lokalizacji: jeden alarm o sieci sondy.",
+            "Krótka przerwa, o której nie wysłano alarmu, zostaje tylko w historii.",
+            "Stan nieznany po jednym teście czeka na kolejny test. W historii widać powód błędu.",
+        ),
+    ),
+    Release(
         version="1.6.0",
         changes=(
             "Nowy ekran sondy: duże liczby, problemy na górze, nazwy kamer zamiast samych adresów.",

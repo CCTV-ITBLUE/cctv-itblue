@@ -14,7 +14,7 @@ from app.kernel.models import Device, Location, Probe, Recorder, utc_now
 from app.kernel.recorders import recorder_status
 from app.kernel.services import served_locations, serves
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import acknowledge, mute, snapshot
+from app.modules.alarms.service import SITE_DETAIL, acknowledge, mute, snapshot
 from app.modules.notifications.channels import effective
 from app.modules.notifications.transports import alarm_buttons
 from app.modules.telegram_bot.client import TelegramError, call
@@ -70,6 +70,7 @@ def concerns(db, target, incident):
     return bool(
         probe
         and not incident.device_id
+        and incident.detail != SITE_DETAIL  # one location's cameras, not the whole probe
         and probe.location_id == incident.location_id
         and any(in_scope(target, x.id) for x in served_locations(db, probe))
     )

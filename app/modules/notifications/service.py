@@ -9,7 +9,12 @@ from sqlalchemy import select
 from app.kernel.events import publish
 from app.kernel.models import Operator, Probe, utc_now
 from app.modules.alarms.models import Incident
-from app.modules.alarms.service import maintenance_until, probe_explains, snapshot
+from app.modules.alarms.service import (
+    SITE_DETAIL,
+    maintenance_until,
+    probe_explains,
+    snapshot,
+)
 from app.modules.notifications.channels import effective
 from app.modules.notifications.crypto import decrypt, encrypt
 from app.modules.notifications.models import (
@@ -19,6 +24,9 @@ from app.modules.notifications.models import (
     NotificationTarget,
 )
 from app.modules.notifications.transports import CHANNELS, DeliveryError
+
+# A recovery whose alarm was never sent is not reported when the break was this short.
+SHORT_BREAK_S = 180
 
 
 def queue_event(db, event, context):
@@ -303,7 +311,7 @@ def deliver_one(context, delivery_id, sender=None):
             # A site connection alarm carries current loss of visibility instead of a camera storm.
             probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
             if (
-                incident.device_id
+                (incident.device_id or incident.detail == SITE_DETAIL)
                 and kind in {"opened", "reminder"}
                 and probe
                 and probe.status in {"offline", "conflict"}
@@ -331,6 +339,12 @@ def deliver_one(context, delivery_id, sender=None):
                     else None
                 )
                 if not delivered:
+                    lasted = (incident.closed_at or now) - incident.opened_at
+                    if lasted.total_seconds() < SHORT_BREAK_S:
+                        # Nobody was told about it, so a short break stays in the history only.
+                        item.status, item.error_code = "cancelled", "short_break"
+                        db.commit()
+                        return
                     kind = "summary"
         if (now - event.created_at).total_seconds() > 7 * 86400 and not (
             incident and not incident.closed_at

@@ -189,7 +189,7 @@ def test_blocked_icmp_uses_configured_tcp_port_and_can_be_online(task, monkeypat
     monkeypatch.setattr(diagnostics, "ping", lambda *_: (False, None))
     monkeypatch.setattr(diagnostics, "tcp", lambda host, port: ports.append(port) or True)
     monkeypatch.setattr(diagnostics, "authenticate", lambda *_: True)
-    monkeypatch.setattr(diagnostics, "frame", lambda *_: True)
+    monkeypatch.setattr(diagnostics, "frame", lambda *_, **__: True)
     assert diagnostics.diagnose(task)["outcome"] == "online" and ports == [8554]
 
 
@@ -264,7 +264,7 @@ def test_result_is_transmitted_while_another_camera_is_blocked(tmp_path, task, m
     release = threading.Event()
     second = {**task, "id": str(uuid.uuid4()), "policy_id": str(uuid.uuid4())}
 
-    def diagnose(item):
+    def diagnose(item, **_):
         if item["id"] == second["id"]:
             slow_started.set()
             assert release.wait(3)
@@ -340,7 +340,7 @@ def test_targeted_command_is_durable_and_does_not_retest_other_camera(tmp_path, 
         )
     seen = []
     monkeypatch.setattr(
-        "agent.main.diagnose", lambda item: seen.append(item["id"]) or {"outcome": "online"}
+        "agent.main.diagnose", lambda item, **_: seen.append(item["id"]) or {"outcome": "online"}
     )
     probe.cycle()
     assert seen == [task["id"]]
@@ -357,3 +357,83 @@ def test_quick_confirmation_does_not_retry_auth_error(tmp_path, task, monkeypatc
     assert len(calls) == 1
     probe.client.close()
     probe.state.close()
+
+
+def test_quick_repeat_also_for_unclear_answer(tmp_path, task, monkeypatch):
+    probe = make_probe(tmp_path)
+    calls = []
+    monkeypatch.setattr(probe, "run_test", lambda *args: calls.append(args) or "unknown")
+    monkeypatch.setattr(probe.stop, "wait", lambda _: False)
+    probe.clock_ok = True
+    probe.test_with_confirmation(task, "cycle")
+    assert len(calls) == 2
+    probe.client.close()
+    probe.state.close()
+
+
+def test_scheduled_result_carries_one_short_code(task, monkeypatch):
+    from agent.main import result_fields
+
+    monkeypatch.setattr(diagnostics, "ping", lambda *_: (True, 10))
+    monkeypatch.setattr(diagnostics, "authenticate", lambda *_: True)
+
+    def stuck(task, *, snapshot=False, why=None):
+        why.append("frame_timeout")
+        return False
+
+    monkeypatch.setattr(diagnostics, "frame", stuck)
+    data = result_fields(diagnostics.diagnose(task, explain=True))
+    assert data["outcome"] == "stream_error" and data["detail"] == "frame_timeout"
+    assert result_fields(
+        {
+            "outcome": "unknown",
+            "detail": "onvif_timeout",
+            "onvif_operation": "GetStreamUri",
+            "onvif_http_status": 500,
+            "image": b"x",
+        }
+    ) == {"outcome": "unknown", "detail": "onvif_timeout:GetStreamUri"}
+
+
+def test_frame_failure_codes_never_carry_decoder_text(task, monkeypatch):
+    import subprocess
+
+    def run(*args, **kwargs):
+        raise subprocess.TimeoutExpired("frame", 12)
+
+    monkeypatch.setattr(diagnostics.subprocess, "run", run)
+    why = []
+    assert diagnostics.frame(task, why=why) is False and why == ["frame_timeout"]
+    monkeypatch.setattr(
+        diagnostics.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 3, b"", b"rtsp://secret"),
+    )
+    why = []
+    assert diagnostics.frame(task, why=why) is False and why == ["frame_open"]
+
+
+def test_panel_test_of_a_camera_without_picture_sends_no_frame_code(monkeypatch):
+    import threading
+
+    from agent.main import Probe
+    from app.kernel.camera_preview import PreviewResult
+
+    sent = []
+
+    def request(method, path, **kwargs):
+        if path.endswith("claim"):
+            return {"test": {"id": "x", "task": {}}}
+        sent.append(kwargs["json"])
+        return {}
+
+    monkeypatch.setattr(
+        "agent.main.diagnose",
+        lambda task, **_: {"outcome": "stream_error", "detail": "frame_open", "frame_ok": False},
+    )
+    probe = Probe.__new__(Probe)
+    probe.diagnostic_lock = threading.Lock()
+    probe.request = request
+    assert probe.preview_once()
+    assert sent == [{"outcome": "stream_error"}]
+    PreviewResult(**sent[0])

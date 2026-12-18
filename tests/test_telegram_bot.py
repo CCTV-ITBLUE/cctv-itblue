@@ -18,7 +18,7 @@ from app.modules.notifications.models import (
 from app.modules.notifications.service import dispatch, encrypt
 from app.modules.notifications.settings import NotificationSettings
 from app.modules.telegram_bot import api, bot, client
-from tests.conftest import result, send
+from tests.conftest import failure, result, send
 
 TOKEN = "123:synthetic_token"
 CHAT = 555
@@ -160,7 +160,7 @@ def test_invitation_needs_login_and_token(fleet, telegram):
 
 def test_alarm_buttons_act_and_are_audited(fleet, telegram):
     telegram.say("/start " + invite(fleet))
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     target, message = deliver(fleet)[0]
     assert target["chat_id"] == str(CHAT)
     item = incident(fleet)
@@ -189,7 +189,7 @@ def test_alarm_buttons_act_and_are_audited(fleet, telegram):
 
 def test_strangers_groups_and_other_locations_get_nothing(fleet, telegram):
     telegram.say("/start " + invite(fleet))
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     item = incident(fleet)
     refused = "Nie masz dostępu do tej awarii."
     assert telegram.press(f"ack:{item.id}", chat=777) == refused
@@ -227,7 +227,7 @@ def test_state_and_alarms_show_no_secrets(fleet, telegram):
     send(fleet, [result(fleet)])
     good = telegram.say("/stan")[0]
     assert "Magazyn" in good and "działa 1 z 1" in good
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     bad = telegram.say("/stan")[0]
     assert "działa 0 z 1" in bad and "Brama: nie odpowiada" in bad
     alarm = telegram.say("/alarmy")[0]
@@ -285,7 +285,7 @@ def test_errors_never_carry_the_token(monkeypatch):
 
 
 def test_new_person_gets_lasting_outage(fleet, telegram):
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     telegram.say("/start " + invite(fleet))
     assert len(deliver(fleet)) == 1
     with fleet.sessions() as db:
@@ -303,7 +303,7 @@ def test_system_messages_only_for_chosen_people(fleet, telegram):
 
 def test_blocked_bot_switches_the_person_off_without_alarming_health(fleet, telegram):
     telegram.say("/start " + invite(fleet))
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     ctx = Context(fleet.settings, fleet.sessions, fleet.app.state.modules, "notifications")
     consume(ctx)
 
@@ -333,7 +333,7 @@ def test_chat_left_by_another_operator_can_be_taken_over(fleet, telegram):
 
 def test_mute_never_shortens_and_failure_is_told(fleet, telegram, monkeypatch):
     telegram.say("/start " + invite(fleet))
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     item = incident(fleet)
     fleet.client.post(f"/api/v1/incidents/{item.id}/mute", json={"minutes": 600})
     until = incident(fleet).muted_until

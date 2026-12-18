@@ -1,6 +1,7 @@
 """What a probe may read and write. Authentication belongs to the caller, probe_v2_api."""
 
 import hashlib
+import re
 import uuid
 import zlib
 from datetime import timedelta
@@ -38,6 +39,9 @@ from app.kernel.services import (
     touch_probe,
     update_device_status,
 )
+
+# A test result keeps only a short code such as "frame_timeout" or "onvif_timeout:GetStreamUri".
+DETAIL_CODE = re.compile(r"[a-z][a-z0-9_]{0,39}(:[A-Za-z][A-Za-z0-9]{0,39})?")
 
 # A location taken from a probe: a test started just before still counts.
 LATE_RESULT = timedelta(minutes=10)
@@ -308,7 +312,9 @@ def results(body: TestResultBatchRequest, request: Request, probe, db):
             decisions.append(item)
             continue
         values = result.model_dump(exclude={"detail", "credential_version"})
-        db.add(TestLog(probe_id=probe.id, received_at=now, **values))
+        # Only a short code such as "frame_timeout" is kept, never raw RTSP/FFmpeg text.
+        code = result.detail if result.detail and DETAIL_CODE.fullmatch(result.detail) else None
+        db.add(TestLog(probe_id=probe.id, received_at=now, detail=code, **values))
         if result.scheduled_at:
             db.execute(
                 insert(ScheduledObservation)

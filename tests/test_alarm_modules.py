@@ -1,12 +1,15 @@
 import uuid
 from datetime import timedelta
 
+from sqlalchemy import select
+
 from app.kernel.contracts import Context
 from app.kernel.models import Device, KernelJob, Probe, utc_now
+from app.kernel.models import TestLog as ResultLog
 from app.kernel.runtime import run_cycle
-from app.modules.alarms.models import Incident, IncidentCause
+from app.modules.alarms.models import AlarmState, Incident, IncidentCause
 from app.modules.alarms.service import sweep
-from tests.conftest import post, result, send
+from tests.conftest import failure, post, result, send
 
 
 def ctx(fleet, name="alarms"):
@@ -181,7 +184,7 @@ def test_location_maintenance_covers_cameras_added_after_scheduling(fleet):
     tasks = fleet.client.get("/api/v1/probes/tasks", headers=fleet.headers).json()["devices"]
     assert {item["id"] for item in tasks if item["maintenance"]} == {fleet.device, camera["id"]}
 
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     assert open_items(fleet) == []
     with fleet.sessions() as db:
         assert maintenance_until(db, None, location_id=uuid.UUID(fleet.location)) is not None
@@ -198,7 +201,7 @@ def test_location_maintenance_covers_cameras_added_after_scheduling(fleet):
 
 
 def test_ack_assignment_notes_and_targeted_test(fleet):
-    send(fleet, [result(fleet, "offline")])
+    send(fleet, failure(fleet))
     id = open_items(fleet)[0]["id"]
     assert fleet.client.post(f"/api/v1/incidents/{id}/ack").status_code == 200
     assert (
@@ -243,3 +246,229 @@ def test_optional_telemetry_none_and_actual_health_warnings(fleet):
         sweep(ctx(fleet))
     alarm = next(i for i in open_items(fleet) if i["cause"] == "probe_health")
     assert all(code in alarm["detail"] for code in ["disk_low", "clock_skew", "queue_quarantine"])
+
+
+def camera(fleet, name, ip):
+    return post(
+        fleet.client,
+        "/devices",
+        {"location_id": fleet.location, "name": name, "ip_address": ip},
+    )["id"]
+
+
+def test_one_failed_test_is_no_alarm_until_the_repeat_confirms_it(fleet):
+    send(fleet, [result(fleet, "stream_error")])
+    assert open_items(fleet) == []
+    send(fleet, [result(fleet)])
+    assert open_items(fleet) == []
+
+    first, repeat = failure(fleet, "offline")
+    send(fleet, [first])
+    assert open_items(fleet) == []
+    send(fleet, [repeat])
+    items = open_items(fleet)
+    assert [i["cause"] for i in items] == ["device_offline"]
+    assert items[0]["opened_at"].startswith(first["tested_at"][:19])  # from the first failure
+
+
+def test_failure_without_a_repeat_becomes_an_alarm_after_a_minute(fleet):
+    send(fleet, [result(fleet, "offline")])
+    sweep(ctx(fleet))
+    assert open_items(fleet) == []
+    with fleet.sessions() as db:
+        device = db.get(Device, uuid.UUID(fleet.device))
+        device.last_tested_at = utc_now() - timedelta(seconds=61)
+        db.commit()
+    sweep(ctx(fleet))
+    assert [i["cause"] for i in open_items(fleet)] == ["device_offline"]
+
+
+def test_all_cameras_lost_together_is_one_alarm_of_the_probe_network(fleet):
+    other = camera(fleet, "Rampa", "192.0.2.43")
+    send(fleet, failure(fleet, "offline"))
+    assert [i["cause"] for i in open_items(fleet)] == ["device_offline"]
+    send(fleet, failure(fleet, "offline", device_id=other))
+    items = open_items(fleet)
+    assert len(items) == 1
+    assert items[0]["device_id"] is None and "nie widzi żadnej kamery" in items[0]["description"]
+    assert items[0]["detail"] is None
+    with fleet.sessions() as db:
+        closed = list(db.scalars(select(Incident).where(Incident.device_id.is_not(None))))
+        assert [x.closed_kind for x in closed] == ["changed"]
+    send(fleet, failure(fleet, "offline"))
+    assert len(open_items(fleet)) == 1  # still the same fault, no camera alarms
+    sweep(ctx(fleet))
+    assert len(open_items(fleet)) == 1
+
+    send(fleet, [result(fleet, device_id=other)])
+    assert open_items(fleet) == []
+    with fleet.sessions() as db:
+        assert (
+            db.scalar(select(Incident).where(Incident.detail == "cameras_unreachable")).closed_kind
+            == "recovered"
+        )
+
+
+def test_one_camera_down_among_working_ones_stays_a_camera_alarm(fleet):
+    other = camera(fleet, "Rampa", "192.0.2.43")
+    send(fleet, [result(fleet, device_id=other)])
+    send(fleet, failure(fleet, "offline"))
+    items = open_items(fleet)
+    assert [(i["cause"], i["device_id"]) for i in items] == [("device_offline", fleet.device)]
+
+
+def test_single_unknown_waits_for_the_next_scheduled_test(fleet):
+    send(
+        fleet,
+        [result(fleet, "unknown", tested_at=(utc_now() - timedelta(seconds=150)).isoformat())],
+    )
+    sweep(ctx(fleet))
+    assert open_items(fleet) == []  # 2.5 minutes is less than the threshold plus one interval
+    with fleet.sessions() as db:
+        state = db.get(AlarmState, uuid.UUID(fleet.device))
+        state.unknown_since = utc_now() - timedelta(minutes=8)
+        db.commit()
+    sweep(ctx(fleet))
+    assert [i["cause"] for i in open_items(fleet)] == ["unknown"]
+
+
+def test_result_keeps_only_a_short_failure_code(fleet):
+    send(
+        fleet,
+        [
+            result(fleet, "stream_error", detail="frame_timeout"),
+            result(fleet, "unknown", detail="onvif_timeout:GetStreamUri"),
+            result(fleet, "stream_error", detail="rtsp://user:secret@192.0.2.1/ failed"),
+        ],
+    )
+    with fleet.sessions() as db:
+        details = [x.detail for x in db.scalars(select(ResultLog).order_by(ResultLog.id))]
+    assert details == ["frame_timeout", "onvif_timeout:GetStreamUri", None]
+
+
+def test_site_alarm_ignores_cameras_that_were_failing_before(fleet):
+    dead = camera(fleet, "Stara", "192.0.2.44")
+    third = camera(fleet, "Rampa", "192.0.2.43")
+    long_ago = utc_now() - timedelta(minutes=10)
+    send(fleet, [result(fleet, "offline", device_id=dead, tested_at=long_ago.isoformat())])
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=third))
+    items = [i for i in open_items(fleet) if i["device_id"] != dead]  # it has its own alarms
+    assert [(i["cause"], i["device_id"]) for i in items] == [("device_offline", None)]
+
+
+def test_second_camera_waits_for_the_site_check_instead_of_alarming(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    third = camera(fleet, "Wjazd", "192.0.2.45")
+    send(fleet, [result(fleet, device_id=second), result(fleet, device_id=third)])
+    send(fleet, failure(fleet, "offline"))  # first camera of the cycle: nothing to compare yet
+    send(fleet, failure(fleet, "offline", device_id=second))
+    assert [i["device_id"] for i in open_items(fleet)] == [fleet.device]
+    sweep(ctx(fleet))
+    assert [i["device_id"] for i in open_items(fleet)] == [fleet.device]
+    send(fleet, failure(fleet, "offline", device_id=third))
+    # The first camera's alarm was not sent yet, so it joins the one site alarm.
+    assert [i["device_id"] for i in open_items(fleet)] == [None]
+
+
+def test_answering_camera_lifts_the_wait_and_the_alarm_stands(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    third = camera(fleet, "Wjazd", "192.0.2.45")
+    send(fleet, [result(fleet, device_id=third)])
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=second))
+    assert {i["device_id"] for i in open_items(fleet)} == {fleet.device}
+    send(fleet, [result(fleet, device_id=third)])  # the network works
+    with fleet.sessions() as db:
+        device = db.get(Device, uuid.UUID(second))
+        device.last_tested_at = utc_now() - timedelta(seconds=61)
+        db.commit()
+    sweep(ctx(fleet))
+    assert {i["device_id"] for i in open_items(fleet)} == {fleet.device, second}
+
+
+def test_site_alarm_ends_when_its_cameras_are_switched_off(fleet):
+    other = camera(fleet, "Rampa", "192.0.2.43")
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=other))
+    assert [i["device_id"] for i in open_items(fleet)] == [None]
+    with fleet.sessions() as db:
+        for id in (fleet.device, other):
+            db.get(Device, uuid.UUID(id)).is_active = False
+        db.commit()
+    sweep(ctx(fleet))
+    assert open_items(fleet) == []
+
+
+def test_camera_with_its_own_long_interval_does_not_block_the_site_alarm(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    rare = camera(fleet, "Rzadka", "192.0.2.46")
+    old = (utc_now() - timedelta(minutes=30)).isoformat()
+    send(fleet, [result(fleet, device_id=rare, tested_at=old)])
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=second))
+    items = [i for i in open_items(fleet) if i["device_id"] != rare]
+    assert [(i["cause"], i["device_id"]) for i in items] == [("device_offline", None)]
+
+
+def test_wait_for_the_site_check_counts_from_when_the_camera_began_failing(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    third = camera(fleet, "Wjazd", "192.0.2.45")
+    send(fleet, [result(fleet, device_id=third)])
+    send(fleet, failure(fleet, "offline"))
+    first, repeat = failure(fleet, "offline", device_id=second)
+    send(fleet, [first])
+    with fleet.sessions() as db:
+        db.get(Device, uuid.UUID(second)).status_changed_at = utc_now() - timedelta(minutes=10)
+        db.commit()
+    send(fleet, [repeat])
+    assert {i["device_id"] for i in open_items(fleet)} == {fleet.device, second}
+
+
+def test_quick_check_results_wait_for_the_next_scheduled_tests(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    third = camera(fleet, "Wjazd", "192.0.2.45")
+    earlier = (utc_now() - timedelta(seconds=260)).isoformat()
+    # Quick checks: one result for each camera in one delivery, no repeat.
+    send(
+        fleet,
+        [
+            result(fleet, "offline", device_id=id, tested_at=earlier)
+            for id in (fleet.device, second, third)
+        ],
+    )
+    sweep(ctx(fleet))
+    assert open_items(fleet) == []
+    send(fleet, failure(fleet, "offline"))  # the first scheduled test, minutes later
+    assert [i["device_id"] for i in open_items(fleet)] == [None]
+
+
+def test_two_dead_cameras_next_to_working_ones_are_no_site_alarm(fleet):
+    working = camera(fleet, "Rampa", "192.0.2.43")
+    dead = camera(fleet, "Wjazd", "192.0.2.45")
+    earlier = (utc_now() - timedelta(seconds=260)).isoformat()
+    send(fleet, [result(fleet, device_id=working, tested_at=earlier)])
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=dead))
+    assert [i["device_id"] for i in open_items(fleet)] == [fleet.device]
+
+
+def test_unclear_answer_then_failure_is_confirmed(fleet):
+    send(fleet, [result(fleet, "unknown")])
+    send(fleet, [result(fleet, "offline")])
+    assert [i["cause"] for i in open_items(fleet)] == ["device_offline"]
+
+
+def test_working_camera_tested_rarely_still_counts_as_working(fleet):
+    second = camera(fleet, "Rampa", "192.0.2.43")
+    rare = camera(fleet, "Rzadka", "192.0.2.46")
+    with fleet.sessions() as db:
+        db.get(Device, uuid.UUID(rare)).scan_interval_s = 3600
+        db.commit()
+    old = (utc_now() - timedelta(minutes=20)).isoformat()
+    send(fleet, [result(fleet, device_id=rare, tested_at=old)])
+    send(fleet, failure(fleet, "offline"))
+    send(fleet, failure(fleet, "offline", device_id=second))
+    items = open_items(fleet)
+    assert None not in {i["device_id"] for i in items}
+    assert fleet.device in {i["device_id"] for i in items}

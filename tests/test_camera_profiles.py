@@ -119,7 +119,7 @@ def test_onvif_diagnostic_resolves_media_and_uses_rtsp(monkeypatch):
     monkeypatch.setattr(
         diagnostics,
         "frame",
-        lambda task: diagnostics.rtsp_url(task) == "rtsp://192.0.2.1:8554/live?a=1",
+        lambda task, **_: diagnostics.rtsp_url(task) == "rtsp://192.0.2.1:8554/live?a=1",
     )
     task = {
         "ip_address": "192.0.2.1",
@@ -394,6 +394,9 @@ def test_live_decoder_outputs_successive_jpegs_from_one_capture(monkeypatch):
     frames = iter([np.full((16, 16, 3), level, np.uint8) for level in (40, 180)])
 
     class Capture:
+        def isOpened(self):  # noqa: N802 - OpenCV's name
+            return True
+
         def read(self):
             image = next(frames, None)
             return image is not None, image

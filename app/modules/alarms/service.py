@@ -9,6 +9,7 @@ from app.kernel import recorder_monitor
 from app.kernel.events import publish
 from app.kernel.models import (
     Device,
+    DeviceStatus,
     KernelEvent,
     Location,
     MaintenanceWindow,
@@ -17,6 +18,8 @@ from app.kernel.models import (
     ProbeExtraLocation,
     ProbeOutage,
     Recorder,
+    TestLog,
+    TestOutcome,
     utc_now,
 )
 from app.kernel.services import audit, served_locations, silence_limit
@@ -38,6 +41,18 @@ CAUSES = {
 # Nothing stops working at once, so one reminder a day is enough and it never becomes urgent.
 SLOW = recorder_monitor.WARNINGS
 SLOW_REMINDER_S = 86400
+# A camera failure waits this long for the probe's quick repeat before it becomes an alarm.
+CONFIRM_S = 60
+FAILING = {TestOutcome.OFFLINE, TestOutcome.STREAM_ERROR}
+SKIPPED = {TestOutcome.SKIPPED_MAINTENANCE, TestOutcome.SKIPPED_AUTH_FROZEN}
+ANSWERED = {TestOutcome.ONLINE, TestOutcome.STREAM_ERROR, TestOutcome.AUTH_ERROR}
+# An unclear answer before a failure also confirms it: a hanging camera alternates the two.
+CONFIRMING = FAILING | {TestOutcome.UNKNOWN}
+# Cameras of a location lost within this window are one fault of the probe's local network.
+# It spans a whole test interval, so every camera tested on schedule has a result in it, and
+# grows with the number of cameras, as scheduled tests go one after another with a repeat each.
+SITE_WINDOW_PER_CAMERA_S = 20
+SITE_DETAIL = "cameras_unreachable"
 STARTED_AT = utc_now()
 
 
@@ -97,8 +112,15 @@ def snapshot(db, incident):
         subject = f"Rejestrator {recorder.name}"
         if incident.detail:
             description += ". " + incident.detail
+    site = not device and not recorder and incident.detail == SITE_DETAIL
+    if site:
+        subject = probe.name if probe else "Sonda"
+        description = (
+            "Sonda nie widzi żadnej kamery w lokalizacji, choć łączy się z centralą. "
+            "To zwykle sieć lokalna sondy: Wi-Fi, przełącznik albo zasilanie kamer"
+        )
     places = [location]
-    if probe and not device and not recorder and probe.location_id == location.id:
+    if probe and not device and not recorder and not site and probe.location_id == location.id:
         # A fault of the probe concerns every location that it tests.
         # An old outage does not take the locations added after it.
         since = dict(
@@ -134,7 +156,7 @@ def snapshot(db, incident):
         "opened_at": incident.opened_at.isoformat(),
         "timezone": location.timezone_name,
         "severity": incident.severity,
-        "detail": None if recorder else incident.detail,
+        "detail": None if recorder or site else incident.detail,
         "last_success_at": device.last_success_at.isoformat()
         if device and device.last_success_at
         else None,
@@ -187,9 +209,12 @@ def open_alarm(
     detail=None,
     recorder_id=None,
     channel=None,
+    site=False,
 ):
     selector = (
-        (Incident.recorder_id == recorder_id) & (Incident.channel == channel)
+        site_selector(location_id)
+        if site
+        else (Incident.recorder_id == recorder_id) & (Incident.channel == channel)
         if recorder_id
         else Incident.device_id == device_id
         if device_id
@@ -218,6 +243,121 @@ def open_alarm(
     db.flush()
     publish(db, "alarm.opened.v1", str(incident.id), snapshot(db, incident))
     return incident
+
+
+def site_selector(location_id):
+    """A location that lost all its cameras at once: one alarm instead of one per camera."""
+    return (
+        (Incident.location_id == location_id)
+        & Incident.device_id.is_(None)
+        & Incident.recorder_id.is_(None)
+        & (Incident.detail == SITE_DETAIL)
+    )
+
+
+def site_incident(db, location_id, cause=IncidentCause.DEVICE_OFFLINE):
+    return db.scalar(
+        select(Incident).where(
+            site_selector(location_id), Incident.cause == cause, Incident.closed_at.is_(None)
+        )
+    )
+
+
+def last_result(db, device_id, before, *, inclusive=False):
+    moment = TestLog.tested_at <= before if inclusive else TestLog.tested_at < before
+    return db.scalar(
+        select(TestLog)
+        .where(TestLog.device_id == device_id, moment, TestLog.outcome.not_in(SKIPPED))
+        .order_by(TestLog.tested_at.desc(), TestLog.id.desc())
+        .limit(1)
+    )
+
+
+def site_cameras(db, location_id, at):
+    return [
+        d
+        for d in db.scalars(
+            select(Device).where(
+                Device.location_id == location_id,
+                Device.archived_at.is_(None),
+                Device.is_active.is_(True),
+                Device.auth_suspended_at.is_(None),
+            )
+        )
+        if not maintenance_until(db, d.id, at, location_id=d.location_id)
+    ]
+
+
+def site_window(db, location_id, cameras):
+    interval = db.get(Location, location_id).scan_interval_s
+    return interval + CONFIRM_S + SITE_WINDOW_PER_CAMERA_S * len(cameras)
+
+
+def site_lost_since(db, device, at):
+    """The probe sees no camera of the location: at least two went offline within the window,
+    none answers, and the rest were failing already. Returns when it began."""
+    cameras = site_cameras(db, device.location_id, at)
+    if len(cameras) < 2:
+        return None
+    window = site_window(db, device.location_id, cameras)
+    start, fresh = at, 0
+    for camera in cameras:
+        last = last_result(db, camera.id, at, inclusive=True)
+        if not last:
+            continue  # Never tested yet.
+        age = (at - last.tested_at).total_seconds()
+        if last.outcome == TestOutcome.ONLINE:
+            # A camera tested less often than the location still counts as working until
+            # its own next test is due.
+            own = camera.scan_interval_s or 0
+            if age <= max(window, own + CONFIRM_S + SITE_WINDOW_PER_CAMERA_S * len(cameras)):
+                return None
+            continue
+        if age > window:
+            continue  # Failing for long: says nothing about the network now.
+        if last.outcome == TestOutcome.UNKNOWN:
+            continue  # Unclear: says nothing about the network now.
+        if last.outcome != TestOutcome.OFFLINE:
+            return None  # The camera answered, only its picture or login failed.
+        fresh += 1
+        start = min(start, last.tested_at)
+    return start if fresh >= 2 else None
+
+
+def site_suspect(db, device, start, at):
+    """Another camera here went offline as well and none has answered since: the site check
+    may still gather the whole location, so a camera alarm waits, at most one window."""
+    cameras = site_cameras(db, device.location_id, at)
+    if len(cameras) < 2:
+        return False
+    window = site_window(db, device.location_id, cameras)
+    if (at - start).total_seconds() > window:
+        return False
+    suspect = False
+    for camera in cameras:
+        if camera.id == device.id:
+            continue
+        last = last_result(db, camera.id, at, inclusive=True)
+        if not last:
+            continue
+        if last.tested_at >= start and last.outcome in ANSWERED:
+            return False
+        if last.outcome == TestOutcome.OFFLINE and (at - last.tested_at).total_seconds() <= window:
+            suspect = True
+    return suspect
+
+
+def failure_start(db, device, at, interval, outcome):
+    """A failure counts once the probe saw it twice in a row; returns when it began."""
+    before = last_result(db, device.id, at)
+    if (
+        before
+        and before.outcome in CONFIRMING
+        and (at - before.tested_at).total_seconds() <= 2 * interval + CONFIRM_S
+    ):
+        # A different failure confirms trouble, but this kind of it begins now.
+        return before.tested_at if before.outcome == outcome else at
+    return None
 
 
 def observed(db, event, context):
@@ -255,6 +395,62 @@ def observed(db, event, context):
         "stream_error": IncidentCause.STREAM_ERROR,
         "unknown": IncidentCause.UNKNOWN,
     }.get(outcome)
+    probe_id = uuid.UUID(data["probe_id"])
+    site = site_incident(db, device.location_id)
+    if site and outcome in {"online", "stream_error", "auth_error"} and at >= site.opened_at:
+        close(db, site, at)  # The probe reaches a camera again.
+        site = None
+    if outcome == "offline" and site:
+        site.last_observed_at = max(site.last_observed_at, at)
+        return
+    opened = at
+    standing = outcome in {"offline", "stream_error"} and db.scalar(
+        select(Incident.id).where(
+            Incident.device_id == device.id, Incident.cause == cause, Incident.closed_at.is_(None)
+        )
+    )
+    if outcome in {"offline", "stream_error"} and not standing:
+        location = db.get(Location, device.location_id)
+        interval = device.scan_interval_s or location.scan_interval_s
+        start = failure_start(db, device, at, interval, outcome)
+        if start is None:
+            return  # One failed test: the probe repeats it within seconds.
+        opened = start
+    if outcome == "offline":
+        lost = site_lost_since(db, device, at)
+        if lost:
+            open_alarm(
+                db,
+                device.location_id,
+                cause,
+                lost,
+                probe_id=probe_id,
+                detail=SITE_DETAIL,
+                site=True,
+            )
+            # Camera alarms opened a moment earlier, not announced yet, belong to the same fault.
+            window = site_window(db, device.location_id, site_cameras(db, device.location_id, at))
+            for incident in db.scalars(
+                select(Incident)
+                .join(Device, Device.id == Incident.device_id)
+                .where(
+                    Device.location_id == device.location_id,
+                    Incident.cause == cause,
+                    Incident.closed_at.is_(None),
+                    Incident.opened_at >= lost - timedelta(seconds=window),
+                    Incident.notification_sent_at.is_(None),
+                )
+            ):
+                close(db, incident, max(at, incident.opened_at), "changed")
+            return
+        # The hold counts from when this camera began failing, not from its latest repeat.
+        began = (
+            device.status_changed_at
+            if device.status == DeviceStatus.OFFLINE and device.status_changed_at
+            else opened
+        )
+        if not standing and site_suspect(db, device, min(began, opened), at):
+            return  # Possibly the whole location: the site check decides first.
     for incident in db.scalars(
         select(Incident).where(Incident.device_id == device.id, Incident.closed_at.is_(None))
     ):
@@ -268,7 +464,7 @@ def observed(db, event, context):
         elif cause and incident.cause != cause and outcome != "unknown":
             close(db, incident, at, "changed")
     if cause:
-        open_alarm(db, device.location_id, cause, at, device.id, uuid.UUID(data["probe_id"]))
+        open_alarm(db, device.location_id, cause, opened, device.id, probe_id)
 
 
 def recorder_observed(db, event, context):
@@ -422,6 +618,17 @@ def check_stale_probes(db, timeout_s, now=None):
                 close(db, incident, now)
 
 
+def site_recent(db, location_id, now, interval):
+    """An open site alarm, or one closed within a test interval, explains a camera still offline."""
+    return db.scalar(
+        select(Incident.id).where(
+            site_selector(location_id),
+            (Incident.closed_at.is_(None))
+            | (Incident.closed_at >= now - timedelta(seconds=interval)),
+        )
+    )
+
+
 def sweep(context, now=None):
     now = now or utc_now()
     cfg = context.config()
@@ -538,7 +745,9 @@ def sweep(context, now=None):
                 device.status == "unknown"
                 and state
                 and state.unknown_since
-                and (now - state.unknown_since).total_seconds() >= timing["unknown_after_s"]
+                # One unknown answer waits for the next scheduled test before it becomes an alarm.
+                and (now - state.unknown_since).total_seconds()
+                >= timing["unknown_after_s"] + interval
             ):
                 open_alarm(
                     db,
@@ -548,6 +757,51 @@ def sweep(context, now=None):
                     device.id,
                     probe.id if probe else None,
                 )
+            failing = {
+                "offline": IncidentCause.DEVICE_OFFLINE,
+                "stream_error": IncidentCause.STREAM_ERROR,
+            }.get(device.status.value)
+            if (
+                failing
+                and not db.scalar(
+                    select(Incident.id).where(
+                        Incident.device_id == device.id,
+                        Incident.cause == failing,
+                        Incident.closed_at.is_(None),
+                    )
+                )
+                and device.last_tested_at
+                and (now - device.last_tested_at).total_seconds() >= CONFIRM_S
+                and not site_recent(db, device.location_id, now, interval)
+                and not (
+                    failing == IncidentCause.DEVICE_OFFLINE
+                    and site_suspect(
+                        db, device, device.status_changed_at or device.last_tested_at, now
+                    )
+                )
+            ):
+                # The quick repeat never came: the failure stands on its own.
+                open_alarm(
+                    db,
+                    device.location_id,
+                    failing,
+                    device.status_changed_at or device.last_tested_at,
+                    device.id,
+                    probe.id if probe else None,
+                )
+        for site in db.scalars(
+            select(Incident).where(
+                Incident.detail == SITE_DETAIL,
+                Incident.device_id.is_(None),
+                Incident.recorder_id.is_(None),
+                Incident.closed_at.is_(None),
+            )
+        ):
+            # Cameras switched off, archived or answering again end the site alarm.
+            cameras = site_cameras(db, site.location_id, now)
+            if not any(c.status == DeviceStatus.OFFLINE for c in cameras):
+                answered = any(c.status == DeviceStatus.ONLINE for c in cameras)
+                close(db, site, now, "recovered" if answered else "changed")
         sweep_recorders(db, by_location, now)
         db.flush()
         for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):

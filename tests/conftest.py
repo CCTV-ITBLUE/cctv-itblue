@@ -136,6 +136,15 @@ def result(fleet, outcome="online", **kwargs):
     return values
 
 
+def failure(fleet, outcome="offline", **kwargs):
+    """A failed test and the probe's quick repeat (seconds later on a real probe): an alarm."""
+    first = utc_now()
+    return [
+        result(fleet, outcome, tested_at=first.isoformat(), **kwargs),
+        result(fleet, outcome, tested_at=(first + timedelta(milliseconds=5)).isoformat(), **kwargs),
+    ]
+
+
 def send(fleet, items):
     response = fleet.client.post(
         "/api/v1/probes/results",

@@ -1,5 +1,15 @@
 # Zmiany
 
+## 1.6.1 (agent 1.4.3)
+
+- Alarm „kamera nie odpowiada” i „brak obrazu” po dwóch nieudanych testach z rzędu. Sonda powtarza nieudany test po 3 sekundach, więc prawdziwa awaria i tak trafia do alarmów w kilkanaście sekund. Gdy powtórki brak, alarm otwiera się po minucie.
+- Kamery lokalizacji tracą łączność razem (okno: interwał testów, minuta zapasu i 20 sekund na kamerę), a sonda łączy się z centralą: jeden alarm o sieci lokalnej sondy zamiast osobnego dla każdej kamery. Kamery, które nie działały już wcześniej, nie przeszkadzają. Druga kamera bez łączności czeka z alarmem, aż wyjaśni się, czy to cała lokalizacja, najdłużej jedno okno.
+- Ustawienie lokalizacji „liczba prób stanu nieznanego” zostaw na co najmniej 3: sonda robi teraz dwie próby na test.
+- Wiadomość „krótka przerwa” nie przychodzi, gdy przerwa trwała krócej niż 3 minuty, a o awarii nikogo nie powiadomiono.
+- Pojedynczy stan nieznany czeka na następny test. Sonda powtarza też test o nieznanym wyniku.
+- Wynik testu zapisuje krótki kod powodu, np. `frame_timeout` albo `onvif_timeout:GetStreamUri`. Tylko kody, nigdy tekst z RTSP.
+- Bez migracji. Kolejność: centrala, potem sonda. Powrót do 1.6.0 bez zmian w bazie.
+
 ## Agent 1.4.2
 
 - Komunikaty systemu wypisywane na konsoli przy starcie nie zostają już na ekranie sondy. Duża czcionka wczytuje się także po późniejszym włączeniu monitora. Centrala bez zmian.

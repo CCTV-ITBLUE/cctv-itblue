@@ -210,8 +210,14 @@ def authenticate(task):
         return None
 
 
-def frame(task, *, snapshot=False):
-    """Credentials go through stdin, never argv/environment. Child cannot persist frames."""
+FRAME_FAILURES = {3: "frame_open", 1: "frame_read", 2: "frame_crash"}
+
+
+def frame(task, *, snapshot=False, why=None):
+    """Credentials go through stdin, never argv/environment. Child cannot persist frames.
+
+    `why` gets a short code of a failure; FFmpeg's own messages never leave the child."""
+    why = [] if why is None else why
     try:
         process = subprocess.run(
             [sys.executable, "-m", "agent.frame"],
@@ -222,11 +228,22 @@ def frame(task, *, snapshot=False):
             check=False,
         )
         if process.returncode != 0:
+            why.append(FRAME_FAILURES.get(process.returncode, "frame_crash"))
             return False
         if snapshot:
-            return process.stdout if 0 < len(process.stdout) <= MAX_JPEG_BYTES else False
-        return process.stdout.strip() == b"ok"
-    except (OSError, subprocess.TimeoutExpired):
+            if 0 < len(process.stdout) <= MAX_JPEG_BYTES:
+                return process.stdout
+            why.append("frame_image")
+            return False
+        if process.stdout.strip() == b"ok":
+            return True
+        why.append("frame_read")
+        return False
+    except subprocess.TimeoutExpired:
+        why.append("frame_timeout")
+        return False
+    except OSError:
+        why.append("frame_start")
         return False
 
 
@@ -279,14 +296,17 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
     elif auth is True:
         if connect_only:
             return {**result, "outcome": "online", "stream_task": task}
+        why = []
         if snapshot:
-            jpeg = frame(task, snapshot=True)
+            jpeg = frame(task, snapshot=True, why=why)
             result["frame_ok"] = bool(jpeg)
             if jpeg:
                 result["image"] = jpeg
         else:
-            result["frame_ok"] = frame(task)
+            result["frame_ok"] = frame(task, why=why)
         result["outcome"] = "online" if result["frame_ok"] else "stream_error"
+        if explain and why:
+            result["detail"] = why[0]
     else:
         return unknown("rtsp_response")
     return result

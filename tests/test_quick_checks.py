@@ -37,7 +37,7 @@ def site(tmp_path, monkeypatch):
     probe.tasks = [task()]
     network = SimpleNamespace(ping=True, port=True, outcome="online", tests=0, link=True)
 
-    def diagnose(_task):
+    def diagnose(_task, **_):
         network.tests += 1
         return {"outcome": network.outcome}
 
@@ -149,7 +149,7 @@ def test_many_lost_cameras_neither_stop_the_watching_nor_delay_the_shutdown(site
         looked.append(item["id"])
         return item["id"].startswith("fine")
 
-    def slow(_task):
+    def slow(_task, **_):
         busy.append(1)
         most.append(len(busy))
         time.sleep(0.4)

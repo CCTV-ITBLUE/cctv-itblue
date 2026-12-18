@@ -216,9 +216,10 @@ def test_running_agent_tests_a_camera_within_a_second_of_the_command(site, monke
     tested, previews = [], []
 
     def diagnose(task, **kwargs):
-        (previews if kwargs else tested).append(time.monotonic())
+        preview = kwargs.get("snapshot")
+        (previews if preview else tested).append(time.monotonic())
         result = {"outcome": "online", "auth_ok": True, "frame_ok": True}
-        return result | ({"image": b"\xff\xd8\xff\xd9"} if kwargs else {})
+        return result | ({"image": b"\xff\xd8\xff\xd9"} if preview else {})
 
     monkeypatch.setattr(agent_main, "diagnose", diagnose)
     agent = probe_v2.CertificateProbe(site.cfg, site.identity)

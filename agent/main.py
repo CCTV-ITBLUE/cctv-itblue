@@ -68,6 +68,18 @@ LIVE_STREAMS = 4  # live views at once
 KEEPALIVE = httpx.Limits(max_connections=10, max_keepalive_connections=5, keepalive_expiry=60)
 
 
+RESULT_FIELDS = ("ping_ok", "tcp_rtsp_ok", "auth_ok", "frame_ok", "latency_ms", "outcome")
+
+
+def result_fields(diagnosis):
+    """What a scheduled result carries: the stages and one short failure code."""
+    fields = {key: diagnosis[key] for key in RESULT_FIELDS if key in diagnosis}
+    if diagnosis.get("detail"):
+        operation = diagnosis.get("onvif_operation")
+        fields["detail"] = diagnosis["detail"] + (f":{operation}" if operation else "")
+    return fields
+
+
 def backoff(failures, base=5, cap=60):
     """Growing, randomised delay: many probes must not return in step after an outage."""
     return min(cap, base * 2 ** min(max(failures, 1) - 1, 10)) * random.uniform(0.5, 1)
@@ -557,6 +569,8 @@ class Probe:
             )
         preview_fields = ("outcome", "detail", "onvif_operation", "onvif_http_status")
         feedback = {key: result[key] for key in preview_fields if key in result}
+        if str(feedback.get("detail", "")).startswith("frame_"):
+            del feedback["detail"]  # Codes of scheduled results only; the panel test lists its own.
         if "image" in result:
             feedback["image"] = base64.b64encode(result["image"]).decode("ascii")
         self.request("POST", f"camera-previews/{test['id']}/result", json=feedback)
@@ -670,7 +684,7 @@ class Probe:
                 self.active_tests = 1
             try:
                 with gate or self.diagnostic_lock:
-                    result.update(diagnose(task))
+                    result.update(result_fields(diagnose(task, explain=True)))
             finally:
                 if gate is None:
                     self.active_tests = 0
@@ -689,8 +703,9 @@ class Probe:
         if not self.may_test(task):
             return False
         outcome = self.run_test(task, cycle, scheduled)
-        # One quick observation for network/stream failures, never for rejected credentials.
-        if outcome in {"offline", "stream_error"} and not self.stop.wait(3):
+        # One quick observation for network/stream failures and unclear answers,
+        # never for rejected credentials: the central confirms a failure by this repeat.
+        if outcome in {"offline", "stream_error", "unknown"} and not self.stop.wait(3):
             if self.state.has_capacity() and self.clock_ok and self.may_test(task):
                 self.run_test(task, cycle)
         return outcome

@@ -130,7 +130,7 @@ def test_onboard_probe_and_measure_with_existing_camera_pipeline(station, tmp_pa
     monkeypatch.setattr(probe_v2, "identity", lambda: ("test", ["aa:bb:cc:dd:ee:ff"]))
     diagnostics = []
 
-    def diagnose(task):
+    def diagnose(task, **_):
         diagnostics.append(task["id"])
         return {"outcome": "online", "auth_ok": True, "frame_ok": True}
 
