@@ -8,10 +8,11 @@ from urllib.parse import unquote_to_bytes
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.kernel import camera_preview, probes, recorders
+from app.kernel import agent_packages, camera_preview, probes, recorders
 from app.kernel.database import get_db
 from app.kernel.models import Probe, ProbeInvitation, ProbeStatus, utc_now
 from app.kernel.probe_enrollment import PEM, issue_certificate
@@ -241,3 +242,12 @@ def recorder_status(
     db=Depends(get_db),
 ):
     return recorders.save_recorder_monitor_result(recorder_id, body, probe, db)
+
+
+@router.get("/agent-package/{version}")
+def agent_package(version: str, request: Request, probe=Depends(frame_probe)):
+    """A signed program package; the probe checks the signature itself before using it."""
+    found = agent_packages.package(request.app.state.settings.agent_packages_dir, version)
+    if not found:
+        raise HTTPException(404, "Brak paczki")
+    return FileResponse(found["tar"], media_type="application/x-tar")

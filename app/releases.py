@@ -27,6 +27,13 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.7.0",
+        changes=(
+            "Aktualizacja programu sondy z panelu: Sondy, menu sondy, Aktualizacja programu.",
+            "Sonda instaluje tylko paczkę z podpisem centrali i sama wraca do starej wersji.",
+        ),
+    ),
+    Release(
         version="1.6.1",
         changes=(
             "Alarm kamery dopiero po dwóch nieudanych testach z rzędu, nie po jednym.",

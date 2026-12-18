@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.kernel import probe_usage
 from app.kernel.models import (
     CommandStatus,
+    CommandType,
     Device,
     MaintenanceWindow,
     MonitoringPolicy,
@@ -138,7 +139,10 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
     for item in commands_to_deliver:
         payload = item.payload or {}
         if probe.identity_version == 2:
-            expires_at = item.created_at + timedelta(minutes=5)
+            # An update downloads, installs and restarts the probe: it gets longer.
+            expires_at = item.created_at + timedelta(
+                minutes=15 if item.command == CommandType.OTA_UPDATE else 5
+            )
             if now >= expires_at or payload.get("assignment_id") != str(probe.assignment_id):
                 item.status = CommandStatus.FAILED
                 item.result_detail = "expired" if now >= expires_at else "device_unavailable"
@@ -375,6 +379,17 @@ def ack(id: uuid.UUID, body: CommandAck, probe, db):
             "reboot_disabled",
             "unsupported",
             "reboot_failed",
+            "update_installed",
+            "update_rolled_back",
+            "update_signature",
+            "update_key",
+            "update_package",
+            "update_not_newer",
+            "update_check",
+            "update_unavailable",
+            "update_download",
+            "update_timeout",
+            "update_failed",
         }
         else body.status
     )

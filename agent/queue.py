@@ -217,7 +217,14 @@ class State:
 
     def save_command(self, id, status, detail, boot, payload=None):
         payload = payload or {}
-        if set(payload) - {"device_ids", "assignment_id", "expires_at"}:
+        if set(payload) - {
+            "device_ids",
+            "assignment_id",
+            "expires_at",
+            "version",
+            "manifest",
+            "signature",
+        }:
             raise ValueError("Unexpected command payload")
         with self.transaction() as db:
             db.execute(

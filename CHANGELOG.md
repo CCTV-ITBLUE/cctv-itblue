@@ -1,5 +1,14 @@
 # Zmiany
 
+## 1.7.0 (agent 1.5.0)
+
+- Aktualizacja programu sondy z panelu: menu sondy, „Aktualizacja programu”. Panel pokazuje wersję sondy, dostępną wersję i wynik ostatniej aktualizacji; każde zlecenie trafia do dziennika zmian.
+- Paczkę podpisuje kluczem Ed25519 skrypt `scripts/agent_package.py`, uruchamiany przez roota przy wdrożeniu. Klucz prywatny czyta tylko root; usługi centrali i panel go nie widzą.
+- Sonda pobiera paczkę przez swoje połączenie z certyfikatem i sprawdza podpis. Instaluje ją osobna usługa root (`cctv-probe-update`), która sprawdza podpis ponownie kluczem publicznym, którego program sondy nie może zmienić. Podmienia tylko katalog `agent/`, nigdy systemu, usług ani konfiguracji. Starszej ani tej samej wersji nie zainstaluje.
+- Gdy nowa wersja nie połączy się z centralą w 150 s, usługa wraca do poprzedniej. Wynik (np. „zainstalowano”, „wrócono do poprzedniej”) widać w historii poleceń.
+- Jednorazowo, na miejscu: `sudo bash deploy/install-probe-update.sh update-signing.pub` z sondą w wersji 1.5.0. Agent 1.5.0 zawiera zmiany z 1.4.3.
+- Bez migracji: polecenie `ota_update` było już w bazie. Kolejność: centrala, potem sonda.
+
 ## 1.6.1 (agent 1.4.3)
 
 - Alarm „kamera nie odpowiada” i „brak obrazu” po dwóch nieudanych testach z rzędu. Sonda powtarza nieudany test po 3 sekundach, więc prawdziwa awaria i tak trafia do alarmów w kilkanaście sekund. Gdy powtórki brak, alarm otwiera się po minucie.

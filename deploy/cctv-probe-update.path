@@ -1,0 +1,9 @@
+[Unit]
+Description=IT-BLUE CCTV: paczka aktualizacji programu sondy czeka na instalację
+
+[Path]
+PathExists=/var/lib/cctv-probe-v2/update/request.json
+Unit=cctv-probe-update.service
+
+[Install]
+WantedBy=multi-user.target

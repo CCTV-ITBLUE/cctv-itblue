@@ -207,3 +207,22 @@ przed przełączeniem istniejącej kamery na ONVIF.
 - Prognoza to średnia z ostatnich 14 dni razy 30, a pakiet ma 30% zapasu. Wiarygodna po około 3 dniach.
 - Poza licznikiem: aktualizacje systemu, DNS i czas, SSH, nieudane nawiązania połączenia, inne urządzenia
   za tym samym modemem.
+
+## Aktualizacja z panelu
+
+Od wersji 1.5.0 program sondy aktualizuje się z panelu: menu sondy, „Aktualizacja programu”.
+Monitoring przerywa się na około minutę.
+
+1. Przy wdrożeniu centrali root podpisuje paczkę programu sondy:
+   `scripts/agent_package.py build --key /etc/cctv-itblue/agent-signing.key --source <wydanie> --output /var/lib/cctv-itblue/agent-packages`.
+   Klucz tworzy raz `scripts/agent_package.py keygen`. Czyta go tylko root.
+2. Panel tworzy polecenie `ota_update` z opisem paczki i podpisem. Polecenie wygasa po 15 minutach.
+3. Sonda sprawdza podpis, pobiera paczkę i zostawia ją w `/var/lib/cctv-probe-v2/update`.
+4. Usługa root `cctv-probe-update` sprawdza podpis jeszcze raz kluczem `/etc/cctv-probe-v2/update-signing.pub`.
+   Potem rozpakowuje tylko katalog `agent/` obok obecnego wydania, sprawdza, czy program się uruchamia, przełącza `current` i restartuje sondę.
+5. Gdy nowa wersja nie połączy się z centralą w 150 s, usługa wraca do poprzedniego wydania.
+   Wynik trafia do historii poleceń.
+
+Instalacja usługi jest jednorazowa, na miejscu, z sondą w wersji 1.5.0:
+`sudo bash deploy/install-probe-update.sh update-signing.pub`.
+Nowe biblioteki Pythona i zmiany usług systemu nadal wymagają aktualizacji na miejscu.

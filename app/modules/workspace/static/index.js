@@ -3,7 +3,8 @@ const {$,esc,fmt,pct,badge,button,empty,toast,stat,icon,table,modal,field,select
 let page='dashboard', locationFilter='';
 let state={organizations:[],locations:[],devices:[],recorders:[],probes:[],events:[],dashboard:{}};
 const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','probe.locations':'Zmieniono lokalizacje sondy','recorder.create':'Dodano rejestrator','recorder.update':'Zmieniono rejestrator','recorder.archive':'Usunięto rejestrator','recorder.channel':'Zmieniono kanał rejestratora','recorder.disks':'Przyjęto obecne dyski rejestratora','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
-const commandDetails={test_completed:'Testy zakończone',test_requested:'Testy zlecone',delivery_limit:'Brak potwierdzenia',unsupported:'Nieobsługiwane zadanie'};
+const commandDetails={test_completed:'Testy zakończone',test_requested:'Testy zlecone',delivery_limit:'Brak potwierdzenia',unsupported:'Nieobsługiwane zadanie',expired:'Wygasło',
+    update_installed:'Zainstalowano',update_rolled_back:'Nowa wersja nie połączyła się z centralą, wrócono do poprzedniej',update_signature:'Podpis paczki niepoprawny',update_key:'Brak lub zły klucz podpisu na sondzie',update_package:'Paczka uszkodzona',update_not_newer:'Paczka nie jest nowsza',update_check:'Nowa wersja nie uruchamia się, nic nie zmieniono',update_unavailable:'Na sondzie brak programu instalującego',update_download:'Nie udało się pobrać paczki',update_timeout:'Instalacja nie zgłosiła wyniku',update_failed:'Nieudana'};
 const cameraProfiles = [{id:'rtsp',name:'RTSP (ręcznie)'},{id:'bcs',name:'BCS (RTSP)'},{id:'hikvision',name:'Hikvision (RTSP)'},{id:'onvif',name:'ONVIF'}];
 const previewMessages = {
     online:'Połączenie działa. Sonda odczytała klatkę obrazu.',
@@ -254,6 +255,7 @@ function probeMenu(p,drained){
         !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
         button('Zużycie internetu','probe-usage',p.id),
         button('Historia poleceń','commands',p.id),
+        button('Aktualizacja programu','probe-update',p.id),
         !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',
     ].join('');
     const risky=[
@@ -1530,7 +1532,16 @@ if(name==='add-probe'){
     return $('#probe-search')?.focus();
 }
 if(name==='probe-usage')return showUsage(id);
-if(name==='commands'){const rows=await api(`/probes/${id}/commands`);const c={run_tests:'Testy kamer'};const s={pending:'W kolejce',delivered:'Doręczona',completed:'Wykonana',failed:'Nieudana'};return modal('Zadania sondy',rows.length?table(['Polecenie','Stan','Utworzono','Wynik'],rows.map(r=>[esc(c[r.command]||r.command),esc(s[r.status]||r.status),esc(fmt(r.created_at)),esc(commandDetails[r.result_detail]||r.result_detail||'—')])):empty('Brak zdalnych zadań','Wysłane polecenia pojawią się tutaj.'));
+if(name==='probe-update'){
+    const offer=await api(`/probes/${id}/update`);
+    const s={pending:'czeka na sondę',delivered:'w toku',completed:'zakończona',failed:'nieudana'};
+    const last=offer.last?`<p>Ostatnia aktualizacja do ${esc(offer.last.version||'—')} (${esc(fmt(offer.last.created_at))}): ${esc(s[offer.last.status]||offer.last.status)}${offer.last.result_detail?' · '+esc(commandDetails[offer.last.result_detail]||offer.last.result_detail):''}</p>`:'';
+    const facts=`<div class="facts"><p><span>Wersja sondy</span>${esc(offer.current||'—')}</p><p><span>Dostępna wersja</span>${esc(offer.available||'—')}</p></div>${last}`;
+    if(offer.reason)return modal('Aktualizacja programu sondy',facts+`<p class="note">${esc(offer.message)}.</p><div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button></div>`);
+    return formDialog('Aktualizacja programu sondy',facts+'<p class="note">Sonda pobierze podpisaną paczkę, sprawdzi podpis i uruchomi nową wersję. Monitoring przerwie się na około minutę. Jeśli nowa wersja nie połączy się z centralą, sonda sama wróci do obecnej. Wynik pojawi się w historii poleceń.</p>',
+        async()=>{await api(`/probes/${id}/update`,'POST');await saved('Aktualizacja zlecona');},'Aktualizuj do '+offer.available);
+}
+if(name==='commands'){const rows=await api(`/probes/${id}/commands`);const c={run_tests:'Testy kamer',ota_update:'Aktualizacja programu',reboot:'Restart'};const s={pending:'W kolejce',delivered:'Doręczona',completed:'Wykonana',failed:'Nieudana'};return modal('Zadania sondy',rows.length?table(['Polecenie','Stan','Utworzono','Wynik'],rows.map(r=>[esc(c[r.command]||r.command),esc(s[r.status]||r.status),esc(fmt(r.created_at)),esc(commandDetails[r.result_detail]||r.result_detail||'—')])):empty('Brak zdalnych zadań','Wysłane polecenia pojawią się tutaj.'));
 }
 if(name==='find-probes'){await refresh(true);const n=(state.probeEnrollment?.discovered||[]).length;return toast(n?`Znalezione sondy: ${n}`:'Nie znaleziono nowych sond w sieci.');}
 if(name==='add-found-probe'){

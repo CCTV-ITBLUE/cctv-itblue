@@ -1,11 +1,13 @@
 """Parowanie i uruchamianie sondy certyfikatowej na Raspberry Pi OS."""
 
 import argparse
+import base64
 import configparser
 import getpass
 import hashlib
 import hmac
 import importlib
+import json
 import logging
 import os
 import re
@@ -26,7 +28,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from agent import __version__, usage
+from agent import __version__, update, usage
 from agent import screen as own_screen
 from agent import status as panel_status
 from agent.main import (
@@ -44,6 +46,7 @@ from agent.state_lock import DirectoryLock
 
 PEM = serialization.Encoding.PEM
 SCREEN_EVERY_S = 3
+UPDATE_WAIT_S = 15 * 60  # the root service installs and checks within minutes
 log = logging.getLogger("cctv.probe")
 
 
@@ -275,6 +278,7 @@ class CertificateProbe(Probe):
         self.client_lock = threading.Lock()
         self.next_renewal_check = 0.0
         self.cert_confirmed = False
+        self.update_since = {}
         self.certificate = x509.load_pem_x509_certificate(enrollment.certificate_path.read_bytes())
         cfg = dict(cfg)
         cfg["instance_id"] = str(uuid.UUID(enrollment.instance_path.read_text(encoding="ascii")))
@@ -435,6 +439,7 @@ class CertificateProbe(Probe):
 
     def heartbeat_once(self):
         super().heartbeat_once()
+        self.updates_once()
         if (
             self.certificate.not_valid_after_utc <= utcnow() + timedelta(days=30)
             and time.monotonic() >= self.next_renewal_check
@@ -475,6 +480,9 @@ class CertificateProbe(Probe):
         if self.state.command(command_id):
             return
         payload = item.get("payload", {})
+        if item["command"] == "ota_update":
+            self.update_requested(command_id, payload)
+            return
         assignment = payload.get("assignment_id")
         expires_at = payload.get("expires_at")
         if item["command"] != "run_tests" or not assignment or not expires_at:
@@ -492,6 +500,109 @@ class CertificateProbe(Probe):
                 "device_ids": [str(uuid.UUID(x)) for x in device_ids] if device_ids else None,
             },
         )
+
+    def update_requested(self, command_id, payload):
+        version, manifest, signature = (
+            payload.get("version"),
+            payload.get("manifest"),
+            payload.get("signature"),
+        )
+        if not (
+            isinstance(version, str)
+            and update.VERSION.fullmatch(version)
+            and isinstance(manifest, str)
+            and len(manifest) <= 2 * update.MAX_MANIFEST
+            and isinstance(signature, str)
+            and len(signature) <= 128
+        ):
+            self.state.save_command(command_id, "failed", "unsupported", self.boot)
+            return
+        self.state.save_command(
+            command_id,
+            "update_pending",
+            "update_requested",
+            self.boot,
+            {"version": version, "manifest": manifest, "signature": signature},
+        )
+
+    def updates_once(self):
+        """Hand a requested package to the root service, then report what it did."""
+        for command_id, status, _detail, _boot in self.state.unacknowledged():
+            if status == "update_pending":
+                self.prepare_update(command_id)
+            elif status == "update_waiting":
+                self.finish_update(command_id)
+
+    def prepare_update(self, command_id):
+        payload = self.state.command_payload(command_id)
+        try:
+            if not update.INSTALLER.is_file() or not update.PUBLIC_KEY.is_file():
+                raise update.Rejected("update_unavailable")
+            manifest_bytes = base64.b64decode(payload["manifest"], validate=True)
+            signature = base64.b64decode(payload["signature"], validate=True)
+            manifest = update.read_manifest(
+                manifest_bytes, signature, update.PUBLIC_KEY.read_bytes()
+            )
+            if manifest["version"] != payload["version"]:
+                raise update.Rejected("update_package")
+            if update.version_key(manifest["version"]) <= update.version_key(__version__):
+                raise update.Rejected("update_not_newer")
+            data = self.download_package(manifest)
+            update.check_package(manifest, data)
+            spool = update.SPOOL
+            spool.mkdir(mode=0o700, exist_ok=True)
+            for name, content in (
+                ("package.tar", data),
+                ("manifest.json", manifest_bytes),
+                ("manifest.sig", signature),
+                ("request.json", json.dumps({"command_id": command_id}).encode()),
+            ):
+                temporary = spool / f".{name}.tmp"
+                temporary.write_bytes(content)
+                os.replace(temporary, spool / name)  # request.json last: it starts the service
+        except update.Rejected as exc:
+            self.state.save_command(command_id, "failed", exc.code, self.boot)
+            log.warning("Aktualizacja odrzucona (%s).", exc.code)
+            return
+        except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+            self.state.save_command(command_id, "failed", "update_download", self.boot)
+            log.warning("Aktualizacja nie pobrana (%s).", type(exc).__name__)
+            return
+        self.update_since[command_id] = time.monotonic()
+        self.state.save_command(command_id, "update_waiting", "update_requested", self.boot)
+        log.info("Aktualizacja %s przekazana do instalacji.", manifest["version"])
+
+    def download_package(self, manifest):
+        with self.client_lock:
+            try:
+                response = self.client.get(f"agent-package/{manifest['version']}")
+            finally:
+                usage.settle(self.client)
+        response.raise_for_status()
+        if len(response.content) != manifest["size"]:
+            raise update.Rejected("update_package")
+        return response.content
+
+    def finish_update(self, command_id):
+        path = update.RESULTS / f"{command_id}.json"
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            since = self.update_since.setdefault(command_id, time.monotonic())
+            if time.monotonic() - since > UPDATE_WAIT_S:
+                (update.SPOOL / "request.json").unlink(missing_ok=True)
+                self.state.save_command(command_id, "failed", "update_timeout", self.boot)
+            return
+        except (OSError, ValueError):
+            self.state.save_command(command_id, "failed", "update_failed", self.boot)
+            return
+        status, detail = result.get("status"), result.get("detail")
+        if status not in {"completed", "failed"} or not re.fullmatch(
+            r"update_[a-z_]{1,30}", str(detail)
+        ):
+            status, detail = "failed", "update_failed"
+        self.state.save_command(command_id, status, detail, self.boot)
+        self.update_since.pop(command_id, None)
 
     def pending_tests(self):
         with self.lock:

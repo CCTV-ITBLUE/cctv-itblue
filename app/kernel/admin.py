@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 
 from agent.hints import STAGES, camera_hint
+from app.kernel import agent_packages
 from app.kernel.database import get_db
 from app.kernel.events import publish
 from app.kernel.login_watch import login_failed
@@ -777,6 +778,107 @@ def list_commands(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_
             .limit(50)
         )
     ]
+
+
+UPDATE_REFUSED = {
+    "no_package": "Centrala nie ma podpisanej paczki programu sondy",
+    "inactive": "Aktualizacja wymaga aktywnej sondy",
+    "offline": "Sonda nie ma teraz kontaktu z centralą",
+    "manual_first": "Ta wersja sondy wymaga jednorazowej aktualizacji na miejscu",
+    "current": "Sonda ma już najnowszą wersję",
+    "running": "Aktualizacja już trwa",
+}
+
+
+def update_offer(db, probe, settings):
+    """What the panel may offer this probe, and why not when it may not."""
+    available = agent_packages.latest(settings.agent_packages_dir)
+    updates = select(ProbeCommand).where(
+        ProbeCommand.probe_id == probe.id, ProbeCommand.command == CommandType.OTA_UPDATE
+    )
+    running = db.scalar(
+        updates.where(
+            ProbeCommand.status.in_([CommandStatus.PENDING, CommandStatus.DELIVERED])
+        ).limit(1)
+    )
+    last = db.scalar(updates.order_by(ProbeCommand.created_at.desc()).limit(1))
+    seen = probe.last_seen_at
+    if not available:
+        reason = "no_package"
+    elif (
+        probe.identity_version != 2
+        or not probe.activated_at
+        or probe.draining_at
+        or probe.token_revoked
+        or probe.status == ProbeStatus.CONFLICT
+    ):
+        reason = "inactive"
+    elif running:
+        reason = "running"
+    elif not seen or (utc_now() - seen).total_seconds() > settings.probe_offline_after_s:
+        reason = "offline"
+    elif not agent_packages.updatable(probe.software_version):
+        reason = "manual_first"
+    elif agent_packages.version_key(available["version"]) <= agent_packages.version_key(
+        probe.software_version
+    ):
+        reason = "current"
+    else:
+        reason = None
+    return {
+        "current": probe.software_version,
+        "available": available["version"] if available else None,
+        "reason": reason,
+        "message": UPDATE_REFUSED.get(reason),
+        "last": {
+            "version": (last.payload or {}).get("version"),
+            "status": last.status,
+            "result_detail": last.result_detail,
+            "created_at": last.created_at,
+            "completed_at": last.completed_at,
+        }
+        if last
+        else None,
+    }, available
+
+
+@router.get("/probes/{id}/update")
+def probe_update(
+    id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    offer, _ = update_offer(db, get_item(db, Probe, id), request.app.state.settings)
+    return offer
+
+
+@router.post("/probes/{id}/update", status_code=201)
+def start_probe_update(
+    id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    probe = active_item(db, Probe, id)
+    offer, available = update_offer(db, probe, request.app.state.settings)
+    if offer["reason"]:
+        raise HTTPException(409, offer["message"])
+    item = ProbeCommand(
+        probe_id=probe.id,
+        command=CommandType.OTA_UPDATE,
+        payload={
+            "assignment_id": str(probe.assignment_id),
+            "version": available["version"],
+            "manifest": available["manifest"],
+            "signature": available["signature"],
+        },
+    )
+    db.add(item)
+    db.flush()
+    audit(
+        db,
+        user.username,
+        "probe.update",
+        item.id,
+        {"from": probe.software_version, "to": available["version"]},
+    )
+    db.commit()
+    return {"id": item.id, "version": available["version"]}
 
 
 @router.get("/probes/{id}/diagnostics")

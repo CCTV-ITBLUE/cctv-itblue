@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     probe_v2_ca_cert: str = ""
     probe_v2_ca_key: str = ""
     probe_v2_enrollment_url: str = ""
+    # Signed agent packages for updates from the panel (made by scripts/agent_package.py).
+    agent_packages_dir: str = "/var/lib/cctv-itblue/agent-packages"
 
     @field_validator("public_base_url", "probe_v2_enrollment_url")
     @classmethod
