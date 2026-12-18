@@ -226,3 +226,11 @@ Monitoring przerywa się na około minutę.
 Instalacja usługi jest jednorazowa, na miejscu, z sondą w wersji 1.5.0:
 `sudo bash deploy/install-probe-update.sh update-signing.pub`.
 Nowe biblioteki Pythona i zmiany usług systemu nadal wymagają aktualizacji na miejscu.
+Paczka zawiera tylko `agent/*.py`. Usługi instalującej (`probe_update.py`) aktualizacja z panelu nie zmienia.
+
+Zasady:
+- Katalog paczek na serwerze: `root:cctv`, `0750`. Usługi centrali tylko go czytają.
+- Zmiana bazy stanu sondy (`state.sqlite3`) musi działać także ze starszą wersją.
+  Powrót do poprzedniego wydania nie cofa tej bazy.
+- Usługa trzyma bieżące i poprzednie wydanie, starsze usuwa.
+- Instalację przerwaną np. zanikiem zasilania usługa kończy albo cofa przy następnym starcie systemu.

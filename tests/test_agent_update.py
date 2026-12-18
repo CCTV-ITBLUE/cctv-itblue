@@ -137,7 +137,12 @@ def site(signed, tmp_path):
     spool.mkdir()
     calls = []
 
-    def run(healthy=True, command_id="0" * 8 + "-0000-4000-8000-" + "0" * 12, signature=None):
+    def run(
+        healthy=True,
+        command_id="0" * 8 + "-0000-4000-8000-" + "0" * 12,
+        signature=None,
+        restart=None,
+    ):
         for name, data in (
             ("package.tar", signed.tar),
             ("manifest.json", signed.manifest),
@@ -150,10 +155,11 @@ def site(signed, tmp_path):
             base=base,
             results=tmp_path / "results",
             public_key=signed.public,
-            restart=lambda: calls.append("restart"),
+            restart=restart or (lambda: calls.append("restart")),
             healthy=lambda version, since: healthy,
             check=lambda path: calls.append("check"),
             own=lambda path: None,
+            owner=None,
         )
 
     return SimpleNamespace(base=base, old=old, spool=spool, calls=calls, run=run, tmp=tmp_path)
@@ -185,6 +191,60 @@ def test_install_refuses_unsigned_package_and_linked_files(site, tmp_path):
     assert (site.base / "current").resolve() == site.old
     assert not list(site.spool.iterdir())
     os.symlink(tmp_path / "elsewhere", site.spool / "request.json")
-    assert update.install(spool=site.spool, base=site.base, results=tmp_path / "r") is None
+    assert (
+        update.install(spool=site.spool, base=site.base, results=tmp_path / "r", owner=None) is None
+    )
     assert not (site.spool / "request.json").is_symlink()
     assert site.calls == []
+
+
+@LINUX
+def test_failure_after_the_switch_goes_back_too(site):
+    def broken():
+        site.calls.append("restart")
+        if len(site.calls) == 2:
+            raise RuntimeError("systemctl")
+
+    with pytest.raises(RuntimeError):
+        site.run(restart=broken)
+    assert (site.base / "current").resolve() == site.old
+    result = json.loads(next((site.tmp / "results").glob("0*.json")).read_text(encoding="utf-8"))
+    assert result["detail"] == "update_rolled_back"
+    assert not (site.tmp / "results" / "pending.json").exists()
+
+
+@LINUX
+def test_install_cut_short_is_finished_or_undone_at_next_start(site):
+    new = release(site.base / "releases" / "agent-9.0.0", "9.0.0")
+    update.switch(site.base, new)
+    results = site.tmp / "results"
+    results.mkdir()
+    update.write_json(
+        results / "pending.json",
+        {
+            "command_id": "1" * 8 + "-0000-4000-8000-" + "1" * 12,
+            "version": "9.0.0",
+            "release": str(new),
+            "previous": str(site.old),
+        },
+    )
+    assert update.install(
+        spool=site.spool,
+        base=site.base,
+        results=results,
+        owner=None,
+        restart=lambda: site.calls.append("restart"),
+        healthy=lambda v, s: False,
+    ) == ("failed", "update_rolled_back")
+    assert (site.base / "current").resolve() == site.old
+    assert not (results / "pending.json").exists()
+
+
+@LINUX
+def test_only_the_running_and_the_previous_release_are_kept(site):
+    older = release(site.base / "releases" / "agent-1.4.2", "1.4.2")
+    keep = release(site.base / "releases" / "notes", "0.0.1")
+    assert site.run() == ("completed", "update_installed")
+    names = sorted(p.name for p in (site.base / "releases").iterdir())
+    assert names == ["agent-1.5.0", "agent-9.0.0", "notes"]
+    assert not older.exists() and keep.exists()

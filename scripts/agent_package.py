@@ -46,6 +46,21 @@ def public_pem(key_path):
     )
 
 
+def prepare(output, group=None):
+    """root:<group> 0750: the central's services read packages, only root writes them."""
+    output.mkdir(mode=0o750, parents=True, exist_ok=True)
+    if os.name == "nt":
+        return
+    info = output.lstat()
+    if output.is_symlink() or info.st_uid != os.geteuid():
+        raise SystemExit("Katalog paczek musi należeć do roota i nie może być dowiązaniem.")
+    if group:
+        import grp
+
+        os.chown(output, 0, grp.getgrnam(group).gr_gid)
+    os.chmod(output, 0o750)
+
+
 def archive(source):
     """A repeatable tar of agent/*.py: same files, same bytes, whoever builds it."""
     buffer = io.BytesIO()
@@ -61,13 +76,14 @@ def archive(source):
     return buffer.getvalue()
 
 
-def build(key_path, source, output):
+def build(key_path, source, output, group=None):
     source, output = Path(source), Path(output)
     found = AGENT_VERSION.search((source / "agent" / "__init__.py").read_text(encoding="utf-8"))
     if not found:
         raise SystemExit("Brak wersji programu sondy w agent/__init__.py.")
     version = found.group(1)
     data = archive(source)
+    prepare(output, group)
     tar_path = output / f"agent-{version}.tar"
     if tar_path.exists():
         if tar_path.read_bytes() != data:
@@ -89,12 +105,13 @@ def build(key_path, source, output):
     if not isinstance(key, Ed25519PrivateKey):
         raise SystemExit("Klucz podpisu musi być typu Ed25519.")
     signature = key.sign(manifest)
-    output.mkdir(mode=0o750, parents=True, exist_ok=True)
     # The manifest goes last: the central offers a version only when all three files are there.
     for suffix, content in (("tar", data), ("sig", signature), ("json", manifest)):
         temporary = output / f".agent-{version}.{suffix}.tmp"
-        temporary.write_bytes(content)
-        os.chmod(temporary, 0o644)
+        temporary.unlink(missing_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(temporary, flags, 0o644), "wb") as handle:
+            handle.write(content)
         os.replace(temporary, output / f"agent-{version}.{suffix}")
     print(f"Paczka {version} podpisana ({len(data)} B).")
     return version
@@ -110,11 +127,12 @@ def main(argv=None):
     pack.add_argument("--key", required=True)
     pack.add_argument("--source", required=True)
     pack.add_argument("--output", required=True)
+    pack.add_argument("--group", default="cctv", help="grupa usług centrali (odczyt paczek)")
     args = parser.parse_args(argv)
     if args.action == "keygen":
         keygen(args.key, args.public)
     else:
-        build(args.key, args.source, args.output)
+        build(args.key, args.source, args.output, args.group)
 
 
 if __name__ == "__main__":

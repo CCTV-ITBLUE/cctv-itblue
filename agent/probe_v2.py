@@ -46,7 +46,7 @@ from agent.state_lock import DirectoryLock
 
 PEM = serialization.Encoding.PEM
 SCREEN_EVERY_S = 3
-UPDATE_WAIT_S = 15 * 60  # the root service installs and checks within minutes
+UPDATE_WAIT_S = 20 * 60  # the root service installs and checks within minutes
 log = logging.getLogger("cctv.probe")
 
 
@@ -573,15 +573,21 @@ class CertificateProbe(Probe):
         log.info("Aktualizacja %s przekazana do instalacji.", manifest["version"])
 
     def download_package(self, manifest):
+        chunks, size = [], 0
         with self.client_lock:
             try:
-                response = self.client.get(f"agent-package/{manifest['version']}")
+                with self.client.stream("GET", f"agent-package/{manifest['version']}") as response:
+                    response.raise_for_status()
+                    for chunk in response.iter_bytes():
+                        size += len(chunk)
+                        if size > manifest["size"]:
+                            raise update.Rejected("update_package")
+                        chunks.append(chunk)
             finally:
                 usage.settle(self.client)
-        response.raise_for_status()
-        if len(response.content) != manifest["size"]:
+        if size != manifest["size"]:
             raise update.Rejected("update_package")
-        return response.content
+        return b"".join(chunks)
 
     def finish_update(self, command_id):
         path = update.RESULTS / f"{command_id}.json"

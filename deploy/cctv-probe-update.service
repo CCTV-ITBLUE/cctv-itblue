@@ -1,12 +1,26 @@
 [Unit]
 Description=IT-BLUE CCTV: instalacja podpisanej aktualizacji programu sondy
-# Root: podmienia wydanie w /opt/itblue-probe-v2 i restartuje usługi sondy.
-# Podpis sprawdza kluczem publicznym, którego program sondy nie może zmienić.
+# Root: podmienia wydanie w /opt/itblue-probe-v2 i restartuje usługi sondy. Podpis sprawdza
+# kluczem publicznym, którego program sondy nie może zmienić. Przy starcie systemu kończy
+# albo cofa instalację przerwaną np. zanikiem zasilania.
+After=cctv-probe-v2.service
 
 [Service]
 Type=oneshot
 ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -I /usr/local/lib/itblue-probe-update/probe_update.py
-TimeoutStartSec=600
+TimeoutStartSec=900
 UMask=0022
 PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/itblue-probe-v2 /var/lib/cctv-probe-update /var/lib/cctv-probe-v2
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
 NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

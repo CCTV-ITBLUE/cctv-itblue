@@ -5,7 +5,7 @@
 - Aktualizacja programu sondy z panelu: menu sondy, „Aktualizacja programu”. Panel pokazuje wersję sondy, dostępną wersję i wynik ostatniej aktualizacji; każde zlecenie trafia do dziennika zmian.
 - Paczkę podpisuje kluczem Ed25519 skrypt `scripts/agent_package.py`, uruchamiany przez roota przy wdrożeniu. Klucz prywatny czyta tylko root; usługi centrali i panel go nie widzą.
 - Sonda pobiera paczkę przez swoje połączenie z certyfikatem i sprawdza podpis. Instaluje ją osobna usługa root (`cctv-probe-update`), która sprawdza podpis ponownie kluczem publicznym, którego program sondy nie może zmienić. Podmienia tylko katalog `agent/`, nigdy systemu, usług ani konfiguracji. Starszej ani tej samej wersji nie zainstaluje.
-- Gdy nowa wersja nie połączy się z centralą w 150 s, usługa wraca do poprzedniej. Wynik (np. „zainstalowano”, „wrócono do poprzedniej”) widać w historii poleceń.
+- Gdy nowa wersja nie połączy się z centralą w 150 s, albo instalacja przerwie się po przełączeniu (także zanikiem zasilania), usługa wraca do poprzedniej. Zostają dwa wydania: bieżące i poprzednie. Wynik (np. „zainstalowano”, „wrócono do poprzedniej”) widać w historii poleceń.
 - Jednorazowo, na miejscu: `sudo bash deploy/install-probe-update.sh update-signing.pub` z sondą w wersji 1.5.0. Agent 1.5.0 zawiera zmiany z 1.4.3.
 - Bez migracji: polecenie `ota_update` było już w bazie. Kolejność: centrala, potem sonda.
 

@@ -139,9 +139,12 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
     for item in commands_to_deliver:
         payload = item.payload or {}
         if probe.identity_version == 2:
-            # An update downloads, installs and restarts the probe: it gets longer.
+            # An update downloads, installs and restarts the probe: one not yet taken waits
+            # 15 minutes, one taken gets an hour, longer than the probe itself waits for it.
             expires_at = item.created_at + timedelta(
-                minutes=15 if item.command == CommandType.OTA_UPDATE else 5
+                minutes=(15 if item.status == CommandStatus.PENDING else 60)
+                if item.command == CommandType.OTA_UPDATE
+                else 5
             )
             if now >= expires_at or payload.get("assignment_id") != str(probe.assignment_id):
                 item.status = CommandStatus.FAILED

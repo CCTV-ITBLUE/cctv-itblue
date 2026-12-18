@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -43,6 +44,8 @@ STATUS = Path("/run/cctv-probe-v2/status.json")
 SERVICES = ("cctv-probe-v2", "cctv-probe-screen")
 HEALTHY_WITHIN_S = 150
 PROBE_USER = "cctv-probe"
+SPOOL_FILES = ("request.json", "manifest.json", "manifest.sig", "package.tar")
+RELEASE_NAME = re.compile(r"\.?agent-\d{1,3}\.\d{1,3}\.\d{1,3}(\.new)?")
 
 
 class Rejected(Exception):
@@ -123,19 +126,60 @@ def installed_version(release):
     return found.group(1) if found else "0.0.0"
 
 
-def read_small(path, limit):
-    """Read a file the unprivileged program wrote, refusing links and oversized files."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+def read_small(name, limit, dir_fd=None):
+    """Read a file the unprivileged program wrote: a plain file only, never a link, a FIFO or
+    anything larger than the limit."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    chunks, size = [], 0
     try:
-        if not os.fstat(fd).st_mode & 0o100000:  # a regular file only
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise Rejected("update_package")
-        with os.fdopen(fd, "rb", closefd=False) as handle:
-            data = handle.read(limit + 1)
+        while size <= limit:
+            chunk = os.read(fd, min(1 << 20, limit + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
     finally:
         os.close(fd)
-    if len(data) > limit:
+    if size > limit:
         raise Rejected("update_package")
-    return data
+    return b"".join(chunks)
+
+
+def open_spool(spool, owner=PROBE_USER):
+    """The spool directory itself, not a link put in its place; later reads go through it."""
+    fd = os.open(spool, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if owner is not None:
+        import pwd
+
+        if os.fstat(fd).st_uid != pwd.getpwnam(owner).pw_uid:
+            os.close(fd)
+            raise Rejected("update_package")
+    return fd
+
+
+def clear_spool(fd):
+    for name in SPOOL_FILES:
+        try:
+            if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                shutil.rmtree(name, dir_fd=fd)
+            else:
+                os.unlink(name, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass  # Nothing else to do; the next request replaces it.
+
+
+def write_json(path, body):
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.unlink(missing_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(temporary, flags, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(body))
+    os.replace(temporary, path)
 
 
 def write_result(results, command_id, status, detail, version):
@@ -147,10 +191,7 @@ def write_result(results, command_id, status, detail, version):
         "version": version,
         "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    temporary = results / f".{command_id}.tmp"
-    temporary.write_text(json.dumps(body), encoding="utf-8")
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, results / f"{command_id}.json")
+    write_json(results / f"{command_id}.json", body)
 
 
 def switch(base, release):
@@ -162,7 +203,10 @@ def switch(base, release):
 
 
 def restart(services=SERVICES):
-    subprocess.run(["systemctl", "restart", *services], check=False, timeout=120)
+    try:
+        subprocess.run(["systemctl", "restart", *services], check=False, timeout=240)
+    except subprocess.TimeoutExpired:
+        pass  # systemd keeps going; the health check decides.
 
 
 def healthy(version, since, status=STATUS, within=HEALTHY_WITHIN_S, sleep=time.sleep):
@@ -171,42 +215,42 @@ def healthy(version, since, status=STATUS, within=HEALTHY_WITHIN_S, sleep=time.s
     while time.monotonic() < deadline:
         sleep(5)
         try:
-            data = json.loads(status.read_text(encoding="utf-8"))
-            central = data.get("central") or {}
+            data = json.loads(read_small(status, 1024 * 1024))
+            central = data.get("central") if isinstance(data, dict) else None
+            if not isinstance(central, dict):
+                continue
             last = central.get("last_ok_at")
             if (
                 data.get("agent_version") == version
-                and last
+                and isinstance(last, str)
                 and datetime.fromisoformat(last) >= since
                 and not central.get("failures")
             ):
                 return True
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, Rejected):
             continue
     return False
 
 
 def check_release(release):
-    """The new program must at least start its modules as the probe user."""
-    python = release / ".venv" / "bin" / "python"
+    """The new program must at least load its modules as the probe user."""
     try:
         done = subprocess.run(
             [
-                "runuser",
-                "-u",
-                PROBE_USER,
-                "--",
-                str(python),
+                str(release / ".venv" / "bin" / "python"),
                 "-c",
                 "import agent.probe_v2, agent.screen, agent.recordings",
             ],
             cwd=release,
             env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
+            user=PROBE_USER,
+            group=PROBE_USER,
+            extra_groups=[],
             capture_output=True,
             timeout=90,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError):
         raise Rejected("update_check") from None
     if done.returncode:
         raise Rejected("update_check")
@@ -219,6 +263,50 @@ def own_by_root(path):
     os.lchown(path, 0, 0)
 
 
+def prune(base, keep):
+    """Keep the running release and the one before it; a venv copy is large."""
+    for path in (base / "releases").iterdir():
+        if (
+            RELEASE_NAME.fullmatch(path.name)
+            and path.is_dir()
+            and not path.is_symlink()
+            and path.resolve() not in keep
+        ):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def go_back(base, previous, restart):
+    try:
+        switch(base, previous)
+    finally:
+        restart()
+
+
+def recover(base, results, restart, healthy):
+    """An install cut short (power loss, timeout): finish it or go back, once."""
+    marker = results / "pending.json"
+    if not marker.is_file():
+        return None
+    try:
+        pending = json.loads(marker.read_text(encoding="utf-8"))
+        command_id, version = pending["command_id"], pending["version"]
+        release, previous = Path(pending["release"]), Path(pending["previous"])
+    except (OSError, ValueError, KeyError, TypeError):
+        marker.unlink(missing_ok=True)
+        return None
+    current = (base / "current").resolve()
+    since = datetime.now(UTC).replace(microsecond=0)
+    if current == release and healthy(version, since):
+        outcome = ("completed", "update_installed")
+    else:
+        if current != previous and previous.is_dir():
+            go_back(base, previous, restart)
+        outcome = ("failed", "update_rolled_back")
+    write_result(results, command_id, *outcome, version)
+    marker.unlink(missing_ok=True)
+    return outcome
+
+
 def install(
     spool=SPOOL,
     base=BASE,
@@ -228,29 +316,33 @@ def install(
     healthy=healthy,
     check=check_release,
     own=own_by_root,
+    owner=PROBE_USER,
 ):
-    """Install one requested package. Returns (status, detail)."""
-    request_path = spool / "request.json"
-    if not request_path.exists() and not request_path.is_symlink():
-        return None
+    """Install one requested package. Returns (status, detail), or None with nothing to do."""
+    results.mkdir(mode=0o755, exist_ok=True)
+    recovered = recover(base, results, restart, healthy)
     try:
-        request = json.loads(read_small(request_path, 1024))
-        command_id = str(request["command_id"])
-        if not re.fullmatch(r"[0-9a-f-]{36}", command_id):
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError, Rejected):
-        request_path.unlink(missing_ok=True)
-        return None
-    version = None
-    try:
-        manifest_bytes = read_small(spool / "manifest.json", MAX_MANIFEST)
-        signature = read_small(spool / "manifest.sig", 64)
-        data = read_small(spool / "package.tar", MAX_PACKAGE)
+        folder = open_spool(spool, owner)
     except (OSError, Rejected):
-        manifest_bytes = signature = data = None
+        return recovered
+    try:
+        try:
+            request = json.loads(read_small("request.json", 1024, dir_fd=folder))
+            command_id = str(request["command_id"])
+            if not re.fullmatch(r"[0-9a-f-]{36}", command_id):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, Rejected):
+            return recovered
+        try:
+            manifest_bytes = read_small("manifest.json", MAX_MANIFEST, dir_fd=folder)
+            signature = read_small("manifest.sig", 64, dir_fd=folder)
+            data = read_small("package.tar", MAX_PACKAGE, dir_fd=folder)
+        except (OSError, Rejected):
+            manifest_bytes = signature = data = None
     finally:
-        for name in ("request.json", "manifest.json", "manifest.sig", "package.tar"):
-            (spool / name).unlink(missing_ok=True)
+        clear_spool(folder)
+        os.close(folder)
+    version = None
     try:
         if data is None:
             raise Rejected("update_package")
@@ -281,20 +373,40 @@ def install(
             shutil.rmtree(building, ignore_errors=True)
             raise
         os.replace(building, release)
+        marker = results / "pending.json"
+        write_json(
+            marker,
+            {
+                "command_id": command_id,
+                "version": version,
+                "release": str(release),
+                "previous": str(current),
+            },
+        )
         since = datetime.now(UTC).replace(microsecond=0)
-        switch(base, release)
-        restart()
-        if not healthy(version, since):
-            switch(base, current)
+        try:
+            switch(base, release)
             restart()
+            ok = healthy(version, since)
+        except BaseException:
+            go_back(base, current, restart)
+            marker.unlink(missing_ok=True)
+            write_result(results, command_id, "failed", "update_rolled_back", version)
+            raise
+        if not ok:
+            go_back(base, current, restart)
+            marker.unlink(missing_ok=True)
             raise Rejected("update_rolled_back")
+        marker.unlink(missing_ok=True)
+        prune(base, {release.resolve(), current})
         write_result(results, command_id, "completed", "update_installed", version)
         return "completed", "update_installed"
     except Rejected as exc:
         write_result(results, command_id, "failed", exc.code, version)
         return "failed", exc.code
     except Exception:  # noqa: BLE001 - the panel gets a short code, the journal the rest
-        write_result(results, command_id, "failed", "update_failed", version)
+        if not (results / f"{command_id}.json").exists():
+            write_result(results, command_id, "failed", "update_failed", version)
         raise
 
 
