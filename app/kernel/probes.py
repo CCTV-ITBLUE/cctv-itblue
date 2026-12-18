@@ -154,7 +154,8 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
             payload = payload | {"expires_at": expires_at}
         if item.lease_until and item.lease_until > now:
             continue
-        if item.delivery_attempts >= 10:
+        # An update is limited by its expiry: the probe may be busy installing it.
+        if item.delivery_attempts >= 10 and item.command != CommandType.OTA_UPDATE:
             item.status = CommandStatus.FAILED
             item.result_detail = "delivery_limit"
             continue

@@ -37,7 +37,7 @@ def package(directory, version):
         manifest = json.loads(manifest_bytes)
     except ValueError:
         return None
-    if manifest.get("version") != version or len(signature) != 64:
+    if not isinstance(manifest, dict) or manifest.get("version") != version or len(signature) != 64:
         return None
     return {
         "version": version,

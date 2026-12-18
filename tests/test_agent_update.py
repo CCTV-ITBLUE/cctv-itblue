@@ -101,6 +101,8 @@ def tar_with(*members):
         [("agent/__init__.py", "file"), ("agent/../../etc/cron.d/x", "file")],
         [("agent/__init__.py", "file"), ("etc/passwd", "file")],
         [("/agent/__init__.py", "file")],
+        [("agent/__init__.py", "file"), ("agent/sub/x.py", "file")],
+        [("agent/__init__.py", "file"), ("agent/run.sh", "file")],
     ],
 )
 def test_unpack_refuses_anything_but_plain_agent_files(members, tmp_path):
@@ -156,7 +158,7 @@ def site(signed, tmp_path):
             results=tmp_path / "results",
             public_key=signed.public,
             restart=restart or (lambda: calls.append("restart")),
-            healthy=lambda version, since: healthy,
+            healthy=lambda version, since, **_: healthy,
             check=lambda path: calls.append("check"),
             own=lambda path: None,
             owner=None,
@@ -234,7 +236,7 @@ def test_install_cut_short_is_finished_or_undone_at_next_start(site):
         results=results,
         owner=None,
         restart=lambda: site.calls.append("restart"),
-        healthy=lambda v, s: False,
+        healthy=lambda v, s, **_: False,
     ) == ("failed", "update_rolled_back")
     assert (site.base / "current").resolve() == site.old
     assert not (results / "pending.json").exists()
@@ -248,3 +250,16 @@ def test_only_the_running_and_the_previous_release_are_kept(site):
     names = sorted(p.name for p in (site.base / "releases").iterdir())
     assert names == ["agent-1.5.0", "agent-9.0.0", "notes"]
     assert not older.exists() and keep.exists()
+
+
+@LINUX
+def test_unreadable_marker_goes_back_to_the_older_release(site):
+    new = release(site.base / "releases" / "agent-9.0.0", "9.0.0")
+    update.switch(site.base, new)
+    results = site.tmp / "results"
+    results.mkdir()
+    (results / "pending.json").write_bytes(b"")
+    restarts = []
+    assert update.recover(site.base, results, lambda: restarts.append(1), None) is None
+    assert (site.base / "current").resolve() == site.old and restarts == [1]
+    assert not (results / "pending.json").exists()

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -43,6 +44,8 @@ BASE = Path("/opt/itblue-probe-v2")
 STATUS = Path("/run/cctv-probe-v2/status.json")
 SERVICES = ("cctv-probe-v2", "cctv-probe-screen")
 HEALTHY_WITHIN_S = 150
+# After a power cut the router may come back later than the probe.
+RECOVER_WITHIN_S = 600
 PROBE_USER = "cctv-probe"
 SPOOL_FILES = ("request.json", "manifest.json", "manifest.sig", "package.tar")
 RELEASE_NAME = re.compile(r"\.?agent-\d{1,3}\.\d{1,3}\.\d{1,3}(\.new)?")
@@ -105,13 +108,14 @@ def unpack(data, target, version):
             raise Rejected("update_package")
         for member in members:
             parts = Path(member.name).parts
-            if (
-                member.name.startswith("/")
-                or not parts
-                or parts[0] != "agent"
-                or ".." in parts
-                or not (member.isfile() or member.isdir())
-            ):
+            folder = parts == ("agent",) and member.isdir()
+            module = (
+                len(parts) == 2
+                and parts[0] == "agent"
+                and parts[1].endswith(".py")
+                and member.isfile()
+            )
+            if member.name.startswith("/") or ".." in parts or not (folder or module):
                 raise Rejected("update_package")
         archive.extractall(target, filter="data")
     init = Path(target) / "agent" / "__init__.py"
@@ -179,7 +183,33 @@ def write_json(path, body):
     fd = os.open(temporary, flags, 0o644)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(body))
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temporary, path)
+    sync()
+
+
+def sync():
+    """On the card before the next step: a power cut must not leave half-written files."""
+    if hasattr(os, "sync"):
+        os.sync()
+
+
+def discard_spool(spool):
+    """A spool that is not the probe's own directory: take it away so it cannot fire again."""
+    try:
+        parent = os.open(spool.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        if stat.S_ISDIR(os.stat(spool.name, dir_fd=parent, follow_symlinks=False).st_mode):
+            shutil.rmtree(spool.name, dir_fd=parent)
+        else:
+            os.unlink(spool.name, dir_fd=parent)
+    except OSError:
+        pass
+    finally:
+        os.close(parent)
 
 
 def write_result(results, command_id, status, detail, version):
@@ -278,6 +308,7 @@ def prune(base, keep):
 def go_back(base, previous, restart):
     try:
         switch(base, previous)
+        sync()
     finally:
         restart()
 
@@ -287,16 +318,29 @@ def recover(base, results, restart, healthy):
     marker = results / "pending.json"
     if not marker.is_file():
         return None
+    current = (base / "current").resolve()
     try:
         pending = json.loads(marker.read_text(encoding="utf-8"))
         command_id, version = pending["command_id"], pending["version"]
         release, previous = Path(pending["release"]), Path(pending["previous"])
     except (OSError, ValueError, KeyError, TypeError):
+        # Unreadable: go back to the newest release older than the running one.
+        running = version_key(installed_version(current))
+        older = [
+            path
+            for path in (base / "releases").iterdir()
+            if RELEASE_NAME.fullmatch(path.name)
+            and not path.name.startswith(".")
+            and path.is_dir()
+            and version_key(installed_version(path)) < running
+        ]
+        if older:
+            go_back(base, max(older, key=lambda p: version_key(installed_version(p))), restart)
         marker.unlink(missing_ok=True)
+        sync()
         return None
-    current = (base / "current").resolve()
     since = datetime.now(UTC).replace(microsecond=0)
-    if current == release and healthy(version, since):
+    if current == release and healthy(version, since, within=RECOVER_WITHIN_S):
         outcome = ("completed", "update_installed")
     else:
         if current != previous and previous.is_dir():
@@ -320,10 +364,17 @@ def install(
 ):
     """Install one requested package. Returns (status, detail), or None with nothing to do."""
     results.mkdir(mode=0o755, exist_ok=True)
-    recovered = recover(base, results, restart, healthy)
+    try:
+        recovered = recover(base, results, restart, healthy)
+    except Exception as exc:  # noqa: BLE001 - a new request must still be handled
+        print("Dokończenie przerwanej instalacji nieudane:", type(exc).__name__, file=sys.stderr)
+        recovered = None
     try:
         folder = open_spool(spool, owner)
+    except FileNotFoundError:
+        return recovered
     except (OSError, Rejected):
+        discard_spool(spool)
         return recovered
     try:
         try:
@@ -373,6 +424,7 @@ def install(
             shutil.rmtree(building, ignore_errors=True)
             raise
         os.replace(building, release)
+        sync()
         marker = results / "pending.json"
         write_json(
             marker,
@@ -386,6 +438,7 @@ def install(
         since = datetime.now(UTC).replace(microsecond=0)
         try:
             switch(base, release)
+            sync()
             restart()
             ok = healthy(version, since)
         except BaseException:
@@ -415,6 +468,11 @@ def main():
         print("Program instalujący działa tylko jako root.", file=sys.stderr)
         return 2
     os.umask(0o022)
+
+    def stop(*_):
+        raise SystemExit(1)  # So a stop or a timeout still goes back to the old release.
+
+    signal.signal(signal.SIGTERM, stop)
     outcome = install()
     if outcome:
         print("Aktualizacja sondy:", *outcome)
