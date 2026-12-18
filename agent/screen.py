@@ -19,6 +19,27 @@ from pathlib import Path
 from agent.hints import STAGES, camera_hint
 
 STATUS = "/run/cctv-probe-v2/status.json"
+NETWATCH = "/run/cctv-probe-netwatch/status.json"  # written by the network watchdog (root)
+NETWATCH_UNIT = "/etc/systemd/system/cctv-probe-netwatch.service"
+NETWATCH_STALE_S = 120  # it reports every 30 seconds
+NETWATCH_PHASES = {  # phase -> (level, text)
+    "ok": ("ok", "czuwa"),
+    "router_ok": ("ok", "czuwa; router odpowiada, więc łącze sondy działa"),
+    "unknown": ("dim", "czeka, aż sonda połączy się z centralą"),
+    "no_program": ("dim", "czeka na program sondy"),
+    "update_running": ("ok", "czeka na koniec aktualizacji"),
+    "router_unknown": ("warn", "router tej sieci nigdy nie odpowiedział; strażnik nie zadziała"),
+    "lost": ("warn", "sonda nie widzi routera; strażnik czeka"),
+    "reconnect": ("warn", "ponownie łączy sieć"),
+    "restart_network": ("warn", "restartuje obsługę sieci"),
+    "reboot": ("warn", "restartuje sondę"),
+    "reboot_held": ("warn", "restart sondy wstrzymany (najwyżej raz na 6 godzin)"),
+}
+NETWATCH_STEPS = {
+    "reconnect": "ponowne połączenie",
+    "restart_network": "restart sieci",
+    "reboot": "restart sondy",
+}
 STARTING_S = 150  # after power on
 SILENT_S = 180  # the central is asked every 30 seconds
 STALE_AFTER = 30  # seconds without a new snapshot: the agent is not running
@@ -70,6 +91,48 @@ def load_snapshot(path=STATUS):
     data["agent"] = "running" if age <= STALE_AFTER else "stale"
     data["age_s"] = round(age)
     return data
+
+
+def netwatch_report(path=NETWATCH, unit=NETWATCH_UNIT):
+    """None when the watchdog is not installed; {} when it is installed but silent."""
+    if not Path(unit).exists():
+        return None
+    try:
+        raw = Path(path).read_bytes()[: 64 * 1024]
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def netwatch_state(report, now):
+    """(level, value, hint) of the network watchdog for the screen."""
+    written = parse(report.get("written_at"))
+    if not written or (now - written).total_seconds() > NETWATCH_STALE_S:
+        return (
+            "warn",
+            "nie działa",
+            "Uruchom: sudo systemctl restart cctv-probe-netwatch, "
+            "potem: journalctl -u cctv-probe-netwatch -n 30",
+        )
+    phase = report.get("phase")
+    level, value = NETWATCH_PHASES.get(phase, ("dim", clean(phase or "--")[:30]))
+    if phase in {"lost", "reconnect", "restart_network", "reboot", "reboot_held"}:
+        since = report.get("lost_since")
+        if parse(since):
+            value += f", bez routera od {clock(since, now)}"
+    last = report.get("last_action")
+    if isinstance(last, dict) and last.get("step") in NETWATCH_STEPS and parse(last.get("at")):
+        value += f"; ostatnio {NETWATCH_STEPS[last['step']]} {ago(last['at'], now)}"
+    hint = None
+    if level == "warn":
+        hint = (
+            "Strażnik sam przywraca łącze: ponowne połączenie, restart sieci, "
+            "w ostateczności restart sondy."
+        )
+        if phase == "router_unknown":
+            hint = "Sprawdź, czy sonda jest w dobrej sieci i czy router działa."
+    return level, value, hint
 
 
 def read_text(path):
@@ -145,6 +208,7 @@ class Host:
         except (AttributeError, KeyError, ValueError, ZeroDivisionError):
             info["ram"] = None
         info["route"] = default_route()
+        info["netwatch"] = netwatch_report()
         info["undervoltage"] = undervoltage()
         temperature = read_text("/sys/class/thermal/thermal_zone0/temp")
         info["temp"] = round(int(temperature) / 1000, 1) if temperature else None
@@ -318,6 +382,8 @@ def checks(snap, host, now):
             level = "warn" if weak else "ok"
             hint = "Słaby sygnał Wi-Fi. Przenieś sondę bliżej routera albo użyj kabla."
         add("Sieć", level, ", ".join(value), hint)
+    if isinstance(host.get("netwatch"), dict):
+        add("Strażnik sieci", *netwatch_state(host["netwatch"], now))
     device_check(add, host)
     if not running or snap.get("phase") != "working":
         return out

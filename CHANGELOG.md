@@ -1,5 +1,9 @@
 # Zmiany
 
+## Sonda 1.5.2
+
+- Ekran sondy pokazuje stan strażnika sieci: „czuwa”, kroki przywracania łącza (ponowne połączenie, restart sieci, restart sondy) i ostatni wykonany krok. Gdy strażnik działa lub przestał odpowiadać, wiersz trafia do „DO SPRAWDZENIA”. Bez strażnika wiersza nie ma.
+
 ## Sonda 1.5.1
 
 - Pierwsza wersja wgrana z panelu (próba aktualizacji zdalnej). Program bez zmian względem 1.5.0; w paczce jest też plik strażnika sieci, którego program nie używa.

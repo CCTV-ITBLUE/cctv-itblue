@@ -503,3 +503,34 @@ def test_widest_numbers_fit_what_the_central_accepts():
                     assert {sum(len(t) for t, _ in line) for line in tiles} == {
                         4 * ((width - 3) // 4) + 3
                     }
+
+
+def test_network_watchdog_on_the_screen(tmp_path):
+    def guard(**report):
+        return {**HOST, "netwatch": {"written_at": at(-10), **report}}
+
+    assert "Strażnik sieci" not in text(well())  # not installed: no line at all
+    calm = screen.render_text(well(), guard(phase="ok"), NOW, 110, 50, "main", None, False)
+    assert "Strażnik sieci" in calm and "czuwa" in calm and "DO SPRAWDZENIA" not in calm
+
+    busy = guard(
+        phase="restart_network",
+        lost_since=at(-400),
+        last_action={"step": "reconnect", "at": at(-200)},
+    )
+    found = {name: (level, value) for name, level, value, _ in screen.checks(well(), busy, NOW)}
+    level, value = found["Strażnik sieci"]
+    assert level == "warn" and "restartuje" in value and "ponowne połączenie 3 min temu" in value
+
+    silent = {**HOST, "netwatch": {}}
+    found = {n: (lv, v) for n, lv, v, _ in screen.checks(well(), silent, NOW)}
+    assert found["Strażnik sieci"] == ("warn", "nie działa")
+
+    unit = tmp_path / "unit"
+    assert screen.netwatch_report(tmp_path / "report", unit) is None
+    unit.write_text("x")
+    assert screen.netwatch_report(tmp_path / "report", unit) == {}
+    (tmp_path / "report").write_text('{"phase": "ok"}')
+    assert screen.netwatch_report(tmp_path / "report", unit) == {"phase": "ok"}
+    (tmp_path / "report").write_text("[1]")
+    assert screen.netwatch_report(tmp_path / "report", unit) == {}
