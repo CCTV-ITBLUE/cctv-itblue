@@ -1,0 +1,26 @@
+[Unit]
+Description=IT-BLUE CCTV: strażnik sieci sondy
+# Gdy sonda traci centralę i nie widzi własnego routera: ponowne połączenie interfejsu,
+# restart NetworkManagera, a w ostateczności restart sondy (najwyżej raz na 6 godzin).
+After=NetworkManager.service cctv-probe-v2.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/opt/itblue-probe-v2/current/.venv/bin/python -I /usr/local/lib/itblue-probe-netwatch/netwatch.py
+Restart=always
+RestartSec=30
+UMask=0022
+StateDirectory=cctv-probe-netwatch
+RuntimeDirectory=cctv-probe-netwatch
+RuntimeDirectoryMode=0755
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

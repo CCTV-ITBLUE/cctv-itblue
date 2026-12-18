@@ -234,3 +234,16 @@ Zasady:
   Powrót do poprzedniego wydania nie cofa tej bazy.
 - Usługa trzyma bieżące i poprzednie wydanie, starsze usuwa.
 - Instalację przerwaną np. zanikiem zasilania usługa kończy albo cofa przy następnym starcie systemu.
+
+## Strażnik sieci
+
+Usługa `cctv-probe-netwatch` (root) przywraca łącze samej sondy.
+Działa tylko wtedy, gdy sonda od 3 minut nie ma kontaktu z centralą i nie odpowiada jej router.
+
+- około 5 minut po utracie łącza: `nmcli device reconnect <interfejs>`,
+- około 9 minut: restart NetworkManagera,
+- około 15 minut: restart sondy, najwyżej raz na 6 godzin, nigdy w pierwszych 20 minutach po starcie.
+
+Gdy router odpowiada, winna jest centrala albo internet, więc strażnik nic nie robi.
+Nie zmienia sieci Wi-Fi, haseł ani adresów. Kroki zapisuje w dzienniku: `journalctl -u cctv-probe-netwatch`.
+Instalacja: `sudo bash deploy/install-probe-netwatch.sh`, usunięcie: `--remove`.

@@ -1,5 +1,12 @@
 # Zmiany
 
+## Sonda: strażnik sieci (`deploy/install-probe-netwatch.sh`)
+
+- Osobna usługa root `cctv-probe-netwatch`. Działa, gdy sonda od 3 minut nie ma kontaktu z centralą i nie odpowiada jej własny router, czyli zawiodło łącze samej sondy.
+- Kroki, każdy raz na jedną utratę łącza: po około 5 minutach ponowne połączenie interfejsu, po 9 restart NetworkManagera, po 15 restart sondy. Restart sondy najwyżej raz na 6 godzin i nigdy w pierwszych 20 minutach po starcie.
+- Gdy router odpowiada (awaria centrali albo internetu) albo program sondy nie działa, strażnik nic nie robi. Nie zmienia żadnych ustawień sieci.
+- Centrala bez zmian. Instalacja jednorazowa, na miejscu, razem z sondą 1.5.0.
+
 ## 1.7.0 (agent 1.5.0)
 
 - Aktualizacja programu sondy z panelu: menu sondy, „Aktualizacja programu”. Panel pokazuje wersję sondy, dostępną wersję i wynik ostatniej aktualizacji; każde zlecenie trafia do dziennika zmian.
