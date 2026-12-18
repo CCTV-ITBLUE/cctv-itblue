@@ -240,7 +240,7 @@ Zasady:
 Usługa `cctv-probe-netwatch` (root) przywraca łącze samej sondy.
 Działa tylko wtedy, gdy sonda od 3 minut nie ma kontaktu z centralą i nie odpowiada jej router.
 
-- około 5 minut po utracie łącza: `nmcli device reconnect <interfejs>`,
+- około 5 minut po utracie łącza: `nmcli device connect <interfejs>` (gdy się nie uda, restart NetworkManagera),
 - około 9 minut: restart NetworkManagera,
 - około 15 minut: restart sondy, najwyżej raz na 6 godzin, nigdy w pierwszych 20 minutach po starcie.
 

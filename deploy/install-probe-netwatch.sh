@@ -19,6 +19,7 @@ fi
 
 [[ -f /etc/systemd/system/cctv-probe-v2.service ]] || { echo "Najpierw zainstaluj agenta v2." >&2; exit 2; }
 command -v nmcli >/dev/null || { echo "Brak NetworkManagera (nmcli)." >&2; exit 2; }
+nmcli device help 2>&1 | grep -qw connect || { echo "nmcli bez polecenia device connect." >&2; exit 2; }
 test -f "$source_dir/../agent/netwatch.py"
 test -f "$source_dir/cctv-probe-netwatch.service"
 install -d -m 755 -o root -g root "$lib"

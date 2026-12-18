@@ -143,6 +143,7 @@ class Watch:
         self.act = act or self.perform
         self.uptime, self.clock, self.monotonic, self.busy = uptime, clock, monotonic, busy
         self.lost_at = None  # monotonic: clock jumps do not hurry the steps
+        self.silent_since = None  # monotonic: the program has not reached the central yet
         self.last_step = {}
         self.state = self.load()
 
@@ -155,7 +156,7 @@ class Watch:
             data = {}
         try:
             actions = int(data.get("actions") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             actions = 0
         gateways = data.get("answered")
         return {
@@ -227,10 +228,18 @@ class Watch:
             self.healthy()
             return "no_program"
         central = snapshot.get("central") if isinstance(snapshot.get("central"), dict) else {}
-        contact = age(central.get("last_ok_at"), now)
-        if contact is None or snapshot.get("phase") != "working":
+        if snapshot.get("phase") != "working":
             self.healthy()
-            return "unknown"  # Not connected yet (start, pairing, refused): not a lost link.
+            return "unknown"  # Pairing, refused or stopping: not a lost link.
+        contact = age(central.get("last_ok_at"), now)
+        if contact is None:
+            # Started without the central yet (after a reboot, a power cut, an update): count
+            # from the first such look. A known router that does not answer still decides.
+            if self.silent_since is None:
+                self.silent_since = self.monotonic()
+            contact = self.monotonic() - self.silent_since
+        else:
+            self.silent_since = None
         route = self.route()
         if contact <= CENTRAL_STALE_S:
             fresh = route and (
@@ -261,16 +270,18 @@ class Watch:
         for after, step in STEPS:
             if lasted < after or step in self.state["done"]:
                 continue
-            self.state["done"].append(step)
             gap = STEP_GAP_S.get(step)
             previous = self.last_step.get(step)
             if gap and previous is not None and self.monotonic() - previous < gap:
-                return f"{step}_held"
+                continue  # Done a moment ago: the next step may still help.
             if step == "reboot" and not self.may_reboot(now):
-                return "reboot_held"
+                return "reboot_held"  # Retried on the next look, once allowed.
+            self.state["done"].append(step)
             interface = (route[0] if route else None) or self.state["interface"]
             print(f"Strażnik sieci: {step} ({interface or 'brak interfejsu'}).", flush=True)
             self.last_step[step] = self.monotonic()
+            if step == "reconnect" and not interface:
+                self.last_step["restart_network"] = self.monotonic()
             self.state["last_action"] = {"step": step, "at": now.isoformat(timespec="seconds")}
             self.state["actions"] += 1
             if step == "reboot":
@@ -293,8 +304,13 @@ class Watch:
     def perform(step, interface):
         run("nmcli", "networking", "on", timeout=30)  # never left off by anyone
         if step == "reconnect" and interface:
-            run("nmcli", "device", "reconnect", interface, timeout=120)
-        elif step in {"reconnect", "restart_network"}:
+            done = run("nmcli", "device", "connect", interface, timeout=120)
+            if done is not None and done.returncode == 0:
+                return
+            print(
+                "Strażnik sieci: ponowne połączenie nieudane, restart NetworkManagera.", flush=True
+            )
+        if step in {"reconnect", "restart_network"}:
             run("systemctl", "restart", "NetworkManager", timeout=120)
         elif step == "reboot":
             run("systemctl", "reboot")

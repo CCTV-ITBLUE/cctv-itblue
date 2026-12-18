@@ -135,13 +135,29 @@ def test_router_that_never_answered_is_not_blamed(tmp_path):
     assert phases[-1] == "router_unknown" and site.actions == []
 
 
-def test_probe_not_connected_yet_is_not_a_lost_link(tmp_path):
+def test_probe_not_connected_yet_with_a_working_router_is_left_alone(tmp_path):
     site = Site(tmp_path)
     site.wait(30)
-    site.contact = None
-    site.router, site.routed = False, None
+    site.contact, site.central = None, False
     phases = [site.wait(30) for _ in range(40)]
-    assert phases[-1] == "unknown" and site.actions == []
+    assert phases[-1] == "router_ok" and site.actions == []
+
+
+def test_after_a_restart_a_dead_link_is_still_brought_back(tmp_path):
+    site = Site(tmp_path)
+    site.wait(30)  # the router answered once; remembered on disk
+    site.watch = site.make(tmp_path)  # the probe restarted: no contact yet in this run
+    site.contact = None
+    lose_link(site, 8)
+    assert [a[0] for a in site.actions] == ["reconnect"]
+
+
+def test_reboot_held_after_start_comes_once_allowed(tmp_path):
+    site = Site(tmp_path, uptime=60)
+    lose_link(site, 16)
+    assert "reboot" not in [a[0] for a in site.actions]
+    lose_link(site, 6)  # now more than 20 minutes after the start
+    assert [a[0] for a in site.actions].count("reboot") == 1
 
 
 def test_nothing_is_restarted_while_the_probe_updates(tmp_path):
