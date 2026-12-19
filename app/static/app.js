@@ -3,7 +3,7 @@ import {registerUsers} from './users.js';
 import {registerMine} from './mine.js';
 const {$,esc,icon,toast} = ui;
 // What a Użytkownik may open; everything else is for administrators. The central checks it too.
-const memberPages=new Set(['dashboard','locations','devices','incidents','reports','my-notifications']);
+const memberPages=new Set(['dashboard','locations','location','devices','incidents','reports','my-notifications']);
 const memberWidgets=new Set();  // Użytkownik widzi problemy na kartach Teraz, bez okien modułów.
 let me=null;
 const isAdmin=()=>me?.role==='admin';
@@ -13,11 +13,12 @@ const widgetCache = new Map();
 // The menu has four places (audyt panelu, etap B). Every other page belongs under one of them:
 // it is opened from that place and keeps it highlighted.
 const MAIN=['dashboard','locations','reports','settings'];
-const PARENT={incidents:'dashboard',devices:'locations'};
-const parentOf=id=>MAIN.includes(id)?id:PARENT[id]||(id==='my-notifications'?null:'settings');
+const PARENT={incidents:'dashboard',devices:'locations',location:'locations'};
+// Urządzenia: dla Administratora to spis w Ustawieniach; Użytkownik dochodzi do kamer przez lokalizację.
+const parentOf=id=>MAIN.includes(id)?id:id==='devices'&&isAdmin()?'settings':PARENT[id]||(id==='my-notifications'?null:'settings');
 // Ustawienia: the administration pages in sections, with one line on what each is for.
 const SETTINGS=[
- ['Instalacje',{organizations:'Klienci i ich lokalizacje',devices:'Kamery i rejestratory wszystkich lokalizacji',probes:'Dodawanie sond, przypisanie i aktualizacje programu'}],
+ ['Instalacje',{organizations:'Klienci i ich lokalizacje',devices:'Tabela wszystkich kamer i rejestratorów, z wyszukiwaniem',probes:'Dodawanie sond, przypisanie i aktualizacje programu'}],
  ['Ludzie i powiadomienia',{users:'Konta, role i dostęp do lokalizacji',notifications:'Telegram, e-mail, push i stan wysyłek'}],
  ['Monitoring',{incidents:'Wszystkie incydenty i ich historia'}],
  ['Centrala',{operations:'Czy centrala, alarmy i kanały działają',events:'Kto, co i kiedy zmienił'}]];
@@ -42,7 +43,9 @@ function navigate(path){const value='#/'+path;if(location.hash===value)routeChan
 async function saved(message='Zapisano zmiany'){if($('#modal').open)$('#modal').close();toast(message);await refresh(true);}
 // A number on a place of the menu, e.g. locations with a fault on Teraz; 0 hides it.
 function navCount(id,n){const el=document.querySelector(`[data-count="${CSS.escape(id)}"]`);if(!el)return;el.hidden=!n;el.textContent=n||'';el.closest('.nav-item')?.setAttribute('aria-label',pages.get(id)?.title+(n?`, ${n} z awarią`:''));}
-const sdk={...ui,api,navigate,refresh,saved,isAdmin,navCount,me:()=>me,page(def){if(pages.has(def.id))throw new Error('Powtórzona strona modułu');if(!isAdmin()&&!memberPages.has(def.id))return;pages.set(def.id,def);}, hasPage:id=>pages.has(id),
+// A page about one thing (a location) names it in the title and the way back.
+function heading(title,description=''){$('#page-title').textContent=title;$('#breadcrumb').textContent=title;$('#page-description').textContent=description;}
+const sdk={...ui,api,navigate,refresh,saved,isAdmin,navCount,heading,me:()=>me,page(def){if(pages.has(def.id))throw new Error('Powtórzona strona modułu');if(!isAdmin()&&!memberPages.has(def.id))return;pages.set(def.id,def);}, hasPage:id=>pages.has(id),
  // A module adds a box to the Teraz page: {id,title,order,link:{label,page},render()->html}; '' hides it.
  widget(def){if(widgets.has(def.id))throw new Error('Powtórzony widżet modułu');if(!isAdmin()&&!memberWidgets.has(def.id))return;widgets.set(def.id,def);},
  // Fills a container with widget boxes. Last known content is shown at once, so a refresh never blanks a box.
@@ -128,7 +131,7 @@ $('#mine').addEventListener('click',()=>navigate('my-notifications'));
 $('#refresh').addEventListener('click',()=>refresh(true));
 // Generic list tools: a text filter and a count for any page that renders cards, tiles or table rows.
 // A report is never filtered: its print-out must hold every camera, as the CSV does.
-const listItems=()=>route[0]==='reports'?[]:[...document.querySelectorAll('#page-body .card-list:not(.enrollment)>*, #page-body .device-grid>*, #page-body tbody tr:not(.fixed-table *)')];
+const listItems=()=>route[0]==='reports'?[]:[...document.querySelectorAll('#page-body .card-list:not(.enrollment)>*, #page-body .device-grid>*, #page-body .place-list>*, #page-body tbody tr:not(.fixed-table *)')];
 function listTools(){
  const items=listItems(),own=Boolean($('#overview-search'));
  const worthIt=items.length>=8||Boolean(listQuery&&items.length);

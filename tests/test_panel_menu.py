@@ -46,3 +46,26 @@ def test_user_can_press_the_teraz_buttons():
 def test_shell_has_way_back_and_own_notifications():
     page = text(STATIC / "index.html")
     assert 'id="breadcrumb-parent"' in page and 'id="mine"' in page
+
+
+def test_location_page_is_one_place_with_tabs():
+    shell = text(STATIC / "app.js")
+    assert (
+        "location:'locations'" in shell and "'location'," in shell
+    )  # parent and open to Użytkownik
+    workspace = text("app/modules/workspace/static/index.js")
+    assert (
+        "if(name==='location-open'){locationFilter=id;return navigate('location/'+id);}"
+        in workspace
+    )
+    tabs = re.search(r"function placeTabs\(id\)\{(.*?)\n\}", workspace, re.S).group(1)
+    assert "sdk.isAdmin()?['ustawienia'" in tabs  # Użytkownik nie dostaje zakładki Ustawienia
+    rule = text(STATIC / "css/pages.css")
+    for action in ("place-tab", "place-open", "place-back"):
+        assert f':not([data-action="{action}"])' in rule, action
+
+
+def test_probe_state_does_not_take_camera_faults():
+    workspace = text("app/modules/workspace/static/index.js")
+    summary = re.search(r"function probeSummary\(p\)\{(.*?)\n\}", workspace, re.S).group(1)
+    assert "place?.level" not in summary and "place.level" not in summary

@@ -27,6 +27,19 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.14.0",
+        changes=(
+            "Strona lokalizacji: wszystko o jednym miejscu w zakładkach Kamery, Sonda, "
+            "Rejestrator, Historia i SLA oraz Ustawienia (tylko Administrator).",
+            "Kamery: najpierw te z problemem; adres i parametry pod „Szczegóły”, Usuń oddzielone.",
+            "Lokalizacje: jedna lista od miejsc z problemem, polskie sortowanie, wiersz otwiera "
+            "lokalizację.",
+            "Urządzenia w Ustawieniach jako tabela z wyszukiwaniem zamiast 151 kart.",
+            "Stan sondy opisuje tylko samą sondę, bez awarii kamer. Koniec z „Rejestrator "
+            "Rejestrator”.",
+        ),
+    ),
+    Release(
         version="1.13.0",
         changes=(
             "Nowe menu z 4 pozycji: Teraz, Lokalizacje, Raporty, Ustawienia. Na telefonie pasek "
@@ -37,7 +50,8 @@ RELEASES = (
             "powiadomień, incydenty, stan centrali, dziennik.",
             "Moje powiadomienia przy nazwie konta. Jedna skala stanów z kształtem: Awaria, Uwaga, "
             "Do dokończenia, Działa.",
-            "Telefon: przyciski co najmniej 44 px, ekran Moje powiadomienia mieści się w szerokości.",
+            "Telefon: przyciski co najmniej 44 px, ekran Moje powiadomienia mieści się "
+            "w szerokości.",
         ),
     ),
     Release(

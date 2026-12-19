@@ -1,5 +1,15 @@
 # Zmiany
 
+## 1.14.0 — nowy panel, etap C
+
+- Strona lokalizacji `#/location/<id>/<zakładka>` (strona `location`, rodzic: Lokalizacje): nagłówek ze stanem (Przyjmuję, Podgląd wszystkich kamer) i zakładki Kamery, Sonda, Rejestrator (gdy jest), Historia i SLA (incydenty miejsca i średnia dostępność za 30 dni z `/reports`, liczona najwyżej co 5 minut), Ustawienia (tylko Administrator; Archiwizuj pod „Więcej”). „Otwórz” w całym panelu prowadzi tutaj.
+- Lokalizacje: jedna lista wierszy od miejsc z problemem, polskie sortowanie (`localeCompare('pl')`); przyciski Serwis, Alarmy, Edytuj są w zakładce Ustawienia.
+- Urządzenia (Ustawienia): tabela nazwa, lokalizacja, typ, stan z filtrem listy; nazwa otwiera zakładkę miejsca.
+- Sondy: stan opisuje tylko zdrowie sondy (łączność, zegar, kolejka, dysk, tempo); awarie kamer są w stanie lokalizacji.
+- Nazwy rejestratorów bez powtórzeń („Rejestrator Rejestrator”).
+- `sdk.heading(tytuł, opis)` w powłoce: strona o jednej rzeczy podaje jej nazwę w tytule i ścieżce.
+- Bez migracji, bez zmian w API i w sondzie.
+
 ## 1.13.0 — nowy panel, etap B
 
 Na podstawie audytu panelu (audyt_panelu.html) i zaakceptowanego podglądu (panel_nowy_podglad.html).
