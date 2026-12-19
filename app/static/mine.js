@@ -1,7 +1,7 @@
 // Moje powiadomienia: each person decides which channels, which alarms, how often and when quiet.
 // An administrator opens the same screen for anybody: #/my-notifications/<id>.
 const channelNames={telegram:'Telegram',email:'E-mail',webpush:'Push w telefonie'};
-const reminders=[['','Jak ustawiono w centrali (30 min, potem rzadziej)'],['0','Bez przypomnień'],['1800','Co 30 minut'],['3600','Co godzinę'],['14400','Co 4 godziny']];
+const reminders=[['','Jak ustawiono w centrali (30 min, potem rzadziej)'],['0','Bez przypomnień'],['1800','Nie częściej niż co 30 minut'],['3600','Nie częściej niż co godzinę'],['14400','Nie częściej niż co 4 godziny']];
 const delays=[['0','Od razu'],['300','Gdy trwa dłużej niż 5 minut'],['900','Gdy trwa dłużej niż 15 minut']];
 const hhmm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 const minutes=v=>{const [h,m]=String(v||'0:0').split(':').map(Number);return (h*60+m)%1440;};
@@ -74,12 +74,12 @@ export function registerMine(sdk){
  function form(){
   const s=data.settings,admin=data.person.role==='admin';
   const some=s.location_ids!==null&&s.location_ids!==undefined;
-  const places=data.locations.length>1?`<fieldset><legend>Lokalizacje</legend>
+  const places=data.locations.length>1&&!admin?`<fieldset><legend>Lokalizacje</legend>
    ${radio('places','all','Wszystkie moje lokalizacje',some?'some':'all')}${radio('places','some','Tylko wybrane:',some?'some':'all')}
    <div class="mine-places">${data.locations.map(l=>`<label class="check-label"><input type="checkbox" name="place" value="${esc(l.id)}" ${some&&s.location_ids.includes(l.id)?'checked':''}><span>${esc(l.name)}</span></label>`).join('')}</div>
   </fieldset>`:'';
   return `<form id="mine-form" class="mine">
-   ${who&&!self()?`<p class="note">Ustawienia dla: <strong>${esc(data.person.name)}</strong>. Ta osoba zobaczy je u siebie i może je zmienić.</p>`:''}
+   ${who&&!self()?`<p class="note">Ustawienia dla: <strong>${esc(data.person.name)}</strong>. ${data.person.panel_access?'Ta osoba zobaczy je u siebie i może je zmienić.':'Ta osoba nie loguje się do panelu, więc ustawia je administrator.'}</p>`:''}
    <div id="mine-warn">${warnings(s)}</div>
    ${pauseBar(s)}
    <p class="note" id="mine-estimate">${estimateText(data.estimate)}</p>
@@ -94,7 +94,7 @@ export function registerMine(sdk){
    <fieldset><legend>Jak często</legend>
     <label class="mine-row"><span>Przypomnienia, dopóki nikt nie przyjmie:</span>${select('reminder_every_s',reminders,s.reminder_every_s??'')}</label>
     <label class="mine-row"><span>Powiadom o awarii:</span>${select('delay_s',delays,String(s.delay_s))}</label>
-    <p class="muted">Krótsze przerwy nie przychodzą jako alarm. Widać je w panelu i w podsumowaniu dziennym.</p>
+    <p class="muted">Krótsze przerwy nie przychodzą jako alarm. Widać je w panelu i w podsumowaniu dziennym e-mailem, jeśli je wybrano.${admin?' Awarie sond i lokalizacji administrator dostaje od razu, z przypomnieniami jak w centrali.':''}</p>
    </fieldset>
    <fieldset><legend>Godziny ciszy</legend>
     ${check('quiet_on','Włącz godziny ciszy',s.quiet_on)}
@@ -103,7 +103,7 @@ export function registerMine(sdk){
    </fieldset>
    ${places}
    <p class="error" id="mine-error" role="alert"></p>
-   <div class="toolbar">${button('Zapisz ustawienia','mine-save','','primary')}${dirty?button('Cofnij zmiany','mine-reset','','quiet'):''}</div>
+   <div class="toolbar">${button('Zapisz ustawienia','mine-save','','primary')}<span id="mine-undo" hidden>${button('Cofnij zmiany','mine-reset','','quiet')}</span></div>
   </form>`;
  }
 
@@ -111,7 +111,7 @@ export function registerMine(sdk){
   try{const e=await api(base()+'/estimate','POST',body());$('#mine-estimate').innerHTML=estimateText(e);}catch(error){$('#mine-estimate').textContent=error.message;}
  }
  function changed(){
-  dirty=true;
+  dirty=true;$('#mine-undo').hidden=false;
   $('#mine-warn').innerHTML=warnings(body());
   clearTimeout(timer);timer=setTimeout(estimate,400);
  }

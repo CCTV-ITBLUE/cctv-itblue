@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.kernel.database import get_db
 from app.kernel.events import publish
@@ -133,7 +134,7 @@ def estimate(db, person, prefs, now=None):
             incident,
             delivery.accepted_at,
             told.get(key),
-            heard=True,
+            heard=event.kind == "recovered",
         )
         if decision == "wait":  # still news when the wait ends?
             decision = (
@@ -169,6 +170,7 @@ def view(db, request, person):
             "id": str(person.id),
             "name": person.display_name or person.username,
             "role": person.role,
+            "panel_access": person.panel_access,
         },
         "settings": settings_of(prefs),
         "saved": db.get(NotificationPreference, person.id) is not None,
@@ -201,11 +203,24 @@ def checked(db, person, body):
         if body.location_ids is None
         else sorted(str(x) for x in body.location_ids),
     )
+    if body.quiet_on and body.quiet_from == body.quiet_until:
+        raise HTTPException(422, "Godziny ciszy muszą mieć różny początek i koniec")
     if person.role == "admin":
         draft.site_alarms = True  # An administrator always hears about probes and sites.
+        draft.location_ids = None  # and about every location
     else:
         draft.system = False  # Backups and sign-ins are for administrators only.
     return prefs, draft
+
+
+def stored(db):
+    try:
+        db.commit()
+    except IntegrityError:  # Saved at the same moment elsewhere (e.g. /cisza in Telegram).
+        db.rollback()
+        raise HTTPException(
+            409, "Ustawienia zmieniły się w tej chwili. Spróbuj ponownie."
+        ) from None
 
 
 def save(db, request, person, body, actor):
@@ -221,14 +236,14 @@ def save(db, request, person, body, actor):
     prefs.updated_at = utc_now()
     db.add(prefs)
     audit(db, actor.username, "notification.preferences", person.id)
-    db.commit()
+    stored(db)
     return view(db, request, person)
 
 
 def pause(db, request, person, body, actor):
     pause_person(db, person.id, body.minutes, utc_now())
     audit(db, actor.username, "notification.pause", person.id)
-    db.commit()
+    stored(db)
     return view(db, request, person)
 
 
@@ -282,7 +297,14 @@ def own_target(db, id, user):
 def remove_mine(id: uuid.UUID, request: Request, user=Depends(require_member), db=Depends(get_db)):
     """A person stops their own phone, chat or address. Adding it again needs a new link."""
     target = own_target(db, id, user)
+    guarded = user.role == "admin" and admins_hear_sites(db)
     target.enabled = False
+    db.flush()
+    if guarded and not admins_hear_sites(db):
+        db.rollback()
+        raise HTTPException(
+            409, "To ostatni kanał, którym administrator dostaje awarie sond. Najpierw dodaj inny."
+        )
     audit(db, user.username, "notification.disable", target.id)
     db.commit()
     return view(db, request, user)

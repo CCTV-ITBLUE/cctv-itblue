@@ -255,3 +255,65 @@ def test_telegram_quiet_button_pauses_the_person(fleet, telegram):  # noqa: F811
 
 def test_people_route_is_for_administrators(fleet):
     assert fleet.client.get(f"/api/v1/notifications/people/{uuid.uuid4()}").status_code == 404
+
+
+class Fake:
+    def __init__(self, kind="opened", **payload):
+        self.kind, self.payload = kind, {"location_id": "a", **payload}
+
+
+class Open:
+    def __init__(self, minutes):
+        self.opened_at, self.closed_at = utc_now() - timedelta(minutes=minutes), None
+
+
+def test_administrator_always_hears_site_alarms():
+    prefs = defaults()
+    prefs.location_ids, prefs.delay_s, prefs.reminder_every_s = ["b"], 900, 0
+    prefs.paused_until = utc_now() + timedelta(hours=1)
+    site, now = Fake(), utc_now()
+    assert verdict(prefs, "admin", "telegram", site, "opened", Open(1), now)[0] == "send"
+    assert verdict(prefs, "admin", "telegram", Fake("reminder"), "reminder", Open(1), now)[0] == (
+        "send"
+    )
+    camera = Fake(device_id="x")
+    assert verdict(prefs, "admin", "telegram", camera, "opened", Open(1), now)[0] == "cancel"
+    # A Użytkownik's narrowing and threshold apply to site alarms too.
+    assert verdict(prefs, "user", "telegram", site, "opened", Open(1), now)[0] == "cancel"
+
+
+def test_held_reminders_are_dropped_not_piled_up():
+    prefs = defaults()
+    prefs.paused_until = utc_now() + timedelta(hours=1)
+    camera = Fake("reminder", device_id="x")
+    assert verdict(prefs, "user", "telegram", camera, "reminder", Open(30), utc_now()) == (
+        "cancel",
+        "superseded",
+    )
+    opened = Fake(device_id="x")
+    assert verdict(prefs, "user", "telegram", opened, "opened", Open(30), utc_now())[0] == "wait"
+
+
+def test_equal_quiet_hours_are_refused(fleet):
+    recipient(fleet)
+    refused = fleet.client.put(
+        "/api/v1/notifications/me",
+        json={**SETTINGS, "quiet_on": True, "quiet_from": 600, "quiet_until": 600},
+    )
+    assert refused.status_code == 422
+
+
+def test_administrator_locations_stay_all(fleet):
+    other, _ = second_location(fleet)
+    recipient(fleet)
+    assert mine(fleet, location_ids=[other])["settings"]["location_ids"] is None
+
+
+def test_administrator_cannot_remove_the_last_channel(fleet):
+    target = recipient(fleet)
+    refused = fleet.client.delete(f"/api/v1/notifications/me/targets/{target['id']}")
+    assert refused.status_code == 409
+    recipient(fleet, "second@example.test")
+    assert (
+        fleet.client.delete(f"/api/v1/notifications/me/targets/{target['id']}").status_code == 200
+    )

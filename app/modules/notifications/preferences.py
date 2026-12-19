@@ -64,7 +64,7 @@ def category(event):
 
 
 def quiet_now(prefs, at):
-    if not prefs.quiet_on:
+    if not prefs.quiet_on or prefs.quiet_from == prefs.quiet_until:
         return False
     local = at.astimezone(ZoneInfo(prefs.timezone_name))
     minute = local.hour * 60 + local.minute
@@ -106,6 +106,9 @@ def channel_on(prefs, channel, kind):
     return True
 
 
+REMINDER_SLACK_S = 900  # the central may pull a reminder up to 15 minutes early
+
+
 def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, heard=False):
     """("send", None), ("cancel", code) or ("wait", until) for one message to one person.
 
@@ -113,6 +116,14 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     last_told: when this person last heard about this incident (for reminder spacing).
     heard: this person was told about the outage, so they hear about its end too.
     """
+    decision = _verdict(prefs, role, channel, event, kind, incident, at, last_told, heard)
+    if decision[0] == "wait" and kind == "reminder":
+        # A held alarm or the next reminder carries the news: no pile of reminders at 7:00.
+        return "cancel", "superseded"
+    return decision
+
+
+def _verdict(prefs, role, channel, event, kind, incident, at, last_told, heard):
     if kind == "test":
         return "send", None
     if not channel_on(prefs, channel, kind):
@@ -120,11 +131,15 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     if kind == "daily":
         return "send", None
     what = category(event)
+    # An administrator always hears about probes and whole locations, whatever else is set.
+    guard = role == "admin" and what == "site"
+    if guard:
+        return "send", None
     wanted = {
         "system": prefs.system,
         "recorder": prefs.recorder_alarms,
         "camera": prefs.camera_alarms,
-        "site": prefs.site_alarms or role == "admin",  # an administrator always hears these
+        "site": prefs.site_alarms,
     }[what]
     if kind == "recovered":
         wanted = prefs.recoveries and (wanted or heard)
@@ -133,21 +148,22 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     place = event.payload.get("location_id")
     if prefs.location_ids is not None and place and not heard and place not in prefs.location_ids:
         return "cancel", "preference_place"
-    urgent = what == "site" and kind in {"opened", "reminder"}
-    if prefs.paused_until and prefs.paused_until > at and not (urgent and role == "admin"):
+    if prefs.paused_until and prefs.paused_until > at:
         return "wait", prefs.paused_until
-    if kind == "reminder":
+    if kind == "reminder" and not event.payload.get("escalated"):
         if prefs.reminder_every_s == 0:
             return "cancel", "preference_reminder"
         if prefs.reminder_every_s and last_told:
-            if (at - last_told).total_seconds() < prefs.reminder_every_s:
+            gap = (at - last_told).total_seconds()
+            if gap < prefs.reminder_every_s - REMINDER_SLACK_S:
                 return "cancel", "preference_reminder"
     if incident is not None and prefs.delay_s:
         lasted = ((incident.closed_at or at) - incident.opened_at).total_seconds()
         if kind == "opened" and not incident.closed_at and lasted < prefs.delay_s:
             return "wait", incident.opened_at + timedelta(seconds=prefs.delay_s)
         if kind == "summary" and lasted < prefs.delay_s:
-            return "cancel", "short_break"  # in the daily summary only
+            return "cancel", "short_break"  # in the panel and the daily summary only
+    urgent = what == "site" and kind in {"opened", "reminder"}
     if quiet_now(prefs, at) and not urgent:
         return "wait", quiet_end(prefs, at)
     return "send", None

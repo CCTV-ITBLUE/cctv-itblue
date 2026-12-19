@@ -8,6 +8,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.kernel import recorder_monitor
 from app.kernel.models import Device, Location, Probe, Recorder, utc_now
@@ -363,7 +364,12 @@ class Bot:
                     now = utc_now()
                     until = pause_person(db, target.owner_id, QUIET_CHOICES[query["data"]], now)
                     audit(db, "telegram", "notification.pause", target.owner_id)
-                    db.commit()
+                    try:
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()
+                        self.answer(query["id"], "Spróbuj jeszcze raz.")
+                        return
                     allowed = True
                     answer = (
                         "Powiadomienia wznowione."
