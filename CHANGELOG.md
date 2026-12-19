@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.12.1
+
+- Poprawka z audytu panelu: sonda połączona z centralą, ale z problemem działania (zegar, mało miejsca, zaległa lub pełna kolejka, odrzucone wyniki, testy nie nadążają, przegrzanie), zmienia stan swoich lokalizacji na „Do sprawdzenia” z powodem. Wcześniej panel sprawdzał tylko zegar i pełną kolejkę, a Użytkownik nie widział żadnego z tych problemów.
+- Jedna reguła dla alarmu „Problem działania sondy” i dla panelu (`app/kernel/probe_health.py`); `/probes` i `/probes/brief` podają same słowa (`health_issues`), bez szczegółów sondy.
+- Lista Lokalizacje używa tej samej oceny co Przegląd zamiast własnego „Sprawdź kamery” / „Wszystko działa”.
+- Bez migracji i bez zmian w sondzie.
+
 ## 1.12.0 i sonda 1.6.0
 
 - Sonda 1.6.0 dołącza do raportu co 30 sekund skrót stanu strażnika sieci: fazę, początek utraty routera, ostatni krok i do 10 ostatnich kroków z czasem. Tylko znane słowa i znaczniki czasu, nic więcej z pliku strażnika. Sonda wysyła go dopiero, gdy centrala potwierdzi, że go przyjmuje (`accepts_netwatch`), więc kolejność aktualizacji nie ma znaczenia. Błąd odczytu nigdy nie zatrzymuje raportu.

@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.12.1",
+        changes=(
+            "Problem działania sondy (zegar, dysk, kolejka, tempo testów, temperatura) daje jej "
+            "lokalizacjom stan „Do sprawdzenia” z powodem, zgodnie z alarmem centrali.",
+            "Lista Lokalizacje pokazuje te same stany i słowa co Przegląd (Awaria, Do sprawdzenia, "
+            "Do dokończenia, Działa).",
+        ),
+    ),
+    Release(
         version="1.12.0",
         changes=(
             "Stan strażnika sieci sondy widać w panelu (lista kontrolna sondy) i w /sondy.",

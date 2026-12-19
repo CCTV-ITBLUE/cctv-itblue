@@ -22,6 +22,7 @@ from app.kernel.models import (
     TestOutcome,
     utc_now,
 )
+from app.kernel.probe_health import health_issues
 from app.kernel.services import audit, served_locations, silence_limit
 from app.kernel.services import check_stale_probes as kernel_stale_probes
 from app.modules.alarms.models import AlarmState, Incident, IncidentCause, LocationAlarmSettings
@@ -709,22 +710,7 @@ def sweep(context, now=None):
                 and not probe.token_revoked
                 and (now - probe.created_at).total_seconds() > cfg.first_probe_grace_s,
             }
-            health = probe.system_health or {}
-            issues = []
-            if health.get("clock_ok") is False:
-                issues.append("clock_skew")
-            if health.get("disk_free_mb") is not None and health["disk_free_mb"] < cfg.min_disk_mb:
-                issues.append("disk_low")
-            if health.get("queue_pending", 0) > cfg.max_queue:
-                issues.append("queue_backlog")
-            if health.get("queue_rejected", 0):
-                issues.append("queue_quarantine")
-            if health.get("queue_full"):
-                issues.append("queue_full")
-            if health.get("cycle_overdue"):
-                issues.append("cycle_overdue")
-            if health.get("cpu_temp_c") is not None and health["cpu_temp_c"] >= 80:
-                issues.append("cpu_hot")
+            issues = health_issues(probe.system_health, cfg.min_disk_mb, cfg.max_queue)
             conditions[IncidentCause.PROBE_HEALTH] = bool(issues) and probe.status == "online"
             for cause, active in conditions.items():
                 if active:

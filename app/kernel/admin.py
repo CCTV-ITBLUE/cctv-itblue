@@ -37,6 +37,7 @@ from app.kernel.models import (
     TestLog,
     utc_now,
 )
+from app.kernel.probe_health import limits, probe_issues
 from app.kernel.schemas import (
     ApiModel,
     CommandInput,
@@ -608,7 +609,10 @@ def device_history(id: uuid.UUID, user=Depends(require_member), db=Depends(get_d
 
 
 @router.get("/probes")
-def probes(archived: bool = False, user=Depends(require_operator), db=Depends(get_db)):
+def probes(
+    request: Request, archived: bool = False, user=Depends(require_operator), db=Depends(get_db)
+):
+    thresholds = limits(request)
     selection = Probe.archived_at.is_not(None) if archived else Probe.archived_at.is_(None)
     extra = {}
     for row in db.scalars(
@@ -643,14 +647,19 @@ def probes(archived: bool = False, user=Depends(require_operator), db=Depends(ge
             "drained_at",
             "archived_at",
         )
-        | {"location_name": location_name, "extra_location_ids": extra.get(x.id, [])}
+        | {
+            "location_name": location_name,
+            "extra_location_ids": extra.get(x.id, []),
+            "health_issues": probe_issues(x, thresholds),
+        }
         for x, location_name in rows
     ]
 
 
 @router.get("/probes/brief")
-def probes_brief(user=Depends(require_member), db=Depends(get_db)):
+def probes_brief(request: Request, user=Depends(require_member), db=Depends(get_db)):
     """Just whether each probe works, for the locations this person sees: no addresses."""
+    thresholds = limits(request)
     seen = visible_locations(db, user)
     extra = {}
     for row in db.scalars(select(ProbeExtraLocation)):
@@ -674,6 +683,7 @@ def probes_brief(user=Depends(require_member), db=Depends(get_db)):
         )
         brief["location_id"] = x.location_id if seen is None or x.location_id in seen else None
         brief["extra_location_ids"] = [p for p in places if p != x.location_id]
+        brief["health_issues"] = probe_issues(x, thresholds)  # words only, nothing private
         result.append(brief)
     return result
 

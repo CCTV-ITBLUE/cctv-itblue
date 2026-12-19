@@ -568,7 +568,13 @@ function showLiveGrid(locationId,first=0){
     $('#live-next')?.addEventListener('click',()=>showLiveGrid(locationId,next));
     askStillWatching(view,()=>showLiveGrid(locationId,first));
 }
-function locationRow(item){const devices=state.devices.filter(d=>d.location_id===item.id);const ok=devices.filter(d=>d.is_active&&d.status==='online'&&!d.stale).length;return `<article class="row-card"><div class="row-title"><div class="row-icon" aria-hidden="true">${icon('locations')}</div><div><h3>${esc(item.name)}</h3><p>${esc(orgName(item.organization_id))}${item.address?' · '+esc(item.address):''}</p></div></div><div class="row-meta"><p><strong>${ok} / ${devices.length}</strong>kamer działa</p>${devices.length?badge(ok===devices.length?'online':'unknown',ok===devices.length?'Wszystko działa':'Sprawdź kamery'):badge('unknown','Brak kamer')}<div class="actions">${button('Otwórz →','location-open',item.id)}${page==='locations'?button('Serwis','location-maintenance',item.id)+button('Alarmy','location-alarm-settings',item.id,'quiet')+button('Edytuj','edit-location',item.id,'quiet')+button('Archiwizuj','archive-location',item.id,'quiet'):''}</div></div></article>`;}
+// Ten sam stan i te same słowa co w Przeglądzie (locationHealth), z powodem w podpowiedzi.
+const levelBadge={fault:'offline',warning:'auth_error',setup:'unknown',ok:'online'};
+function locationBadge(item,devices){
+    const health=locationHealth(item,probeAt(item.id),devices),level=overviewLevels.find(x=>x.id===health.level);
+    return `<span title="${esc(health.reason)}">${badge(levelBadge[health.level],level.one)}</span>`;
+}
+function locationRow(item){const devices=state.devices.filter(d=>d.location_id===item.id);const ok=devices.filter(d=>d.is_active&&d.status==='online'&&!d.stale).length;return `<article class="row-card"><div class="row-title"><div class="row-icon" aria-hidden="true">${icon('locations')}</div><div><h3>${esc(item.name)}</h3><p>${esc(orgName(item.organization_id))}${item.address?' · '+esc(item.address):''}</p></div></div><div class="row-meta"><p><strong>${ok} / ${devices.length}</strong>kamer działa</p>${locationBadge(item,devices)}<div class="actions">${button('Otwórz →','location-open',item.id)}${page==='locations'?button('Serwis','location-maintenance',item.id)+button('Alarmy','location-alarm-settings',item.id,'quiet')+button('Edytuj','edit-location',item.id,'quiet')+button('Archiwizuj','archive-location',item.id,'quiet'):''}</div></div></article>`;}
 // Przegląd: jeden wiersz na lokalizację, najpilniejsze na górze. Szczegóły są po otwarciu lokalizacji.
 const overviewLevels=[
     {id:'fault',label:'Awarie',one:'Awaria',color:'red'},{id:'warning',label:'Do sprawdzenia',one:'Do sprawdzenia',color:'yellow'},
@@ -584,6 +590,9 @@ function plural(n,one,few,many){
 function nameList(items){
     return items.slice(0,2).map(d=>d.name).join(', ')+(items.length>2?` i ${items.length-2} więcej`:'');
 }
+const probeIssueText={clock_skew:'zegar jest rozregulowany, testy wstrzymane',disk_low:'kończy się miejsce na dysku',
+    queue_backlog:'zalega dużo niewysłanych wyników',queue_quarantine:'część wyników odrzucona',queue_full:'kolejka wyników jest pełna',
+    cycle_overdue:'testy nie nadążają za odstępem',cpu_hot:'przegrzewa się'};
 function locationHealth(location,probe,cameras){
     const active=cameras.filter(d=>d.is_active);
     const working=active.filter(d=>d.status==='online'&&!d.stale&&!d.auth_suspended_at).length;
@@ -609,9 +618,9 @@ function locationHealth(location,probe,cameras){
     const stale=active.filter(d=>d.stale&&d.last_tested_at);
     if(stale.length)return result('warning','Brak świeżych pomiarów: '+nameList(stale));
     if(fresh.length)return result('warning','Czeka na pierwszy test: '+nameList(fresh));
-    const health=probe.system_health||{};
-    if(health.clock_ok===false)return result('warning','Zegar sondy jest rozregulowany');
-    if(health.queue_full)return result('warning','Kolejka wyników sondy jest pełna');
+    // The same rule as the central's alarm "Problem działania sondy" (app/kernel/probe_health.py).
+    const issue=(probe.health_issues||[])[0];
+    if(issue)return result('warning',(/^sonda\b/i.test(probe.name)?'':'Sonda ')+probe.name+': '+(probeIssueText[issue]||'problem działania'));
     if(working<active.length)return result('warning','Część kamer nie ma diagnozy');
     if(problems.length)return result('warning',`Rejestrator ${problems[0].recorder}: ${problems[0].title}. ${problems[0].text}`);
     const blind=state.recorders.find(r=>r.location_id===location.id&&(r.status!=='online'||recordingAnswer(r)[0]==='unknown'&&!(r.channels.length&&r.channels.every(x=>x.state==='unwatched'))));
