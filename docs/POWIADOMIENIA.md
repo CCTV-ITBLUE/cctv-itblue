@@ -14,9 +14,12 @@ sondę, polski opis przyczyny, początek, ostatni dobry pomiar i link do incyden
 | Konflikt sondy | Osobny incydent, także gdy centrala blokuje dalsze żądania sondy |
 | Sonda nigdy się nie połączyła | 10 minut od utworzenia, jeśli monitoring jest uruchomiony |
 | Telemetria | Zegar poza normą, mało dysku, zaległa/pełna kolejka, kwarantanna, za długi cykl, temperatura ≥80°C |
-| Przypomnienie | Co 10 minut, dopóki nikt nie przyjmie incydentu |
+| Przypomnienie | 30 minut po wysłaniu alarmu, potem co 1, 2 i 4 godziny, dopóki nikt nie przyjmie incydentu; przypomnienia jednej lokalizacji należne w ciągu 15 minut idą razem |
 | Eskalacja | Po 30 minutach bez przyjęcia: krytyczna ważność i oznaczenie PILNE |
 | Nowa wiadomość o awarii | Odczekanie 20 s, aby zebrać krótki powrót; worker wysyłki co około 5 s |
+| Kilka awarii jednej lokalizacji | Wiadomości tego samego rodzaju (awaria, przypomnienie, powrót) należne w ciągu 2 minut idą jako jedna, z listą urządzeń |
+| Powrót sondy po przerwie | Wyniki zebrane przez sondę w czasie, gdy centrala jej nie widziała, nie otwierają nowych alarmów; brak świeżych pomiarów liczy się od powrotu sondy |
+| Brak kopii bazy poza serwerem | Raz w tygodniu; inne problemy kopii raz na dobę |
 
 Parametry są w `alarms/settings.py` (`ALARM_...`) i `notifications/settings.py`
 (`NOTIFY_INITIAL_DELAY_S`, `NOTIFY_MAX_ATTEMPTS`). Przykłady w `.env.example`.

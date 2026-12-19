@@ -855,21 +855,21 @@ def sweep(context, now=None):
         db.flush()
         waiting = []
         for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):
-            if not db.scalar(
-                select(KernelEvent.id).where(
+            announced = db.scalar(
+                select(func.min(KernelEvent.occurred_at)).where(
                     KernelEvent.topic == "alarm.opened.v1",
                     KernelEvent.subject_id == str(incident.id),
                 )
-            ):
+            )
+            if not announced:
                 publish(db, "alarm.opened.v1", str(incident.id), snapshot(db, incident))
                 db.flush()
+                announced = now
             if incident.acknowledged_at or (incident.muted_until and incident.muted_until > now):
                 continue
             if maintenance_until(db, incident.device_id, now, location_id=incident.location_id):
                 continue
-            due = reminder_due(incident, cfg)
-            if due:
-                waiting.append((incident, due))
+            waiting.append((incident, reminder_due(incident, announced, cfg)))
         # One due reminder brings the others of its location due soon, so they come as one.
         together = timedelta(seconds=REMINDER_TOGETHER_S)
         places = {i.location_id for i, due in waiting if now >= due}
@@ -882,13 +882,13 @@ def sweep(context, now=None):
         db.commit()
 
 
-def reminder_due(incident, cfg):
-    """When the next reminder is due; none before the alarm itself reached anybody."""
+def reminder_due(incident, announced, cfg):
+    """When the next reminder is due. The first counts from when the alarm went out, not from
+    the start of the fault, which may lie far back (a probe sending what it kept)."""
     if incident.next_reminder_at:
         return incident.next_reminder_at
-    if not incident.notification_sent_at:
-        return None  # Nobody was told yet: a reminder of it would be the first news.
-    return incident.notification_sent_at + reminder_gap(incident, cfg)
+    since = incident.notification_sent_at or max(announced, incident.opened_at)
+    return since + reminder_gap(incident, cfg)
 
 
 def reminder_gap(incident, cfg):

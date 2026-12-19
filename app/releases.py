@@ -31,7 +31,7 @@ RELEASES = (
         changes=(
             "Kilka awarii w jednej lokalizacji przychodzi jako jedna wiadomość, z listą urządzeń.",
             "Po powrocie sondy zaległe wyniki z czasu awarii nie wywołują już fali alarmów kamer.",
-            "Przypomnienia rzadziej: po 30 min, potem co 1, 2 i 4 godziny; z jednej lokalizacji razem.",
+            "Przypomnienia rzadziej: po 30 min, potem co 1, 2 i 4 godziny; z lokalizacji razem.",
             "Brak kopii bazy poza serwerem zgłaszany raz w tygodniu zamiast codziennie.",
         ),
     ),
