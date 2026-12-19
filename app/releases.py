@@ -27,6 +27,20 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.13.0",
+        changes=(
+            "Nowe menu z 4 pozycji: Teraz, Lokalizacje, Raporty, Ustawienia. Na telefonie pasek "
+            "na dole ekranu.",
+            "Ekran Teraz zamiast Przeglądu: tylko miejsca z problemem, od kiedy trwa, kto przyjął, "
+            "i przycisk Przyjmuję. Działające lokalizacje zwinięte do jednej linii.",
+            "Ustawienia zbierają administrację: klienci, urządzenia, sondy, użytkownicy, kanały "
+            "powiadomień, incydenty, stan centrali, dziennik.",
+            "Moje powiadomienia przy nazwie konta. Jedna skala stanów z kształtem: Awaria, Uwaga, "
+            "Do dokończenia, Działa.",
+            "Telefon: przyciski co najmniej 44 px, ekran Moje powiadomienia mieści się w szerokości.",
+        ),
+    ),
+    Release(
         version="1.12.1",
         changes=(
             "Problem działania sondy (zegar, dysk, kolejka, tempo testów, temperatura) daje jej "

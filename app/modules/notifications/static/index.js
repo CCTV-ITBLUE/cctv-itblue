@@ -55,5 +55,5 @@ export function register(sdk){
  if(name==='notify-cancel'){await api(`/notifications/deliveries/${id}/cancel`,'POST');return saved('Wysyłka anulowana; historia prób zachowana.');}
  if(name==='notify-history'){const rows=await api(`/notifications/deliveries/${id}/attempts`);sdk.modal('Historia prób',rows.length?table(['Próba','Początek','Koniec','Stan','Kod'],rows.map(r=>[r.number,esc(fmt(r.started_at)),esc(fmt(r.finished_at)),esc(status[r.status]||r.status),esc(r.error_code||'—')])):empty('Brak prób','Wysyłka oczekuje na wykonanie.'));}
  }
- sdk.page({id:'notifications',group:'System',title:'Powiadomienia',order:60,description:'Kanały alarmowe i kontrola doręczeń.',render,action});
+ sdk.page({id:'notifications',group:'System',title:'Kanały powiadomień',order:60,description:'Kanały alarmowe i kontrola doręczeń.',render,action});
 }

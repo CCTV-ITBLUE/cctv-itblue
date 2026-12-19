@@ -569,19 +569,19 @@ function showLiveGrid(locationId,first=0){
     askStillWatching(view,()=>showLiveGrid(locationId,first));
 }
 // Ten sam stan i te same słowa co w Przeglądzie (locationHealth), z powodem w podpowiedzi.
-const levelBadge={fault:'offline',warning:'auth_error',setup:'unknown',ok:'online'};
 function locationBadge(item,devices){
     const health=locationHealth(item,probeAt(item.id),devices),level=overviewLevels.find(x=>x.id===health.level);
-    return `<span title="${esc(health.reason)}">${badge(levelBadge[health.level],level.one)}</span>`;
+    return `<span title="${esc(health.reason||level.one)}">${stateMark(health.level)}</span>`;
 }
 function locationRow(item){const devices=state.devices.filter(d=>d.location_id===item.id);const ok=devices.filter(d=>d.is_active&&d.status==='online'&&!d.stale).length;return `<article class="row-card"><div class="row-title"><div class="row-icon" aria-hidden="true">${icon('locations')}</div><div><h3>${esc(item.name)}</h3><p>${esc(orgName(item.organization_id))}${item.address?' · '+esc(item.address):''}</p></div></div><div class="row-meta"><p><strong>${ok} / ${devices.length}</strong>kamer działa</p>${locationBadge(item,devices)}<div class="actions">${button('Otwórz →','location-open',item.id)}${page==='locations'?button('Serwis','location-maintenance',item.id)+button('Alarmy','location-alarm-settings',item.id,'quiet')+button('Edytuj','edit-location',item.id,'quiet')+button('Archiwizuj','archive-location',item.id,'quiet'):''}</div></div></article>`;}
 // Przegląd: jeden wiersz na lokalizację, najpilniejsze na górze. Szczegóły są po otwarciu lokalizacji.
 const overviewLevels=[
-    {id:'fault',label:'Awarie',one:'Awaria',color:'red'},{id:'warning',label:'Do sprawdzenia',one:'Do sprawdzenia',color:'yellow'},
+    {id:'fault',label:'Awarie',one:'Awaria',color:'red'},{id:'warning',label:'Uwaga',one:'Uwaga',color:'yellow'},
     {id:'setup',label:'Do dokończenia',one:'Do dokończenia',color:'blue'},{id:'ok',label:'Działa',one:'Działa',color:'green'},
 ];
 const overviewPage=50;
 let overviewFilter='',overviewSearch='',overviewLimit=overviewPage;
+const nowPage=8;let nowAll=false;const nowOpen=new Set();
 const cameraFaults={offline:'brak łączności',auth_error:'błędne hasło',stream_error:'brak obrazu'};
 function plural(n,one,few,many){
     const tens=n%100,unit=n%10;
@@ -636,7 +636,7 @@ function overviewHealth(){
 function overviewRow(item){
     const level=overviewLevels.find(x=>x.id===item.level);
     return `<button type="button" class="overview-row" data-action="location-open" data-id="${esc(item.location.id)}">
-        <span class="overview-state ${level.color}"><span aria-hidden="true">●</span> ${esc(level.one)}</span>
+        <span class="overview-state">${stateMark(item.level)}</span>
         <span class="overview-name"><strong>${esc(item.location.name)}</strong><small>${esc(orgName(item.location.organization_id))}</small></span>
         <span class="overview-reason">${esc(item.reason)}</span>
         <span class="overview-cameras">${item.total?`${item.working} / ${item.total} kamer`:'Brak kamer'}</span></button>`;
@@ -653,25 +653,42 @@ function overviewList(health){
 function dashboard(){
     if(!state.organizations.length)return `<section class="welcome"><p class="eyebrow">ZACZNIJ TUTAJ</p><h2>Twoja pierwsza instalacja</h2><p>Dodaj klienta i lokalizację. Następnie połącz sondę i wpisz dane kamer. Pierwsze wyniki pojawią się automatycznie po uruchomieniu testów.</p>${button('Dodaj pierwszego klienta','new-organization','','primary')}<div class="steps"><div class="step"><b><span class="step-number">01</span>Klient</b>Dane firmy</div><div class="step"><b><span class="step-number">02</span>Lokalizacja</b>Obiekt i harmonogram</div><div class="step"><b><span class="step-number">03</span>Sonda</b>Połączenie z centralą</div><div class="step"><b><span class="step-number">04</span>Kamery</b>Adresy i profile połączenia</div></div></section>`;
     if(!state.locations.length)return empty('Tu pojawią się Twoje obiekty','Każda lokalizacja ma własną sondę i harmonogram testów.','Dodaj lokalizację','new-location');
+    // Teraz (etap B): only what needs attention, faults first, then the rest folded to one line.
     const health=overviewHealth();
     const count=id=>health.filter(x=>x.level===id).length;
     const faults=count('fault'),warnings=count('warning');
     const total=health.reduce((n,x)=>n+x.total,0),working=health.reduce((n,x)=>n+x.working,0);
-    const [color,title]=faults?['red',plural(faults,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię')]
-        :warnings?['yellow',plural(warnings,'lokalizacja','lokalizacje','lokalizacji')+' do sprawdzenia']
-        :count('ok')?['green','Wszystko działa']:['blue','Dokończ konfigurację'];
-    const incidents=state.dashboard.incidents||0;
-    const filters=overviewLevels.map(level=>`<button type="button" class="overview-filter" data-action="overview-filter" data-id="${level.id}" aria-pressed="${overviewFilter===level.id}">
-        <strong class="${count(level.id)?level.color:''}">${count(level.id)}</strong>${esc(level.label)}</button>`).join('');
-    return `<section class="overview-summary ${color}"><div><h2><span class="${color}" aria-hidden="true">●</span> ${esc(title)}</h2>
-        <p>${plural(health.length,'lokalizacja','lokalizacje','lokalizacji')} · działa ${working} z ${plural(total,'kamery','kamer','kamer')}</p></div>
-        ${incidents?button('Otwarte incydenty: '+incidents,'overview-incidents'):''}</section>
-        <div class="overview-filters" role="group" aria-label="Filtruj lokalizacje według stanu">${filters}</div>
-        <div class="dashboard-grid"><section class="dashboard-main" aria-label="Lokalizacje">
-        ${health.length>5||overviewSearch?`<label class="overview-search">Szukaj lokalizacji, klienta lub adresu<input id="overview-search" data-keep-focus type="search" value="${esc(overviewSearch)}" autocomplete="off"></label>`:''}
-        <div id="overview-results">${overviewList(health)}</div></section>
-        <aside id="dashboard-widgets" class="dashboard-widgets" aria-label="Dodatkowe informacje"></aside></div>`;
+    const title=faults||warnings?[faults&&plural(faults,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię'),
+        warnings&&plural(warnings,'lokalizacja wymaga','lokalizacje wymagają','lokalizacji wymaga')+' uwagi'].filter(Boolean).join(', ')
+        :count('ok')?'Wszystko działa':'Dokończ konfigurację';
+    const color=faults?'red':warnings?'yellow':count('ok')?'calm':'blue';
+    const problems=health.filter(x=>x.level==='fault'||x.level==='warning');
+    const shown=nowAll?problems:problems.slice(0,nowPage);
+    const quiet=level=>{const items=health.filter(x=>x.level===level);if(!items.length)return '';const open=nowOpen.has(level);
+        return `<button type="button" class="now-fold" data-action="now-fold" data-id="${level}" aria-expanded="${open}">${stateMark(level)} <span>${esc(plural(items.length,'lokalizacja','lokalizacje','lokalizacji'))} · ${open?'zwiń':'pokaż'}</span></button>`
+            +(open?`<div class="overview-list">${items.map(overviewRow).join('')}</div>`:'');};
+    return `<section class="overview-summary ${color}"><div><h2>${esc(title)}</h2>
+        <p>Działa ${count('ok')} z ${plural(health.length,'lokalizacji','lokalizacji','lokalizacji')} · ${working} z ${plural(total,'kamery','kamer','kamer')}</p></div></section>
+        ${shown.length?`<div class="now-list">${shown.map(nowCard).join('')}</div>`:''}
+        ${problems.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
+        ${quiet('setup')}${quiet('ok')}
+        <div id="dashboard-widgets" class="now-widgets" aria-label="Centrala"></div>
+        ${sdk.hasPage('incidents')?`<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty i historia →</button></p>`:''}`;
 }
+// One problem location: what is wrong, since when, who took it, and the two things to do.
+function nowCard(item){
+    const open=(state.openIncidents||[]).filter(i=>(i.location_ids||[i.location_id]).includes(item.location.id));
+    const since=open.reduce((a,i)=>!a||i.opened_at<a?i.opened_at:a,'');
+    const waiting=open.filter(i=>!i.acknowledged_at);
+    const taken=open.find(i=>i.acknowledged_at)?.acknowledged_by;
+    const who=!open.length?'':waiting.length?(item.level==='fault'?'nikt nie przyjął':''):'przyjął '+taken;
+    const meta=[orgName(item.location.organization_id),since&&'od '+elapsedText(secondsAgo(since)),who].filter(Boolean).join(' · ');
+    return `<article class="now-card ${item.level}"><div class="now-text"><h3>${stateMark(item.level)}<span>${esc(item.location.name)}</span></h3>
+        <p class="now-reason">${esc(item.reason)}</p><p class="now-meta">${esc(meta)}${item.total?` · ${item.working} z ${item.total} kamer działa`:''}</p></div>
+        <div class="now-actions">${waiting.length?button('Przyjmuję','now-ack',item.location.id,'primary'):''}${button('Otwórz','location-open',item.location.id)}</div></article>`;
+}
+// Każdy stan ma własny kształt, nie tylko kolor (WCAG 1.4.1): kwadrat, trójkąt, kółko, kółko przerywane.
+function stateMark(level){const meta=overviewLevels.find(x=>x.id===level);return `<span class="state-mark ${level}"><i aria-hidden="true"></i>${esc(meta.one)}</span>`;}
 function deviceCard(d){
     const status = !d.is_active ? 'unknown' : d.auth_suspended_at ? 'skipped_auth_frozen' : d.stale ? 'unknown' : d.status;
     const profile = cameraProfiles.find(profile=>profile.id===d.camera_profile)?.name || 'RTSP';
@@ -1538,6 +1555,13 @@ if(name.startsWith('new-')||name.startsWith('edit-'))return edit(mapping[name.sp
 if(name==='overview-filter'){overviewLimit=overviewPage;return navigate(overviewFilter===id?'dashboard':'dashboard/'+id);}
 if(name==='overview-more'){overviewLimit+=overviewPage;return render();}
 if(name==='overview-incidents')return navigate('incidents');
+if(name==='now-all'){nowAll=true;return render();}
+if(name==='now-fold'){nowOpen.has(id)?nowOpen.delete(id):nowOpen.add(id);return render();}
+if(name==='now-ack'){
+    const waiting=(state.openIncidents||[]).filter(i=>!i.acknowledged_at&&(i.location_ids||[i.location_id]).includes(id));
+    for(const incident of waiting)await api(`/incidents/${incident.id}/ack`,'POST');
+    return sdk.saved(waiting.length>1?`Przyjęto ${waiting.length} awarie`:'Przyjęto awarię');
+}
 if(name==='location-open'){locationFilter=id;return navigate('devices');}
 if(name.startsWith('archive-')){const kind=mapping[name.split('-')[1]],item=byId(kind,id);return confirmAction('Archiwizuj: '+item.name,'Obiekt przestanie być monitorowany i zniknie z aktywnych list. Historia pozostanie w bazie.',()=>api(`/${kind}/${id}/archive`,'POST'),item.name);}
 if(name==='unfreeze')return confirmAction('Wznów testy kamery','Upewnij się, że dane logowania są poprawne. Ponowne dwa odrzucenia autoryzacji znów zawieszą testy.',()=>api(`/devices/${id}/unfreeze`,'POST'));
@@ -1630,9 +1654,9 @@ async function render(){
  $('#location-filter')?.addEventListener('change',e=>{locationFilter=e.target.value;render();});
  if($('#dashboard-widgets'))await sdk.renderWidgets($('#dashboard-widgets'));
 }
-const titles={dashboard:'Przegląd',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',events:'Dziennik działań'};
+const titles={dashboard:'Teraz',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',events:'Dziennik działań'};
 for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,organizations:10,locations:20,devices:30,probes:40,events:90}[id],
- description:{dashboard:'Które lokalizacje działają, a które wymagają uwagi.'}[id]||'Dane i obsługa monitoringu.',
+ description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Klienci i ich lokalizacje.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Kamery i rejestratory.',probes:'Sondy, ich przypisanie i program.'}[id]||'',
  create:id==='probes'?()=>action('add-probe'):
     ['organizations','locations','devices'].includes(id)?()=>edit(id):null,
  createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],
@@ -1648,6 +1672,9 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     const values=await Promise.all(keys.map(k=>api('/'+k)));
     await usage;
     keys.forEach((k,i)=>state[{'probe-enrollment':'probeEnrollment','probes/brief':'probes'}[k]||k]=values[i]);
+    // Teraz shows since when and who took each problem; without the alarm module it simply has no buttons.
+    if(id==='dashboard')state.openIncidents=sdk.hasPage('incidents')?await api('/incidents?state=open&limit=1000').catch(()=>[]):[];
+    sdk.navCount?.('dashboard',state.locations.length?overviewHealth().filter(x=>x.level==='fault').length:0);
     if(id==='probes')await loadProbeDetails();
     await render();
  }, action});

@@ -1,5 +1,17 @@
 # Zmiany
 
+## 1.13.0 — nowy panel, etap B
+
+Na podstawie audytu panelu (audyt_panelu.html) i zaakceptowanego podglądu (panel_nowy_podglad.html).
+
+- Menu ma 4 miejsca (`MAIN` w `app/static/app.js`): Teraz, Lokalizacje, Raporty, Ustawienia (tylko Administrator). Pozostałe strony mają swoje miejsce nadrzędne (`PARENT`, `SETTINGS`), które jest podświetlone, a ścieżka u góry prowadzi z powrotem. Na telefonie menu jest paskiem na dole ekranu.
+- Ekran Teraz (dawny Przegląd): podsumowanie jednym zdaniem i karta dla każdej lokalizacji z awarią lub uwagą — powód, od kiedy, kto przyjął, przyciski Przyjmuję (przyjmuje wszystkie otwarte incydenty tej lokalizacji) i Otwórz. Lokalizacje „Do dokończenia” i działające są zwinięte. Liczba lokalizacji z awarią przy pozycji Teraz w menu.
+- Widżet „Otwarte incydenty” usunięty (karty Teraz pokazują to samo); widżet centrali pokazuje się tylko przy problemie.
+- Ustawienia: spis stron administracji w sekcjach Instalacje, Ludzie i powiadomienia, Monitoring, Centrala.
+- Jedna skala stanów z kształtem (kwadrat, trójkąt, kółko, kółko przerywane): Awaria, Uwaga (dawniej „Do sprawdzenia”), Do dokończenia, Działa; działające bez koloru.
+- Telefon: cele dotyku min. 44 px, „Moje powiadomienia” mieści się w 375 px.
+- Bez migracji, bez zmian w API i w sondzie.
+
 ## 1.12.1
 
 - Poprawka z audytu panelu: sonda połączona z centralą, ale z problemem działania (zegar, mało miejsca, zaległa lub pełna kolejka, odrzucone wyniki, testy nie nadążają, przegrzanie), zmienia stan swoich lokalizacji na „Do sprawdzenia” z powodem. Wcześniej panel sprawdzał tylko zegar i pełną kolejkę, a Użytkownik nie widział żadnego z tych problemów.

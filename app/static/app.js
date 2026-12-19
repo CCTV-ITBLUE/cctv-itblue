@@ -10,8 +10,23 @@ const isAdmin=()=>me?.role==='admin';
 const pages = new Map();
 const widgets = new Map();
 const widgetCache = new Map();
-// Menu sections in display order; a page without a known group goes to the last one.
-const groups = ['Monitoring','Instalacje','System'];
+// The menu has four places (audyt panelu, etap B). Every other page belongs under one of them:
+// it is opened from that place and keeps it highlighted.
+const MAIN=['dashboard','locations','reports','settings'];
+const PARENT={incidents:'dashboard',devices:'locations'};
+const parentOf=id=>MAIN.includes(id)?id:PARENT[id]||(id==='my-notifications'?null:'settings');
+// Ustawienia: the administration pages in sections, with one line on what each is for.
+const SETTINGS=[
+ ['Instalacje',{organizations:'Klienci i ich lokalizacje',devices:'Kamery i rejestratory wszystkich lokalizacji',probes:'Dodawanie sond, przypisanie i aktualizacje programu'}],
+ ['Ludzie i powiadomienia',{users:'Konta, role i dostęp do lokalizacji',notifications:'Telegram, e-mail, push i stan wysyłek'}],
+ ['Monitoring',{incidents:'Wszystkie incydenty i ich historia'}],
+ ['Centrala',{operations:'Czy centrala, alarmy i kanały działają',events:'Kto, co i kiedy zmienił'}]];
+function settingsPage(){
+ const known=new Set(SETTINGS.flatMap(([,items])=>Object.keys(items)));
+ const other=[...pages.values()].filter(p=>parentOf(p.id)==='settings'&&p.id!=='settings'&&!known.has(p.id));
+ const sections=[...SETTINGS.map(([name,items])=>[name,Object.entries(items).filter(([id])=>pages.has(id))]),['Inne',other.map(p=>[p.id,p.description||''])]].filter(([,items])=>items.length);
+ $('#page-body').innerHTML=sections.map(([name,items])=>`<section class="settings-group" aria-label="${esc(name)}"><h2>${esc(name)}</h2><div class="settings-list">${items.map(([id,text])=>`<button type="button" class="settings-item" data-nav="${esc(id)}">${icon(id)}<span><strong>${esc(pages.get(id).title)}</strong><small>${esc(text)}</small></span><span class="chevron" aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('');
+}
 const refreshEvery=15000;
 let listQuery='',listRoute='';
 let csrf='', logged=false, loading=false, rerender=false, route=['dashboard'], nextRefresh=Date.now()+refreshEvery;
@@ -25,17 +40,19 @@ async function api(path,method='GET',body){
 function showLogin(){logged=false;csrf='';me=null;document.body.classList.remove('role-user');$('#application').hidden=true;$('#login').hidden=false;$('#page-body').replaceChildren();if($('#modal').open)$('#modal').close();}
 function navigate(path){const value='#/'+path;if(location.hash===value)routeChanged();else location.hash=value;}
 async function saved(message='Zapisano zmiany'){if($('#modal').open)$('#modal').close();toast(message);await refresh(true);}
-const sdk={...ui,api,navigate,refresh,saved,isAdmin,me:()=>me,page(def){if(pages.has(def.id))throw new Error('Powtórzona strona modułu');if(!isAdmin()&&!memberPages.has(def.id))return;pages.set(def.id,def);}, hasPage:id=>pages.has(id),
- // A module adds a box to the Przegląd page: {id,title,order,link:{label,page},render()->html}.
+// A number on a place of the menu, e.g. locations with a fault on Teraz; 0 hides it.
+function navCount(id,n){const el=document.querySelector(`[data-count="${CSS.escape(id)}"]`);if(!el)return;el.hidden=!n;el.textContent=n||'';el.closest('.nav-item')?.setAttribute('aria-label',pages.get(id)?.title+(n?`, ${n} z awarią`:''));}
+const sdk={...ui,api,navigate,refresh,saved,isAdmin,navCount,me:()=>me,page(def){if(pages.has(def.id))throw new Error('Powtórzona strona modułu');if(!isAdmin()&&!memberPages.has(def.id))return;pages.set(def.id,def);}, hasPage:id=>pages.has(id),
+ // A module adds a box to the Teraz page: {id,title,order,link:{label,page},render()->html}; '' hides it.
  widget(def){if(widgets.has(def.id))throw new Error('Powtórzony widżet modułu');if(!isAdmin()&&!memberWidgets.has(def.id))return;widgets.set(def.id,def);},
  // Fills a container with widget boxes. Last known content is shown at once, so a refresh never blanks a box.
  renderWidgets};
 async function renderWidgets(host){
  const list=[...widgets.values()].sort((a,b)=>(a.order??100)-(b.order??100));
- host.innerHTML=list.map(w=>`<section class="widget" data-widget="${esc(w.id)}" aria-labelledby="widget-${esc(w.id)}"><div class="widget-head"><h2 id="widget-${esc(w.id)}">${esc(w.title)}</h2>${w.link?`<button type="button" class="quiet widget-link" data-nav="${esc(w.link.page)}">${esc(w.link.label)} →</button>`:''}</div><div class="widget-body">${widgetCache.get(w.id)??'<p class="widget-empty">Wczytywanie…</p>'}</div></section>`).join('');
+ host.innerHTML=list.map(w=>`<section class="widget" ${widgetCache.get(w.id)===''?'hidden ':''}data-widget="${esc(w.id)}" aria-labelledby="widget-${esc(w.id)}"><div class="widget-head"><h2 id="widget-${esc(w.id)}">${esc(w.title)}</h2>${w.link?`<button type="button" class="quiet widget-link" data-nav="${esc(w.link.page)}">${esc(w.link.label)} →</button>`:''}</div><div class="widget-body">${widgetCache.get(w.id)??'<p class="widget-empty">Wczytywanie…</p>'}</div></section>`).join('');
  await Promise.all(list.map(async w=>{
   let html;try{html=await w.render();widgetCache.set(w.id,html);}catch(error){html=`<p class="widget-error" role="alert">Nie udało się wczytać: ${esc(error.message)}</p>`;}
-  const body=host.querySelector(`[data-widget="${CSS.escape(w.id)}"] .widget-body`);if(body)body.innerHTML=html;
+  const body=host.querySelector(`[data-widget="${CSS.escape(w.id)}"] .widget-body`);if(body){body.innerHTML=html;body.parentElement.hidden=!html;}
  }));
 }
 function showVersion(version){const b=$('#version');if(!b||!version)return;b.textContent='v'+version;b.setAttribute('aria-label',`Wersja centrali v${version} – historia zmian`);}
@@ -66,11 +83,10 @@ async function enter(user){
  for(const module of modules){if(!module.ui)continue;const extension=await import(module.ui);extension.register(sdk);}
  if(isAdmin())registerUsers(sdk);
  if(modules.some(m=>m.id==='notifications'))registerMine(sdk);
- const known=[...groups];for(const p of pages.values())if(p.group&&!known.includes(p.group))known.push(p.group);
- const section=p=>known.includes(p.group)?p.group:known.at(-1);
- $('nav').innerHTML=known.map((name,i)=>{const items=[...pages.values()].filter(p=>section(p)===name).sort((a,b)=>a.order-b.order);
-  return items.length?`<div class="nav-group" role="group" aria-label="${esc(name)}"><div class="nav-group-label" aria-hidden="true">${esc(name)}</div>${items.map(p=>`<button data-page="${esc(p.id)}" class="nav-item" title="${esc(p.title)}">${icon(p.id)}<span class="nav-text">${esc(p.title)}</span></button>`).join('')}</div>`:'';}).join('');
+ if(isAdmin())sdk.page({id:'settings',group:'System',title:'Ustawienia',order:100,description:'Klienci, sondy, ludzie, powiadomienia i stan centrali.',render:settingsPage});
+ $('nav').innerHTML=MAIN.filter(id=>pages.has(id)).map(id=>{const p=pages.get(id);return `<button data-page="${esc(id)}" class="nav-item" title="${esc(p.title)}">${icon(id)}<span class="nav-text">${esc(p.title)}</span><span class="nav-count" data-count="${esc(id)}" hidden></span></button>`;}).join('');
  $('nav').querySelectorAll('[data-page]').forEach(n=>n.addEventListener('click',()=>navigate(n.dataset.page)));
+ $('#mine').hidden=!pages.has('my-notifications');
  logged=true;$('#operator-name').textContent=(user.display_name||user.username)+(isAdmin()?'':' · Użytkownik');$('#login').hidden=true;$('#application').hidden=false;loadVersion();routeChanged();
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>toast('Powiadomienia tej przeglądarki są niedostępne.'));
 }
@@ -79,8 +95,13 @@ function routeChanged(){
  if(!logged)return;
  let page=pages.get(route[0]);
  if(!page){$('#page-title').textContent='Moduł niedostępny';$('#page-description').textContent='Ten moduł nie jest włączony w centrali.';$('#page-body').innerHTML=ui.empty('Brak tej strony','Wybierz dostępny moduł z menu.');$('#create').hidden=true;return;}
- for(const n of document.querySelectorAll('[data-page]')){n.classList.toggle('active',n.dataset.page===page.id);n.setAttribute('aria-current',n.dataset.page===page.id?'page':'false');}
- $('#breadcrumb').textContent=page.title;$('#page-eyebrow').textContent=(page.group||'').toUpperCase();if(listQuery&&route.join('/')!==listRoute)listQuery='';listRoute=route.join('/');$('#page-filter').value=listQuery;$('#page-title').textContent=page.title;$('#page-description').textContent=page.description||'';
+ const parent=parentOf(page.id);
+ for(const n of document.querySelectorAll('[data-page]')){n.classList.toggle('active',n.dataset.page===parent);n.setAttribute('aria-current',n.dataset.page===page.id?'page':'false');}
+ $('#mine').classList.toggle('active',page.id==='my-notifications');
+ // Under a place of the menu, the way back is its name.
+ const up=parent&&parent!==page.id&&pages.get(parent);
+ $('#breadcrumb-parent').innerHTML=up?`<button type="button" class="quiet crumb" data-nav="${esc(parent)}">${esc(up.title)}</button><span aria-hidden="true">/</span>`:'';
+ $('#breadcrumb').textContent=page.title;$('#page-eyebrow').textContent=up?up.title.toUpperCase():'';if(listQuery&&route.join('/')!==listRoute)listQuery='';listRoute=route.join('/');$('#page-filter').value=listQuery;$('#page-title').textContent=page.title;$('#page-description').textContent=page.description||'';
  $('#create').hidden=!page.create||!isAdmin();$('#create').textContent=page.createLabel||'+ Dodaj';$('#page-body').replaceChildren();
  refresh(true);
 }
@@ -103,6 +124,7 @@ async function refresh(force=false){
 $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget;const b=$('button',form);b.disabled=true;$('#login-error').textContent='';try{await enter(await api('/auth/login','POST',Object.fromEntries(new FormData(form))));form.reset();}catch(error){$('#login-error').textContent=error.message;}finally{b.disabled=false;}});
 $('#logout').addEventListener('click',async()=>{try{await api('/auth/logout','POST');showLogin();}catch(e){toast(e.message);}});
 $('#version')?.addEventListener('click',openReleases);
+$('#mine').addEventListener('click',()=>navigate('my-notifications'));
 $('#refresh').addEventListener('click',()=>refresh(true));
 // Generic list tools: a text filter and a count for any page that renders cards, tiles or table rows.
 // A report is never filtered: its print-out must hold every camera, as the CSV does.

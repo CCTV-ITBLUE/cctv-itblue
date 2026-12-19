@@ -25,10 +25,6 @@ export function register(sdk){
  if(name==='incident-mute')return formDialog('Wyciszenie powiadomień',field('Liczba minut','minutes','60','number','0 wznawia powiadomienia. Maksymalnie 10080.',true),async b=>{await api(`/incidents/${id}/mute`,'POST',{minutes:Number(b.minutes)});await saved();});
  if(name==='incident-assign'){const users=await api('/operators');return formDialog('Osoba prowadząca',sdk.selectField('Operator','username',users.map(u=>({id:u.username,name:u.username})),current?.assigned_to||'',true),async b=>{await api(`/incidents/${id}/assignee`,'PUT',{username:b.username||null});await saved();});}
  }
- sdk.widget({id:'incidents',title:'Otwarte incydenty',order:10,link:{label:'Wszystkie',page:'incidents'},async render(){
- const items=await api('/incidents?state=open&limit=5');
- if(!items.length)return '<p class="widget-empty">Brak otwartych incydentów.</p>';
- return `<ul class="widget-list">${items.map(i=>`<li><span class="widget-item">${esc(i.subject)}<small>${esc(i.location)}</small></span><span class="widget-meta">${badge(i.acknowledged_at?'unknown':'offline',i.acknowledged_at?'Przyjęty':'Otwarty')}<small>${esc(fmt(i.opened_at))}</small></span></li>`).join('')}</ul>`;
- }});
+ // Otwarte incydenty pokazuje ekran Teraz przy każdej lokalizacji (etap B), więc bez osobnego widżetu.
  sdk.page({id:'incidents',group:'Monitoring',title:'Incydenty',order:50,description:'Awarie, odpowiedzialni operatorzy i historia napraw.',render,action});
 }
