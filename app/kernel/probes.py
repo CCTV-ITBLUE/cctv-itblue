@@ -119,6 +119,8 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
     previous = (probe.system_health or {}).get("delivery")
     if previous:
         health["delivery"] = previous  # written by /results; a heartbeat must not erase it
+    if body.netwatch is not None:
+        health["netwatch"] = body.netwatch.model_dump() | {"received_at": now.isoformat()}
     probe.system_health = health
     probe.lan_ip = body.lan_ip
     probe.software_version = body.software_version
@@ -171,6 +173,7 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
         "config_version": version_of(served),
         "commands": commands,
         "accepts_usage": True,
+        "accepts_netwatch": True,
     }
 
 

@@ -220,6 +220,24 @@ class UsageRow(ApiModel):
     received: int = Field(ge=0, le=2**53)
 
 
+Moment = Annotated[str, StringConstraints(max_length=40, pattern=r"^[0-9T:+.Z-]{10,40}$")]
+
+
+class NetwatchAction(ApiModel):
+    step: Literal["reconnect", "restart_network", "reboot"]
+    at: Moment
+
+
+class NetwatchReport(ApiModel):
+    """The probe's network watchdog as the probe saw it. Words and times only."""
+
+    phase: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,30}$")] | None = None
+    written_at: Moment | None = None
+    lost_since: Moment | None = None
+    last_action: NetwatchAction | None = None
+    actions: list[NetwatchAction] = Field(default_factory=list, max_length=10)
+
+
 class HeartbeatRequest(ApiModel):
     instance_id: uuid.UUID
     boot_id: str = Field(min_length=1, max_length=128)
@@ -229,6 +247,7 @@ class HeartbeatRequest(ApiModel):
     health: ProbeHealth
     link: LinkReport | None = None
     usage: list[UsageRow] = Field(default_factory=list, max_length=100)
+    netwatch: NetwatchReport | None = None
     _utc = field_validator("sent_at")(require_aware_utc)
     _ip = field_validator("lan_ip")(valid_ip)
 

@@ -27,6 +27,14 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.12.0",
+        changes=(
+            "Stan strażnika sieci sondy widać w panelu (lista kontrolna sondy) i w /sondy.",
+            "Ostatni krok strażnika (ponowne połączenie, restart sieci, restart sondy) z czasem.",
+            "Wymaga sondy 1.6.0; starsze sondy działają jak dotąd, bez tego wiersza.",
+        ),
+    ),
+    Release(
         version="1.11.0",
         changes=(
             "Bot Telegram według roli: każdy widzi w menu tylko swoje polecenia.",

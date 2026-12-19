@@ -29,7 +29,7 @@ from agent.queue import State
 from agent.quick import QuickChecks
 from agent.recorder import inspect_recorder
 from agent.recordings import plain, recorder_view
-from agent.screen import default_route
+from agent.screen import default_route, netwatch_brief, netwatch_report
 
 log = logging.getLogger("cctv.probe")
 
@@ -150,6 +150,7 @@ class Probe:
         self.quick = QuickChecks(self)
         self.quick_interval_s = 0  # off until the central says otherwise
         self.usage_wanted = False
+        self.netwatch_wanted = False  # until the central says it reads the watchdog
         self.usage_sent_at = None
         self.tasks = []
         self.last_tasks = 0.0
@@ -355,6 +356,7 @@ class Probe:
             self.usage_sent_at = time.monotonic()
         data = self.request("POST", "heartbeat", json=body)
         self.usage_wanted = bool(data.get("accepts_usage"))
+        self.netwatch_wanted = bool(data.get("accepts_netwatch"))
         if "usage" in body:
             self.state.usage_reported(body["usage"])
         for item in data["commands"]:
@@ -405,6 +407,13 @@ class Probe:
         }
         if self.usage_due() and (rows := self.state.usage()):
             body["usage"] = rows
+        if self.netwatch_wanted:
+            try:
+                brief = netwatch_brief(netwatch_report())
+            except Exception:  # the watchdog's report must never cost a heartbeat
+                brief = None
+            if brief is not None:
+                body["netwatch"] = brief
         return body
 
     def heartbeat_loop(self):

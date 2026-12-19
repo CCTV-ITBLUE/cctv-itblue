@@ -166,6 +166,20 @@ function probeLoad(h){
         h.cpu_temp_c!=null&&'Temperatura '+Math.round(h.cpu_temp_c)+' °C',h.disk_free_mb!=null&&'Wolne miejsce '+(h.disk_free_mb/1024).toFixed(1)+' GB']
         .filter(Boolean).map(esc).join(' · ')||'Brak danych z urządzenia';
 }
+// Strażnik sieci: te same stany co na ekranie sondy (app/kernel/watchdog.py).
+const netwatchPhases={ok:['ok','czuwa'],router_ok:['ok','czuwa; router odpowiada, więc łącze sondy działa'],unknown:['none','czeka, aż sonda połączy się z centralą'],
+    no_program:['none','czeka na program sondy'],update_running:['ok','czeka na koniec aktualizacji'],router_unknown:['warn','router tej sieci nigdy nie odpowiedział; strażnik nie zadziała'],
+    lost:['warn','sonda nie widzi routera; strażnik czeka'],reconnect:['warn','ponownie łączy sieć'],restart_network:['warn','restartuje obsługę sieci'],
+    reboot:['warn','restartuje sondę'],reboot_held:['warn','restart sondy wstrzymany (najwyżej raz na 6 godzin)']};
+const netwatchSteps={reconnect:'ponowne połączenie',restart_network:'restart sieci',reboot:'restart sondy'};
+function netwatchCheck(n){
+    if(!n||typeof n!=='object')return null;
+    const written=Date.parse(n.written_at),received=Date.parse(n.received_at);
+    if(!written||!received||received-written>120000)return['warn','nie działa'];
+    const [level,text]=netwatchPhases[n.phase]||['none','stan nieznany'];
+    const last=n.last_action||{};
+    return [level,text+(netwatchSteps[last.step]&&last.at?'; ostatnio '+netwatchSteps[last.step]+' '+agoText(last.at):'')];
+}
 function cameraInterval(d){return d.scan_interval_s||byId('locations',d.location_id)?.scan_interval_s||null;}
 const checkLevels={ok:['Dobrze','ok'],warn:['Uwaga','warn'],bad:['Błąd','bad'],none:['Brak danych','info']};
 // Same names and order as on the probe's own screen, so both can be compared by phone.
@@ -194,6 +208,8 @@ function probeChecks(p,cameras){
     const hot=h.cpu_temp_c>=70,full=h.ram_percent>=85,low=h.disk_free_mb!=null&&h.disk_free_mb<1024;
     add('Urządzenie',hot||full||low?'warn':h.cpu_percent==null&&h.ram_percent==null?'none':'ok',probeLoad(h),
         low?'Brakuje miejsca na dysku sondy.':hot?'Sonda się przegrzewa. Popraw chłodzenie.':'Kończy się pamięć sondy.');
+    const guard=netwatchCheck(h.netwatch);
+    if(guard)add('Strażnik sieci',guard[0],guard[1],guard[0]==='warn'?'Szczegóły na ekranie sondy i w: journalctl -u cctv-probe-netwatch -n 30':'');
     return out;
 }
 function cameraCheck(c){

@@ -105,6 +105,39 @@ def netwatch_report(path=NETWATCH, unit=NETWATCH_UNIT):
     return data if isinstance(data, dict) else {}
 
 
+NETWATCH_REPORTED = {"reconnect", "restart_network", "reboot"}
+
+
+def netwatch_brief(report):
+    """What the central gets about the watchdog: known words and timestamps only, never more.
+
+    None when not installed. Anything odd is dropped, so a strange file can never make the
+    central refuse the heartbeat.
+    """
+    if report is None:
+        return None
+
+    def moment(value):
+        when = parse(value)
+        return when.isoformat(timespec="seconds") if when else None
+
+    def action(value):
+        if isinstance(value, dict) and value.get("step") in NETWATCH_REPORTED:
+            at = moment(value.get("at"))
+            return {"step": value["step"], "at": at} if at else None
+        return None
+
+    phase = report.get("phase")
+    actions = report.get("actions") if isinstance(report.get("actions"), list) else []
+    return {
+        "phase": phase if phase in NETWATCH_PHASES else None,
+        "written_at": moment(report.get("written_at")),
+        "lost_since": moment(report.get("lost_since")),
+        "last_action": action(report.get("last_action")),
+        "actions": [x for x in (action(a) for a in actions[-10:]) if x],
+    }
+
+
 def netwatch_state(report, now):
     """(level, value, hint) of the network watchdog for the screen."""
     written = parse(report.get("written_at"))

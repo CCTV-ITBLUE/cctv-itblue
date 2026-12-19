@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.12.0 i sonda 1.6.0
+
+- Sonda 1.6.0 dołącza do raportu co 30 sekund skrót stanu strażnika sieci: fazę, początek utraty routera, ostatni krok i do 10 ostatnich kroków z czasem. Tylko znane słowa i znaczniki czasu, nic więcej z pliku strażnika. Sonda wysyła go dopiero, gdy centrala potwierdzi, że go przyjmuje (`accepts_netwatch`), więc kolejność aktualizacji nie ma znaczenia. Błąd odczytu nigdy nie zatrzymuje raportu.
+- Centrala 1.12.0 zapisuje ten stan i pokazuje go w panelu (wiersz „Strażnik sieci” w liście kontrolnej sondy, te same opisy co na ekranie sondy) oraz w Telegramie w /sondy. Strażnik, który przestał pisać, jest pokazywany jako „nie działa”.
+- Bez migracji.
+
 ## 1.11.0
 
 - Bot Telegram według roli. Menu poleceń w rozmowie zależy od roli osoby i zmienia się po zmianie roli. Polecenia administratora wpisane przez Użytkownika są odrzucane i zapisywane w Dzienniku (`access.denied`, raz na 10 minut dla polecenia).

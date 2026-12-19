@@ -18,6 +18,7 @@ from app.kernel.login_watch import ACTION as LOGIN_FAILED
 from app.kernel.models import AuditEvent, Device, Location, MaintenanceWindow, Probe, utc_now
 from app.kernel.schemas import MaintenanceInput
 from app.kernel.services import audit, served_locations
+from app.kernel.watchdog import watchdog_state
 from app.modules.alarms.models import Incident
 from app.modules.notifications.models import NotificationPreference
 from app.modules.notifications.preferences import admins_hear_sites, defaults, next_morning
@@ -363,6 +364,11 @@ def probes_text(db):
                     f"{ago(probe.last_seen_at, now)}",
                 ]
                 + ([" · ".join(x for x in parts if x)] if any(parts) else [])
+                + (
+                    [f"Strażnik sieci: {guard[1]}"]
+                    if (guard := watchdog_state(health, now))
+                    else []
+                )
             )
         )
     return "\n\n".join(blocks) or "Nie ma sond."
