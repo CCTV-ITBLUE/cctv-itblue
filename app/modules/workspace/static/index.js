@@ -790,7 +790,11 @@ async function loadPlaceHistory(id){
     const day=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
     const end=new Date(),start=new Date(Date.now()-29*86400000);
     const [incidents,sla]=await Promise.all([
-        sdk.hasPage('incidents')?api('/incidents?limit=300').then(rows=>rows.filter(i=>(i.location_ids||[i.location_id]).includes(id)).slice(0,30)).catch(e=>({error:e.message})):[],
+        // Own incidents of the place (?location_id), plus the newest ones of a probe serving it from another place.
+        sdk.hasPage('incidents')?Promise.all([api(`/incidents?location_id=${encodeURIComponent(id)}&limit=30`),api('/incidents?limit=300')])
+            .then(([own,all])=>[...new Map([...own,...all.filter(i=>(i.location_ids||[i.location_id]).includes(id))].map(i=>[i.id,i])).values()]
+                .sort((a,b)=>(!b.closed_at)-(!a.closed_at)||b.opened_at.localeCompare(a.opened_at)).slice(0,30))  // jak centrala: otwarte, potem od najnowszych
+            .catch(e=>({error:e.message})):[],
         fresh?Promise.resolve(old.sla):sdk.hasPage('reports')?api(`/reports?location_id=${encodeURIComponent(id)}&start=${day(start)}&end=${day(end)}`).catch(e=>({error:e.message})):null]);
     place.history={id,at:fresh?old.at:Date.now(),incidents:incidents?.error?null:incidents,incidentsError:incidents?.error||'',sla:sla?.error?null:sla,slaError:sla?.error||''};
 }
