@@ -26,8 +26,10 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    false,
     func,
     text,
+    true,
 )
 from sqlalchemy import (
     Enum as SqlEnum,
@@ -687,6 +689,28 @@ class Operator(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # "admin": everything; "user": only the locations in operator_locations, no changes.
+    role: Mapped[str] = mapped_column(String(20), default="admin", server_default="admin")
+    display_name: Mapped[str | None] = mapped_column(String(150))
+    panel_access: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    __table_args__ = (CheckConstraint("role IN ('admin', 'user')", name="ck_operators_role"),)
+
+
+class OperatorLocation(Base):
+    """A location a Użytkownik may see; administrators see every location."""
+
+    __tablename__ = "operator_locations"
+    operator_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("operators.id", ondelete="RESTRICT"), primary_key=True
+    )
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("locations.id", ondelete="RESTRICT"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class OperatorSession(Base):
