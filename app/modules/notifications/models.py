@@ -1,7 +1,19 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.kernel.models import BIG_ID, JSON_TYPE, Base, UTCDateTime, utc_now
@@ -67,3 +79,46 @@ class NotificationAttempt(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     status: Mapped[str] = mapped_column(String(30), default="started")
     error_code: Mapped[str | None] = mapped_column(String(100))
+
+
+class NotificationPreference(Base):
+    """One person's settings. No row: today's behaviour (everything, central's reminders)."""
+
+    __tablename__ = "notification_preferences"
+    operator_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("operators.id", ondelete="RESTRICT"), primary_key=True
+    )
+    telegram_on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    push_on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    email_mode: Mapped[str] = mapped_column(String(10), default="live", server_default="live")
+    site_alarms: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    camera_alarms: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    recorder_alarms: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    recoveries: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    system: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    reminder_every_s: Mapped[int | None] = mapped_column(Integer)
+    delay_s: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    quiet_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    quiet_from: Mapped[int] = mapped_column(SmallInteger, default=1320, server_default="1320")
+    quiet_until: Mapped[int] = mapped_column(SmallInteger, default=420, server_default="420")
+    timezone_name: Mapped[str] = mapped_column(
+        String(64), default="Europe/Warsaw", server_default="Europe/Warsaw"
+    )
+    paused_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    location_ids: Mapped[list | None] = mapped_column(JSON_TYPE)
+    summary_sent_on: Mapped[date | None] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, onupdate=utc_now)
+    __table_args__ = (
+        CheckConstraint(
+            "email_mode IN ('live', 'daily', 'off')", name="ck_notification_preferences_email"
+        ),
+        CheckConstraint(
+            "reminder_every_s IS NULL OR reminder_every_s IN (0, 1800, 3600, 14400)",
+            name="ck_notification_preferences_reminder",
+        ),
+        CheckConstraint("delay_s IN (0, 300, 900)", name="ck_notification_preferences_delay"),
+        CheckConstraint(
+            "quiet_from BETWEEN 0 AND 1439 AND quiet_until BETWEEN 0 AND 1439",
+            name="ck_notification_preferences_quiet",
+        ),
+    )

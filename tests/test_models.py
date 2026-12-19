@@ -37,6 +37,7 @@ def test_schema_preserves_reporting_and_security_history() -> None:
         "alarm_states",
         "incident_notes",
         "notification_targets",
+        "notification_preferences",
         "notification_events",
         "notification_deliveries",
         "notification_attempts",
