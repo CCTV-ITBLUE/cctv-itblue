@@ -523,21 +523,39 @@ def dispatch(context, sender=None):
     fanout(context)
     now = utc_now()
     with context.sessions() as db:
-        ids = list(
-            db.scalars(
-                select(NotificationDelivery.id)
-                .where(
-                    NotificationDelivery.status.in_(["pending", "retry", "sending"]),
-                    NotificationDelivery.next_attempt_at <= now,
-                    (
-                        NotificationDelivery.lease_until.is_(None)
-                        | (NotificationDelivery.lease_until <= now)
-                    ),
-                )
-                .order_by(NotificationDelivery.next_attempt_at)
-                .limit(8)
+        ids, groups = [], set()
+        for id, target_id, kind, payload in db.execute(
+            select(
+                NotificationDelivery.id,
+                NotificationDelivery.target_id,
+                NotificationEvent.kind,
+                NotificationEvent.payload,
             )
-        )
+            .join(NotificationEvent, NotificationDelivery.event_id == NotificationEvent.id)
+            .where(
+                NotificationDelivery.status.in_(["pending", "retry", "sending"]),
+                NotificationDelivery.next_attempt_at <= now,
+                (
+                    NotificationDelivery.lease_until.is_(None)
+                    | (NotificationDelivery.lease_until <= now)
+                ),
+            )
+            .order_by(NotificationDelivery.next_attempt_at)
+            .limit(64)
+        ):
+            if kind in GROUPED and payload.get("incident_id") and payload.get("location_id"):
+                # One worker per person, place and kind: it gathers the rest into one message.
+                group = (
+                    target_id,
+                    payload["location_id"],
+                    "recovered" if kind == "summary" else kind,
+                )
+                if group in groups:
+                    continue
+                groups.add(group)
+            ids.append(id)
+            if len(ids) == 8:
+                break
         sqlite = db.bind.dialect.name == "sqlite"
     if sqlite or sender:
         for id in ids:
