@@ -620,7 +620,7 @@ function locationHealth(location,probe,cameras){
     if(fresh.length)return result('warning','Czeka na pierwszy test: '+nameList(fresh));
     // The same rule as the central's alarm "Problem działania sondy" (app/kernel/probe_health.py).
     const issue=(probe.health_issues||[])[0];
-    if(issue)return result('warning',(/^sonda\b/i.test(probe.name)?'':'Sonda ')+probe.name+': '+(probeIssueText[issue]||'problem działania'));
+    if(issue)return result('warning',(/^sonda(\s|$)/i.test(probe.name)?'':'Sonda ')+probe.name+': '+(probeIssueText[issue]||'problem działania'));
     if(working<active.length)return result('warning','Część kamer nie ma diagnozy');
     if(problems.length)return result('warning',`Rejestrator ${problems[0].recorder}: ${problems[0].title}. ${problems[0].text}`);
     const blind=state.recorders.find(r=>r.location_id===location.id&&(r.status!=='online'||recordingAnswer(r)[0]==='unknown'&&!(r.channels.length&&r.channels.every(x=>x.state==='unwatched'))));

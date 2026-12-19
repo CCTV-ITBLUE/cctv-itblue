@@ -1,5 +1,9 @@
 """When a probe that is online still has a problem: one rule for its alarm and for the panel."""
 
+import logging
+
+log = logging.getLogger(__name__)
+
 DEFAULT_MIN_DISK_MB = 512
 DEFAULT_MAX_QUEUE = 1000
 
@@ -34,7 +38,10 @@ def limits(request):
         config = Context(
             app.state.settings, app.state.sessions, app.state.modules, "alarms"
         ).config()
-    except (KeyError, AttributeError):
+    except KeyError:  # the alarm module is switched off
+        config = None
+    except Exception:  # a wrong ALARM_ setting must never take the panel down
+        log.warning("Błędne ustawienia modułu alarmów; panel używa progów domyślnych")
         config = None
     if config is None:
         return DEFAULT_MIN_DISK_MB, DEFAULT_MAX_QUEUE

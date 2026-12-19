@@ -1,10 +1,12 @@
 """A probe that is online but unwell makes its locations "Uwaga" in the panel: the same rule
 as the central's alarm "Problem działania sondy", also for a Użytkownik (words only)."""
 
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
 
+from app.kernel.models import Probe
 from app.kernel.probe_health import health_issues
 from app.kernel.runtime import run_cycle
 from app.modules.alarms.models import Incident
@@ -63,10 +65,8 @@ def test_user_gets_the_words_but_no_details(fleet):
 
 def test_offline_probe_has_no_health_words(fleet):
     beat(fleet, [], health={"queue_full": True})
-    from app.kernel.models import Probe
-
     with fleet.sessions() as db:
-        db.get(Probe, __import__("uuid").UUID(fleet.probe)).status = "offline"
+        db.get(Probe, uuid.UUID(fleet.probe)).status = "offline"
         db.commit()
     assert issues_of(fleet.client, "/probes", fleet.probe) == []
 
@@ -75,3 +75,14 @@ def test_panel_has_a_sentence_for_every_word():
     script = Path("app/modules/workspace/static/index.js").read_text(encoding="utf-8")
     for word in health_issues(ALL):
         assert f"{word}:'" in script, word
+
+
+def test_changed_limits_reach_the_panel_and_wrong_ones_never_break_it(fleet):
+    beat(fleet, [], health={"disk_free_mb": 2000})
+    assert issues_of(fleet.client, "/probes", fleet.probe) == []
+    fleet.settings.module_overrides["alarms"] = {"min_disk_mb": 4000}
+    assert issues_of(fleet.client, "/probes", fleet.probe) == ["disk_low"]
+    fleet.settings.module_overrides["alarms"] = {"min_disk_mb": 5}  # below the allowed minimum
+    assert issues_of(fleet.client, "/probes", fleet.probe) == []  # defaults, not an error
+    client, _ = ready_user(fleet, [fleet.location])
+    assert client.get("/api/v1/probes/brief").status_code == 200
