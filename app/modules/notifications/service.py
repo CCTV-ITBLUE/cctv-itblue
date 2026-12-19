@@ -523,6 +523,8 @@ def dispatch(context, sender=None):
     fanout(context)
     now = utc_now()
     with context.sessions() as db:
+        sqlite = db.bind.dialect.name == "sqlite"
+        one_by_one = sqlite or bool(sender)
         ids, groups = [], set()
         for id, target_id, kind, payload in db.execute(
             select(
@@ -543,8 +545,14 @@ def dispatch(context, sender=None):
             .order_by(NotificationDelivery.next_attempt_at)
             .limit(64)
         ):
-            if kind in GROUPED and payload.get("incident_id") and payload.get("location_id"):
-                # One worker per person, place and kind: it gathers the rest into one message.
+            if (
+                not one_by_one
+                and kind in GROUPED
+                and payload.get("incident_id")
+                and payload.get("location_id")
+            ):
+                # Parallel workers: one per person, place and kind, which gathers the rest into
+                # one message. A delivery left out goes on the next pass if still due.
                 group = (
                     target_id,
                     payload["location_id"],
@@ -556,8 +564,7 @@ def dispatch(context, sender=None):
             ids.append(id)
             if len(ids) == 8:
                 break
-        sqlite = db.bind.dialect.name == "sqlite"
-    if sqlite or sender:
+    if one_by_one:
         for id in ids:
             deliver_one(context, id, sender)
     else:
