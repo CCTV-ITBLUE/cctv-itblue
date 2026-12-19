@@ -69,6 +69,8 @@ def concerns(db, target, incident):
     """The incident touches a location of this recipient, also one served from elsewhere."""
     if in_scope(target, incident.location_id):
         return True
+    if getattr(target, "allowed", None) is not None:
+        return False  # A Użytkownik: only alarms of the own locations, as in the panel.
     probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
     return bool(
         probe

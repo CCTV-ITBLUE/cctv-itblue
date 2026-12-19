@@ -135,7 +135,12 @@ def test_admin_routes_are_closed_and_logged(fleet):
 
 def test_last_administrator_stays(fleet):
     me = next(x for x in fleet.client.get("/api/v1/users").json() if x["username"] == "operator")
-    body = {"display_name": "Admin", "role": "user", "location_ids": [fleet.location]}
+    body = {
+        "display_name": "Admin",
+        "role": "user",
+        "location_ids": [fleet.location],
+        "active": True,
+    }
     response = fleet.client.put(f"/api/v1/users/{me['id']}", json=body)
     assert response.status_code == 409
     response = fleet.client.put(
@@ -148,7 +153,7 @@ def test_last_administrator_stays(fleet):
 def test_role_change_signs_out_and_takes_effect(fleet):
     other_location, _ = second_location(fleet)
     client, created = ready_user(fleet, [fleet.location])
-    body = {"display_name": "Jan", "role": "user", "location_ids": [other_location]}
+    body = {"display_name": "Jan", "role": "user", "location_ids": [other_location], "active": True}
     assert fleet.client.put(f"/api/v1/users/{created['id']}", json=body).status_code == 200
     # Locations change at once, without signing in again.
     assert [x["id"] for x in client.get("/api/v1/locations").json()] == [other_location]
@@ -242,3 +247,44 @@ def test_telegram_chat_of_user_sees_own_locations(fleet):
         assert in_scope(chat, uuid.UUID(other_location))
         assert open_incidents(db, chat) == []
         assert "Magazyn" not in state_text(db, chat)
+
+
+def test_user_opens_the_panel(fleet):
+    client, _ = ready_user(fleet, [fleet.location])
+    assert client.get("/api/v1/modules").status_code == 200
+    assert client.get("/api/v1/releases").status_code == 200
+    brief = client.get("/api/v1/probes/brief").json()
+    assert [x["id"] for x in brief] == [fleet.probe] and "lan_ip" not in brief[0]
+
+
+def test_login_ignores_letter_case(fleet):
+    created = person(fleet, [fleet.location])
+    signed_in(fleet, "JAN", created["temporary_password"])
+
+
+def test_archived_location_does_not_block_switching_off(fleet):
+    other_location, other_device = second_location(fleet)
+    created = person(fleet, [fleet.location, other_location])
+    assert fleet.client.post(f"/api/v1/devices/{other_device}/archive").status_code == 200
+    archived = fleet.client.post(f"/api/v1/locations/{other_location}/archive")
+    assert archived.status_code == 200, archived.text
+    body = {
+        "display_name": "Jan",
+        "role": "user",
+        "location_ids": created["location_ids"],
+        "active": False,
+    }
+    response = fleet.client.put(f"/api/v1/users/{created['id']}", json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["location_ids"] == [fleet.location]
+
+
+def test_repeated_refusals_are_logged_once(fleet):
+    client, _ = ready_user(fleet, [fleet.location])
+    for _ in range(5):
+        assert client.get("/api/v1/users").status_code == 403
+    with fleet.sessions() as db:
+        assert (
+            len(list(db.scalars(select(AuditEvent).where(AuditEvent.action == "access.denied"))))
+            == 1
+        )

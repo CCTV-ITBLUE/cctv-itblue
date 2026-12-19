@@ -35,7 +35,7 @@ class NewPerson(PersonInput):
 
 
 class PersonChange(PersonInput):
-    active: bool = True
+    active: bool
 
 
 def view(db, person):
@@ -72,11 +72,19 @@ def set_locations(db, person, body):
     ids = set(body.location_ids) if body.role == "user" else set()
     if body.role == "user" and not ids:
         raise HTTPException(422, "Użytkownik musi mieć co najmniej jedną lokalizację")
+    had = set(
+        db.scalars(
+            select(OperatorLocation.location_id).where(OperatorLocation.operator_id == person.id)
+        )
+    )
     found = set(
         db.scalars(select(Location.id).where(Location.id.in_(ids), Location.archived_at.is_(None)))
     )
-    if found != ids:
+    if ids - found - had:
         raise HTTPException(422, "Nieznana lokalizacja")
+    ids &= found  # An archived location given earlier simply drops out.
+    if body.role == "user" and not ids:
+        raise HTTPException(422, "Użytkownik musi mieć co najmniej jedną aktywną lokalizację")
     db.execute(delete(OperatorLocation).where(OperatorLocation.operator_id == person.id))
     for id in ids:
         db.add(OperatorLocation(operator_id=person.id, location_id=id))
@@ -137,14 +145,20 @@ def add_person(body: NewPerson, user=Depends(require_operator), db=Depends(get_d
 def change_person(
     id: uuid.UUID, body: PersonChange, user=Depends(require_operator), db=Depends(get_db)
 ):
-    person = db.scalar(select(Operator).where(Operator.id == id).with_for_update())
+    # Administrators and this person, always locked in one order: two changes at once can
+    # neither remove the last administrator nor wait for each other.
+    db.scalars(
+        select(Operator.id)
+        .where((Operator.role == "admin") | (Operator.id == id))
+        .order_by(Operator.id)
+        .with_for_update()
+    ).all()
+    person = db.get(Operator, id)
     if not person:
         raise HTTPException(404, "Nie znaleziono osoby")
     keeps_admin = body.role == "admin" and body.active and body.panel_access
     was_admin = person.role == "admin" and person.active and person.panel_access
     if was_admin and not keeps_admin:
-        # Lock every administrator row, so two changes at once cannot remove the last one.
-        db.scalars(select(Operator.id).where(Operator.role == "admin").with_for_update()).all()
         if not admins_left(db, person):
             raise HTTPException(409, "To ostatni administrator. Najpierw dodaj innego.")
     lost = (

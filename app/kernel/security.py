@@ -4,6 +4,8 @@ import base64
 import hashlib
 import hmac
 import secrets
+import threading
+from datetime import timedelta
 
 from cryptography.fernet import Fernet
 from fastapi import Depends, HTTPException, Request
@@ -69,11 +71,31 @@ def require_member(request: Request, db=Depends(get_db)):
     return user
 
 
+_denials = {}
+_denials_lock = threading.Lock()
+DENIAL_QUIET = timedelta(minutes=10)
+
+
+def denial_worth_noting(user_id, path):
+    """One Dziennik line per person and address every 10 minutes: refusals cannot flood it."""
+    now = utc_now()
+    with _denials_lock:
+        for key in [k for k, t in _denials.items() if now - t > DENIAL_QUIET]:
+            del _denials[key]
+        key = (user_id, path[:200])
+        if key in _denials:
+            return False
+        _denials[key] = now
+        return True
+
+
 def require_operator(request: Request, db=Depends(get_db)):
     """Administrator only. The default for every route: a Użytkownik gets in only where a route
     asks for require_member, so a route nobody thought about stays closed."""
     user = require_member(request, db)
     if user.role != "admin":
+        if not denial_worth_noting(user.id, request.url.path):
+            raise HTTPException(403, "Tylko administrator")
         db.rollback()
         db.add(
             AuditEvent(

@@ -27,7 +27,7 @@ from app.kernel.probe_discovery import Discovery
 from app.kernel.probe_screen import ProbeScreens
 from app.kernel.probe_wait import ProbeWaits, watch_commits
 from app.kernel.registry import Registry
-from app.kernel.security import hash_password, require_operator
+from app.kernel.security import hash_password, require_member
 from app.releases import VERSION, public_releases
 
 
@@ -138,11 +138,11 @@ def create_app(settings=None, engine=None):
         return assets.index()
 
     @app.get("/api/v1/modules")
-    def modules(user=Depends(require_operator)):
+    def modules(user=Depends(require_member)):
         return assets.module_urls(app.state.modules.public())
 
     @app.get("/api/v1/releases")
-    def releases(user=Depends(require_operator)):
+    def releases(user=Depends(require_member)):
         return public_releases()
 
     @app.get("/health/live")

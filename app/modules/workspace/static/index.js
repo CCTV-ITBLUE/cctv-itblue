@@ -1618,7 +1618,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     if(id==='events')keys.push('events');
     if(id==='probes')keys.push('probe-enrollment');
     // Usage never holds back the rest of the page.
-    const usage=id==='probes'||id==='devices'?loadUsage():null;
+    const usage=(id==='probes'||id==='devices')&&sdk.isAdmin()?loadUsage():null;
     const values=await Promise.all(keys.map(k=>api('/'+k)));
     await usage;
     keys.forEach((k,i)=>state[{'probe-enrollment':'probeEnrollment','probes/brief':'probes'}[k]||k]=values[i]);

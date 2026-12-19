@@ -164,7 +164,9 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
         blocked = len(tried) >= 5
         if not blocked:  # counted before the slow check, so parallel guesses count too
             attempts[pair] = [*tried, now]
-    user = db.scalar(select(Operator).where(Operator.username == body.username))
+    user = db.scalar(
+        select(Operator).where(func.lower(Operator.username) == body.username.strip().lower())
+    )
     if blocked:
         login_failed(db, user, address, now)
         raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")

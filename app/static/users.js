@@ -94,7 +94,7 @@ export function registerUsers(sdk){
    return sdk.saved(on?'Konto włączone':'Konto wyłączone');
   }
   if(kind==='user-telegram'){
-   const invite=await api('/telegram/invites','POST',{label:name(p),owner_id:id,location_ids:[]});
+   const invite=await api('/telegram/invites','POST',{label:name(p).slice(0,80),owner_id:id,location_ids:[]});
    modal('Link do Telegrama',`<p>Link dla: <strong>${esc(name(p))}</strong>, ważny do ${esc(fmt(invite.valid_until))}.</p>
     <p><code id="invite-link">${esc(invite.link)}</code></p>
     <p class="muted">Wyślij go tylko tej osobie. Po otwarciu linku w Telegramie dostanie alarmy ze swoich lokalizacji.</p>

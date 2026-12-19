@@ -134,7 +134,9 @@ def fanout(context):
                 if (
                     allowed is not None
                     and event.kind != "test"
-                    and not places & allowed
+                    # Only the alarm's own location: a probe outage elsewhere names other
+                    # places and clients, which a Użytkownik must not learn about.
+                    and event.payload.get("location_id") not in allowed
                     and not heard_opening(db, event, target)
                 ):
                     continue  # A Użytkownik hears only about the locations given to them.
@@ -360,8 +362,9 @@ def judge(context, db, item, target, event, now):
     allowed = owner_scope(db, owner)
     if allowed is not None and event.kind not in {"test", "recovered"}:
         # Locations taken away from a Użytkownik after the message was queued.
-        if event.kind in {"backup_ok", "backup_failed", "logins"} or not (
-            {event.payload.get("location_id"), *event.payload.get("location_ids", [])} & allowed
+        if (
+            event.kind in {"backup_ok", "backup_failed", "logins"}
+            or event.payload.get("location_id") not in allowed
         ):
             return "cancel", None
     incident = (
