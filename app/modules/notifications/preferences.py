@@ -116,14 +116,6 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     last_told: when this person last heard about this incident (for reminder spacing).
     heard: this person was told about the outage, so they hear about its end too.
     """
-    decision = _verdict(prefs, role, channel, event, kind, incident, at, last_told, heard)
-    if decision[0] == "wait" and kind == "reminder":
-        # A held alarm or the next reminder carries the news: no pile of reminders at 7:00.
-        return "cancel", "superseded"
-    return decision
-
-
-def _verdict(prefs, role, channel, event, kind, incident, at, last_told, heard):
     if kind == "test":
         return "send", None
     if not channel_on(prefs, channel, kind):
@@ -133,29 +125,31 @@ def _verdict(prefs, role, channel, event, kind, incident, at, last_told, heard):
     what = category(event)
     # An administrator always hears about probes and whole locations, whatever else is set.
     guard = role == "admin" and what == "site"
-    if guard:
+    if guard and kind in {"opened", "reminder"}:
         return "send", None
     wanted = {
         "system": prefs.system,
         "recorder": prefs.recorder_alarms,
         "camera": prefs.camera_alarms,
-        "site": prefs.site_alarms,
+        "site": prefs.site_alarms or guard,
     }[what]
     if kind == "recovered":
         wanted = prefs.recoveries and (wanted or heard)
     if not wanted:
         return "cancel", "preference_kind"
     place = event.payload.get("location_id")
-    if prefs.location_ids is not None and place and not heard and place not in prefs.location_ids:
+    narrowed = prefs.location_ids is not None and not guard
+    if narrowed and place and not heard and place not in prefs.location_ids:
         return "cancel", "preference_place"
     if prefs.paused_until and prefs.paused_until > at:
         return "wait", prefs.paused_until
-    if kind == "reminder" and not event.payload.get("escalated"):
+    if kind == "reminder":
         if prefs.reminder_every_s == 0:
             return "cancel", "preference_reminder"
         if prefs.reminder_every_s and last_told:
             gap = (at - last_told).total_seconds()
-            if gap < prefs.reminder_every_s - REMINDER_SLACK_S:
+            slack = min(REMINDER_SLACK_S, prefs.reminder_every_s // 4)
+            if gap < prefs.reminder_every_s - slack:
                 return "cancel", "preference_reminder"
     if incident is not None and prefs.delay_s:
         lasted = ((incident.closed_at or at) - incident.opened_at).total_seconds()
@@ -188,10 +182,34 @@ def last_told(db, target_id, incident_id):
     return None
 
 
+def newer_news(db, target_id, event):
+    """A later reminder, or this person's alarm still waiting, about the same incident."""
+    incident_id = event.payload.get("incident_id")
+    for other, kind, payload in db.execute(
+        select(NotificationEvent.id, NotificationEvent.kind, NotificationEvent.payload)
+        .join(NotificationDelivery, NotificationDelivery.event_id == NotificationEvent.id)
+        .where(
+            NotificationDelivery.target_id == target_id,
+            NotificationDelivery.status.in_(["pending", "retry"]),
+            NotificationEvent.kind.in_(["opened", "reminder"]),
+            NotificationEvent.id != event.id,
+        )
+        .limit(500)
+    ):
+        if payload.get("incident_id") != incident_id:
+            continue
+        if kind == "opened" or other > event.id:
+            return True
+    return False
+
+
 def personal(db, owner, target, event, kind, incident, now):
     """The person's own settings for a due message; None when they allow it now."""
     if owner is None:
         return None  # A recipient of no account (from the server's configuration).
+    if kind == "reminder" and newer_news(db, target.id, event):
+        # After quiet hours or a pause only the latest reminder goes, or the held alarm itself.
+        return "cancel", "superseded"
     prefs = preferences(db, owner.id)
     heard = kind == "recovered"  # judge() turns an unheard recovery into "summary"
     told = (

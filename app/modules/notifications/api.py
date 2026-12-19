@@ -31,6 +31,7 @@ from app.modules.notifications.models import (
     NotificationDelivery,
     NotificationTarget,
 )
+from app.modules.notifications.preferences import admins_hear_sites
 from app.modules.notifications.service import owner_scope, replay_open
 from app.modules.notifications.transports import validate_push_endpoint
 
@@ -269,9 +270,16 @@ def disable_target(
     id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
 ):
     target = owned(db, id, user)
+    guarded = admins_hear_sites(db)
     if invited_until(request.app.state.settings, target):
         db.delete(target)  # A withdrawn invitation: its link stops working at once.
     target.enabled = False
+    db.flush()
+    if guarded and not admins_hear_sites(db):
+        db.rollback()
+        raise HTTPException(
+            409, "To ostatni kanał, którym administrator dostaje awarie sond. Najpierw dodaj inny."
+        )
     audit(db, user.username, "notification.disable", id)
     db.commit()
     return {"id": id}

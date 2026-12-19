@@ -218,7 +218,12 @@ def test_switched_off_recipient_or_operator_loses_access(fleet, telegram):
         db.commit()
     assert telegram.say("/stan") != []
     id = fleet.client.get("/api/v1/notifications/targets").json()[0]["id"]
-    fleet.client.delete(f"/api/v1/notifications/targets/{id}")
+    # Another channel keeps probe alarms reaching the administrator, so this one may go.
+    fleet.client.post(
+        "/api/v1/notifications/targets",
+        json={"label": "Mail", "channel": "email", "address": "a@example.test"},
+    )
+    assert fleet.client.delete(f"/api/v1/notifications/targets/{id}").status_code == 200
     assert telegram.say("/stan") == []
 
 

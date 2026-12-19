@@ -282,16 +282,40 @@ def test_administrator_always_hears_site_alarms():
     assert verdict(prefs, "user", "telegram", site, "opened", Open(1), now)[0] == "cancel"
 
 
-def test_held_reminders_are_dropped_not_piled_up():
+def test_after_a_pause_only_one_reminder_comes(fleet):
+    recipient(fleet)
+    send(fleet, failure(fleet))
+    assert len(titles(fleet)) == 1
+    fleet.client.post("/api/v1/notifications/me/pause", json={"minutes": 60})
+    for _ in range(3):
+        with fleet.sessions() as db:
+            db.scalar(select(Incident)).next_reminder_at = utc_now() - timedelta(seconds=1)
+            db.commit()
+        sweep(Context(fleet.settings, fleet.sessions, fleet.app.state.modules, "alarms"))
+    assert titles(fleet) == []
+    fleet.client.post("/api/v1/notifications/me/pause", json={"minutes": 0})
+    with fleet.sessions() as db:
+        for item in db.scalars(select(NotificationDelivery)):
+            item.next_attempt_at = utc_now()
+        db.commit()
+    sent = titles(fleet)
+    assert len(sent) == 1 and "PRZYPOMNIENIE" in sent[0] or "PILNE" in sent[0]
+    assert ("cancelled", "superseded") in statuses(fleet)
+
+
+def test_no_reminders_means_none_even_urgent():
     prefs = defaults()
-    prefs.paused_until = utc_now() + timedelta(hours=1)
-    camera = Fake("reminder", device_id="x")
-    assert verdict(prefs, "user", "telegram", camera, "reminder", Open(30), utc_now()) == (
+    prefs.reminder_every_s = 0
+    urgent = Fake("reminder", device_id="x", escalated=True)
+    assert verdict(prefs, "user", "telegram", urgent, "reminder", Open(90), utc_now()) == (
         "cancel",
-        "superseded",
+        "preference_reminder",
     )
-    opened = Fake(device_id="x")
-    assert verdict(prefs, "user", "telegram", opened, "opened", Open(30), utc_now())[0] == "wait"
+
+
+def test_admin_target_screen_keeps_the_last_channel(fleet):
+    target = recipient(fleet)
+    assert fleet.client.delete(f"/api/v1/notifications/targets/{target['id']}").status_code == 409
 
 
 def test_equal_quiet_hours_are_refused(fleet):

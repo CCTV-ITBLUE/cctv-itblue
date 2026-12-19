@@ -376,7 +376,11 @@ class Bot:
                         if until is None
                         else "Wstrzymane do "
                         + until.astimezone(ZoneInfo("Europe/Warsaw")).strftime("%H:%M")
-                        + ". Awarie sond i lokalizacji administrator dostaje nadal."
+                        + (
+                            ". Awarie sond i lokalizacji dostajesz nadal."
+                            if target.owner_role == "admin"
+                            else "."
+                        )
                     )
         self.answer(query["id"], answer)
         if allowed:

@@ -33,7 +33,8 @@ def chat_target(db, chat_id, lock=False):
     owner = db.get(Operator, target.owner_id)
     if not owner or not owner.active:
         return None
-    target.allowed = owner_scope(db, owner)  # Read by the bot: a Użytkownik sees their places.
+    target.allowed = owner_scope(db, owner)
+    target.owner_role = owner.role  # Read by the bot: a Użytkownik sees their places.
     return target
 
 
