@@ -12,6 +12,7 @@ def test_schema_preserves_reporting_and_security_history() -> None:
     assert set(Base.metadata.tables) == {
         "organizations",
         "locations",
+        "operator_locations",
         "probes",
         "probe_invitations",
         "probe_assignment_periods",

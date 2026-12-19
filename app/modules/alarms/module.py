@@ -9,12 +9,11 @@ from app.modules.alarms.service import archived, observed, recorder_observed, sw
 from app.modules.alarms.settings import AlarmSettings
 
 
-def dashboard(db):
-    return {
-        "incidents": db.scalar(
-            select(func.count()).select_from(Incident).where(Incident.closed_at.is_(None))
-        )
-    }
+def dashboard(db, locations=None):
+    query = select(func.count()).select_from(Incident).where(Incident.closed_at.is_(None))
+    if locations is not None:
+        query = query.where(Incident.location_id.in_(locations))
+    return {"incidents": db.scalar(query)}
 
 
 module = Module(

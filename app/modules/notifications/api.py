@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.kernel.contracts import Context
 from app.kernel.database import get_db
 from app.kernel.events import publish
-from app.kernel.models import Location, utc_now
+from app.kernel.models import Location, Operator, utc_now
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
@@ -31,7 +31,7 @@ from app.modules.notifications.models import (
     NotificationDelivery,
     NotificationTarget,
 )
-from app.modules.notifications.service import replay_open
+from app.modules.notifications.service import owner_scope, replay_open
 from app.modules.notifications.transports import validate_push_endpoint
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
@@ -47,10 +47,28 @@ def context(request):
 
 
 def owned(db, id, user):
+    """Every route here is for administrators, who look after everyone's recipients."""
     target = db.get(NotificationTarget, id)
-    if not target or target.owner_id not in (None, user.id):
+    if not target:
         raise HTTPException(404, "Nie znaleziono odbiorcy")
     return target
+
+
+def person(db, owner_id, user):
+    """Whose recipient this is: the administrator themself, or the person they chose."""
+    if owner_id is None:
+        return user
+    owner = db.get(Operator, owner_id)
+    if not owner or not owner.active:
+        raise HTTPException(422, "Nieznany lub wyłączony użytkownik")
+    return owner
+
+
+def within(db, owner, location_ids):
+    """A Użytkownik's recipient may list only locations given to them."""
+    allowed = owner_scope(db, owner)
+    if allowed is not None and not {str(x) for x in location_ids} <= allowed:
+        raise HTTPException(422, "Ta osoba nie ma dostępu do części wybranych lokalizacji")
 
 
 def public_target(target, until=None):
@@ -62,6 +80,7 @@ def public_target(target, until=None):
         "location_ids": target.location_ids,
         "minimum_severity": target.minimum_severity,
         "global": target.owner_id is None,
+        "owner_id": target.owner_id,
         "invited_until": until,
     }
 
@@ -153,11 +172,19 @@ def remove_channel(
 
 
 @router.get("/targets")
-def targets(request: Request, user=Depends(require_operator), db=Depends(get_db)):
+def targets(
+    request: Request,
+    owner_id: uuid.UUID | None = None,
+    user=Depends(require_operator),
+    db=Depends(get_db),
+):
+    mine = (
+        (NotificationTarget.owner_id == user.id) | NotificationTarget.owner_id.is_(None)
+        if owner_id is None
+        else NotificationTarget.owner_id == owner_id
+    )
     rows = db.scalars(
-        select(NotificationTarget)
-        .where((NotificationTarget.owner_id == user.id) | NotificationTarget.owner_id.is_(None))
-        .order_by(NotificationTarget.created_at)
+        select(NotificationTarget).where(mine).order_by(NotificationTarget.created_at)
     )
     now = utc_now()
     waiting = [(x, invited_until(request.app.state.settings, x)) for x in rows]
@@ -171,6 +198,7 @@ class TargetInput(ApiModel):
     subscription: dict | None = None
     location_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
     minimum_severity: str = "warning"
+    owner_id: uuid.UUID | None = None  # Another person's recipient, set up by an administrator.
 
 
 @router.post("/targets", status_code=201)
@@ -181,6 +209,8 @@ def create_target(
         raise HTTPException(422, "Nieprawidłowa ważność")
     if any(not db.get(Location, id) for id in body.location_ids):
         raise HTTPException(422, "Nieznana lokalizacja")
+    owner = person(db, body.owner_id, user)
+    within(db, owner, body.location_ids)
     if body.channel == "email":
         if not body.address or not re.fullmatch(
             r"[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+", body.address
@@ -216,10 +246,12 @@ def create_target(
     target = db.scalar(
         select(NotificationTarget).where(NotificationTarget.fingerprint == fingerprint)
     )
-    if target and target.owner_id != user.id:
+    if target and target.owner_id != owner.id:
         raise HTTPException(409, "Ten odbiorca jest już przypisany")
     if not target:
-        target = NotificationTarget(owner_id=user.id, channel=body.channel, fingerprint=fingerprint)
+        target = NotificationTarget(
+            owner_id=owner.id, channel=body.channel, fingerprint=fingerprint
+        )
         db.add(target)
     target.label, target.enabled = body.label, True
     target.config_encrypted = encrypt(request.app.state.settings, secret)

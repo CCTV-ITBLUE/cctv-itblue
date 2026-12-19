@@ -12,7 +12,7 @@ from app.kernel.services import audit
 from app.modules.notifications.channels import invited_until
 from app.modules.notifications.crypto import decrypt, encrypt
 from app.modules.notifications.models import NotificationTarget
-from app.modules.notifications.service import replay_open
+from app.modules.notifications.service import owner_scope, replay_open
 
 VALID_FOR = timedelta(hours=1)
 
@@ -31,10 +31,16 @@ def chat_target(db, chat_id, lock=False):
     if not target or not target.owner_id:
         return None
     owner = db.get(Operator, target.owner_id)
-    return target if owner and owner.active else None
+    if not owner or not owner.active:
+        return None
+    target.allowed = owner_scope(db, owner)  # Read by the bot: a Użytkownik sees their places.
+    return target
 
 
-def invite(db, settings, user, label, location_ids, minimum_severity, hide_customer, system):
+def invite(
+    db, settings, user, label, location_ids, minimum_severity, hide_customer, system, actor=None
+):
+    """user: whose phone this will be; actor: who made the link (the same person if None)."""
     now = utc_now()
     for old in db.scalars(
         select(NotificationTarget).where(
@@ -66,7 +72,7 @@ def invite(db, settings, user, label, location_ids, minimum_severity, hide_custo
     )
     db.add(target)
     db.flush()
-    audit(db, user.username, "telegram.invite", target.id)
+    audit(db, (actor or user).username, "telegram.invite", target.id, {"for": user.username})
     return target, code, now + VALID_FOR
 
 

@@ -71,11 +71,12 @@ class Registry:
             for m in self.by_id.values()
         ]
 
-    def dashboard(self, db):
+    def dashboard(self, db, locations=None):
+        """locations: None for everything, else the ids a Użytkownik may see."""
         values = {}
         for module in self.by_id.values():
             if module.dashboard:
-                values.update(module.dashboard(db))
+                values.update(module.dashboard(db, locations))
         return values
 
 

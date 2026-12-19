@@ -10,6 +10,7 @@ from app.kernel.models import Location
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
+from app.modules.notifications.api import person, within
 from app.modules.notifications.channels import bot_id, disconnect, effective, save
 from app.modules.telegram_bot.client import TelegramError, call
 from app.modules.telegram_bot.invites import invite
@@ -23,6 +24,7 @@ class InviteInput(ApiModel):
     minimum_severity: str = Field(default="warning", pattern="^(warning|critical)$")
     hide_customer: bool = False
     system: bool = False  # Failed logins and backups, with account names and addresses.
+    owner_id: uuid.UUID | None = None  # For another person: the link is then theirs to open.
 
 
 class InviteOutput(ApiModel):
@@ -73,20 +75,24 @@ def create_invite(
         raise HTTPException(409, "Najpierw ustaw bota")
     if any(not db.get(Location, id) for id in body.location_ids):
         raise HTTPException(422, "Nieznana lokalizacja")
+    owner_id = person(db, body.owner_id, user).id
+    within(db, person(db, body.owner_id, user), body.location_ids)
     db.rollback()  # No database connection is held while waiting for Telegram.
     try:
         username = call(cfg.telegram_bot_token.get_secret_value(), "getMe", timeout=6)["username"]
     except TelegramError as exc:
         raise refused(exc) from None
+    owner = person(db, owner_id, user)
     _, code, until = invite(
         db,
         state.settings,
-        user,
+        owner,
         body.label,
         body.location_ids,
         body.minimum_severity,
         body.hide_customer,
-        body.system,
+        body.system and owner.role == "admin",
+        actor=user,
     )
     db.commit()
     return InviteOutput(link=f"https://t.me/{username}?start={code}", valid_until=until)

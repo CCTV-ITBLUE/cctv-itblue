@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from cryptography import x509
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field, SecretStr
 from sqlalchemy import func, select
 
 from agent.hints import STAGES, camera_hint
@@ -37,6 +38,7 @@ from app.kernel.models import (
     utc_now,
 )
 from app.kernel.schemas import (
+    ApiModel,
     CommandInput,
     DeviceInput,
     LocationInput,
@@ -46,7 +48,17 @@ from app.kernel.schemas import (
     ProbeAssignment,
     ProbeLocations,
 )
-from app.kernel.security import cipher, digest, require_operator, verify_password
+from app.kernel.security import (
+    check_location,
+    cipher,
+    digest,
+    hash_password,
+    require_member,
+    require_operator,
+    require_session,
+    verify_password,
+    visible_locations,
+)
 from app.kernel.services import (
     audit,
     check_stale_probes,
@@ -83,7 +95,20 @@ def public(row, *names):
     return {name: getattr(row, name) for name in names}
 
 
-def device_public(device, location=None, now=None):
+# Connection details a Użytkownik has no use for (and the camera login name).
+USER_HIDDEN = (
+    "username",
+    "rtsp_port",
+    "rtsp_path",
+    "camera_profile",
+    "onvif_port",
+    "onvif_tls",
+    "credential_version",
+    "password_configured",
+)
+
+
+def device_public(device, location=None, now=None, hidden=False):
     data = public(
         device,
         "id",
@@ -108,6 +133,9 @@ def device_public(device, location=None, now=None):
         "credential_version",
     )
     data["password_configured"] = bool(device.password_encrypted)
+    if hidden:
+        for name in USER_HIDDEN:
+            data.pop(name, None)
     data["stale"] = not device.last_tested_at or (
         (now or utc_now()) - device.last_tested_at
     ).total_seconds() > 2 * (
@@ -140,7 +168,7 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
     if blocked:
         login_failed(db, user, address, now)
         raise HTTPException(429, "Zbyt wiele prób. Poczekaj 5 minut.")
-    known = user is not None and user.active
+    known = user is not None and user.active and user.panel_access
     stored = user.password_hash if known else request.app.state.dummy_hash
     if not verify_password(body.password.get_secret_value(), stored) or not known:
         login_failed(db, user, address, now)
@@ -155,6 +183,7 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
         expires_at=now + timedelta(hours=request.app.state.settings.session_hours),
     )
     db.add(session)
+    user.last_login_at = now
     audit(db, user.username, "login", user.id)
     db.commit()
     response.set_cookie(
@@ -166,28 +195,68 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
         max_age=request.app.state.settings.session_hours * 3600,
         path="/",
     )
-    return {"username": user.username, "csrf_token": session.csrf_token}
+    return {**whoami(user), "csrf_token": session.csrf_token}
+
+
+def whoami(user):
+    return {
+        "username": user.username,
+        "display_name": user.display_name,
+        "role": user.role,
+        "must_change_password": user.must_change_password,
+    }
 
 
 @router.get("/auth/me")
-def me(request: Request, user=Depends(require_operator)):
-    return {"username": user.username, "csrf_token": request.state.operator_session.csrf_token}
+def me(request: Request, user=Depends(require_session)):
+    return {**whoami(user), "csrf_token": request.state.operator_session.csrf_token}
+
+
+class PasswordChange(ApiModel):
+    current: SecretStr = Field(min_length=1, max_length=200)
+    new: SecretStr = Field(min_length=12, max_length=200)
+
+
+@router.post("/auth/password")
+def change_password(
+    body: PasswordChange, request: Request, user=Depends(require_session), db=Depends(get_db)
+):
+    if not verify_password(body.current.get_secret_value(), user.password_hash):
+        raise HTTPException(422, "Obecne hasło jest nieprawidłowe")
+    if body.new.get_secret_value() == body.current.get_secret_value():
+        raise HTTPException(422, "Nowe hasło musi być inne niż obecne")
+    user.password_hash = hash_password(body.new.get_secret_value())
+    user.must_change_password = False
+    # Other devices signed in with the old password are signed out.
+    kept = request.state.operator_session.token_hash
+    for other in db.scalars(
+        select(OperatorSession).where(
+            OperatorSession.operator_id == user.id, OperatorSession.token_hash != kept
+        )
+    ):
+        db.delete(other)
+    audit(db, user.username, "password.change", user.id)
+    db.commit()
+    return whoami(user)
 
 
 @router.post("/auth/logout", status_code=204)
-def logout(
-    request: Request, response: Response, user=Depends(require_operator), db=Depends(get_db)
-):
+def logout(request: Request, response: Response, user=Depends(require_session), db=Depends(get_db)):
     db.delete(request.state.operator_session)
     db.commit()
     response.delete_cookie("cctv_session", path="/")
 
 
 @router.get("/dashboard")
-def dashboard(request: Request, user=Depends(require_operator), db=Depends(get_db)):
+def dashboard(request: Request, user=Depends(require_member), db=Depends(get_db)):
     check_stale_probes(db, request.app.state.settings.probe_offline_after_s)
     db.commit()
-    devices = list(db.scalars(select(Device).where(Device.archived_at.is_(None))))
+    seen = visible_locations(db, user)
+    devices = [
+        d
+        for d in db.scalars(select(Device).where(Device.archived_at.is_(None)))
+        if seen is None or d.location_id in seen
+    ]
     locations = {x.id: x for x in db.scalars(select(Location))}
     now = utc_now()
     online = sum(
@@ -202,25 +271,29 @@ def dashboard(request: Request, user=Depends(require_operator), db=Depends(get_d
         "stale": sum(
             device_public(d, locations[d.location_id], now)["stale"] for d in devices if d.is_active
         ),
-        **request.app.state.modules.dashboard(db),
-        "locations": db.scalar(
-            select(func.count()).select_from(Location).where(Location.archived_at.is_(None))
+        **request.app.state.modules.dashboard(db, seen),
+        "locations": sum(
+            x.archived_at is None and (seen is None or x.id in seen) for x in locations.values()
         ),
         "probes": db.scalar(
             select(func.count()).select_from(Probe).where(Probe.archived_at.is_(None))
-        ),
+        )
+        if seen is None
+        else None,
     }
 
 
 @router.get("/organizations")
-def organizations(user=Depends(require_operator), db=Depends(get_db)):
+def organizations(user=Depends(require_member), db=Depends(get_db)):
+    seen = visible_locations(db, user)
+    query = select(Organization).where(Organization.archived_at.is_(None))
+    if seen is not None:
+        query = query.where(
+            Organization.id.in_(select(Location.organization_id).where(Location.id.in_(seen)))
+        )
     return [
         public(x, "id", "name", "contact_email", "contact_phone", "sla_uptime_target")
-        for x in db.scalars(
-            select(Organization)
-            .where(Organization.archived_at.is_(None))
-            .order_by(Organization.name)
-        )
+        for x in db.scalars(query.order_by(Organization.name))
     ]
 
 
@@ -249,7 +322,8 @@ def edit_organization(
 
 
 @router.get("/locations")
-def locations(include_archived: bool = False, user=Depends(require_operator), db=Depends(get_db)):
+def locations(include_archived: bool = False, user=Depends(require_member), db=Depends(get_db)):
+    seen = visible_locations(db, user)
     return [
         public(
             x,
@@ -265,6 +339,7 @@ def locations(include_archived: bool = False, user=Depends(require_operator), db
         for x in db.scalars(
             select(Location)
             .where(True if include_archived else Location.archived_at.is_(None))
+            .where(True if seen is None else Location.id.in_(seen))
             .order_by(Location.name)
         )
     ]
@@ -303,14 +378,15 @@ def edit_location(
 
 
 @router.get("/devices")
-def devices(
-    location_id: uuid.UUID | None = None, user=Depends(require_operator), db=Depends(get_db)
-):
+def devices(location_id: uuid.UUID | None = None, user=Depends(require_member), db=Depends(get_db)):
+    seen = visible_locations(db, user)
     q = select(Device).where(Device.archived_at.is_(None)).order_by(Device.name)
     if location_id:
         q = q.where(Device.location_id == location_id)
+    if seen is not None:
+        q = q.where(Device.location_id.in_(seen))
     locs = {x.id: x for x in db.scalars(select(Location))}
-    return [device_public(x, locs[x.location_id]) for x in db.scalars(q)]
+    return [device_public(x, locs[x.location_id], hidden=seen is not None) for x in db.scalars(q)]
 
 
 @router.post("/devices", status_code=201)
@@ -475,8 +551,8 @@ def create_maintenance(db, user, location, body, *, device_id=None):
 
 
 @router.get("/devices/{id}/maintenance")
-def maintenance_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
-    get_item(db, Device, id)
+def maintenance_history(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
+    check_location(db, user, get_item(db, Device, id).location_id)
     return [
         public(x, "id", "starts_at", "ends_at", "reason", "cancelled_at")
         for x in db.scalars(
@@ -489,8 +565,8 @@ def maintenance_history(id: uuid.UUID, user=Depends(require_operator), db=Depend
 
 
 @router.get("/locations/{id}/maintenance")
-def location_maintenance_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
-    get_item(db, Location, id)
+def location_maintenance_history(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
+    check_location(db, user, get_item(db, Location, id).id)
     rows = db.execute(
         select(MaintenanceWindow, Device.name)
         .outerjoin(Device, MaintenanceWindow.device_id == Device.id)
@@ -505,8 +581,8 @@ def location_maintenance_history(id: uuid.UUID, user=Depends(require_operator), 
 
 
 @router.get("/devices/{id}/history")
-def device_history(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
-    get_item(db, Device, id)
+def device_history(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
+    check_location(db, user, get_item(db, Device, id).location_id)
     return [
         public(
             x,
@@ -964,8 +1040,9 @@ def operators(user=Depends(require_operator), db=Depends(get_db)):
 
 
 @router.post("/devices/{id}/test", status_code=201)
-def test_device(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+def test_device(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     device = get_item(db, Device, id)
+    check_location(db, user, device.location_id)
     if device.archived_at or not device.is_active:
         raise HTTPException(409, "Kamera nie jest monitorowana")
     probe = db.scalar(

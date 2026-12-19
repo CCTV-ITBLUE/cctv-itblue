@@ -55,6 +55,9 @@ def ago(moment, now):
 
 
 def in_scope(target, location_id):
+    allowed = getattr(target, "allowed", None)  # Set by chat_target for a Użytkownik.
+    if allowed is not None and str(location_id) not in allowed:
+        return False
     return not target.location_ids or str(location_id) in target.location_ids
 
 

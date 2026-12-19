@@ -24,7 +24,7 @@ from app.kernel.models import (
     utc_now,
 )
 from app.kernel.schemas import ApiModel, valid_ip
-from app.kernel.security import cipher, require_operator
+from app.kernel.security import cipher, require_member, require_operator, visible_locations
 from app.kernel.services import audit, refuse_shared_address, served_locations
 
 router = APIRouter(prefix="/api/v1/recorders")
@@ -116,11 +116,13 @@ def monitoring_view(db, recorder, now):
 
 @router.get("")
 def list_recorders(
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
     db: Annotated[Session, Depends(get_db)],
 ):
     now = utc_now()
-    return [
+    seen = visible_locations(db, operator)
+    hidden = ("username", "onvif_port", "onvif_tls", "password_configured")
+    rows = [
         {
             **public(
                 recorder,
@@ -139,9 +141,15 @@ def list_recorders(
             **monitoring_view(db, recorder, now),
         }
         for recorder in db.scalars(
-            select(Recorder).where(Recorder.archived_at.is_(None)).order_by(Recorder.name)
+            select(Recorder)
+            .where(Recorder.archived_at.is_(None))
+            .where(True if seen is None else Recorder.location_id.in_(seen))
+            .order_by(Recorder.name)
         )
     ]
+    if seen is not None:
+        rows = [{k: v for k, v in row.items() if k not in hidden} for row in rows]
+    return rows
 
 
 def apply_settings(recorder, body, request):

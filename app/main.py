@@ -17,6 +17,7 @@ from app.kernel import (
     probe_usage,
     probe_v2_api,
     recorders,
+    users,
 )
 from app.kernel.assets import PanelAssets
 from app.kernel.config import LOOPBACK, AppEnvironment, get_settings
@@ -52,6 +53,7 @@ def create_app(settings=None, engine=None):
     app.state.camera_previews = camera_preview.CameraPreviews()
     app.include_router(recorders.router)
     app.include_router(admin.router)
+    app.include_router(users.router)
     app.include_router(probe_usage.router)
     app.include_router(probe_enrollment.router)
     app.include_router(probe_v2_api.router)

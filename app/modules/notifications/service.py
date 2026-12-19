@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.kernel.events import publish
-from app.kernel.models import Operator, Probe, utc_now
+from app.kernel.models import Operator, OperatorLocation, Probe, utc_now
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import (
     SITE_DETAIL,
@@ -72,6 +72,29 @@ def legacy_target(context):
             db.commit()
 
 
+def owner_scope(db, owner):
+    """None: an administrator (or a recipient of no account) hears about every location.
+    Otherwise the location ids, as text, that this Użytkownik may hear about."""
+    if owner is None or owner.role == "admin":
+        return None
+    return {
+        str(x)
+        for x in db.scalars(
+            select(OperatorLocation.location_id).where(OperatorLocation.operator_id == owner.id)
+        )
+    }
+
+
+def heard_opening(db, event, target):
+    """Who heard about the outage also hears about its end."""
+    return event.kind == "recovered" and db.scalar(
+        select(NotificationDelivery.id).where(
+            NotificationDelivery.dedup_key == "opened:" + event.payload["incident_id"],
+            NotificationDelivery.target_id == target.id,
+        )
+    )
+
+
 def fanout(context):
     legacy_target(context)
     cfg = context.config()
@@ -93,17 +116,28 @@ def fanout(context):
                 if event.kind in {"opened", "recovered"}
                 else f"event:{event.id}"
             )
+            places = {event.payload.get("location_id"), *event.payload.get("location_ids", [])}
             for target in targets:
+                allowed = None
                 if target.owner_id:
                     owner = db.get(Operator, target.owner_id)
                     if not owner or not owner.active:
                         continue
+                    allowed = owner_scope(db, owner)
                 if event.payload.get("target_id") and event.payload["target_id"] != str(target.id):
                     continue
-                if system and not decrypt(context.settings, target.config_encrypted).get(
-                    "system", True
+                if system and (
+                    allowed is not None
+                    or not decrypt(context.settings, target.config_encrypted).get("system", True)
                 ):
                     continue  # Account names and addresses are for the administrator only.
+                if (
+                    allowed is not None
+                    and event.kind != "test"
+                    and not places & allowed
+                    and not heard_opening(db, event, target)
+                ):
+                    continue  # A Użytkownik hears only about the locations given to them.
                 if (
                     event.kind in {"recovered", "reminder", "backup_ok", "backup_failed", "logins"}
                     and event.created_at < target.created_at
@@ -113,19 +147,8 @@ def fanout(context):
                 if (
                     target.location_ids
                     and event.kind != "test"
-                    and not set(target.location_ids)
-                    & {event.payload.get("location_id"), *event.payload.get("location_ids", [])}
-                    and not (
-                        # Who heard about the outage also hears about its end.
-                        event.kind == "recovered"
-                        and db.scalar(
-                            select(NotificationDelivery.id).where(
-                                NotificationDelivery.dedup_key
-                                == "opened:" + event.payload["incident_id"],
-                                NotificationDelivery.target_id == target.id,
-                            )
-                        )
-                    )
+                    and not set(target.location_ids) & places
+                    and not heard_opening(db, event, target)
                 ):
                     continue
                 if (
@@ -334,6 +357,13 @@ def judge(context, db, item, target, event, now):
     owner = db.get(Operator, target.owner_id) if target.owner_id else None
     if not target.enabled or (target.owner_id and (not owner or not owner.active)):
         return "cancel", None
+    allowed = owner_scope(db, owner)
+    if allowed is not None and event.kind not in {"test", "recovered"}:
+        # Locations taken away from a Użytkownik after the message was queued.
+        if event.kind in {"backup_ok", "backup_failed", "logins"} or not (
+            {event.payload.get("location_id"), *event.payload.get("location_ids", [])} & allowed
+        ):
+            return "cancel", None
     incident = (
         db.get(Incident, uuid.UUID(event.payload["incident_id"]))
         if event.payload.get("incident_id")

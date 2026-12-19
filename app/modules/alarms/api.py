@@ -8,7 +8,7 @@ from app.kernel.admin import get_item
 from app.kernel.database import get_db
 from app.kernel.models import Device, Location, Operator, Organization, Recorder
 from app.kernel.schemas import ApiModel
-from app.kernel.security import require_operator
+from app.kernel.security import check_location, require_member, require_operator, visible_locations
 from app.kernel.services import audit
 from app.modules.alarms import service
 from app.modules.alarms.models import Incident, IncidentNote, LocationAlarmSettings
@@ -42,7 +42,7 @@ def incidents(
     q: str = Query(default="", max_length=200),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
-    user=Depends(require_operator),
+    user=Depends(require_member),
     db=Depends(get_db),
 ):
     if state not in {"all", "open", "closed", "unacknowledged"}:
@@ -62,6 +62,9 @@ def incidents(
         query = query.where(Incident.acknowledged_at.is_(None))
     if location_id:
         query = query.where(Incident.location_id == location_id)
+    seen = visible_locations(db, user)
+    if seen is not None:
+        query = query.where(Incident.location_id.in_(seen))
     if severity:
         query = query.where(Incident.severity == severity)
     if q:
@@ -86,8 +89,9 @@ def incidents(
 
 
 @router.get("/incidents/{id}")
-def detail(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+def detail(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     incident = get_item(db, Incident, id)
+    check_location(db, user, incident.location_id)
     data = view(db, incident)
     location = db.get(Location, incident.location_id)
     organization = db.get(Organization, location.organization_id)
@@ -109,8 +113,9 @@ def detail(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
 
 
 @router.post("/incidents/{id}/ack")
-def acknowledge(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+def acknowledge(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     incident = get_item(db, Incident, id, lock=True)
+    check_location(db, user, incident.location_id)
     if not incident.acknowledged_at:
         service.acknowledge(db, incident, user.username)
         incident.assigned_to = incident.assigned_to or user.username
@@ -123,8 +128,8 @@ class NoteInput(ApiModel):
 
 
 @router.post("/incidents/{id}/notes", status_code=201)
-def note(id: uuid.UUID, body: NoteInput, user=Depends(require_operator), db=Depends(get_db)):
-    get_item(db, Incident, id)
+def note(id: uuid.UUID, body: NoteInput, user=Depends(require_member), db=Depends(get_db)):
+    check_location(db, user, get_item(db, Incident, id).location_id)
     item = IncidentNote(incident_id=id, actor=user.username, body=body.body)
     db.add(item)
     audit(db, user.username, "incident.note", id)
@@ -197,8 +202,9 @@ class MuteInput(ApiModel):
 
 
 @router.post("/incidents/{id}/mute")
-def mute(id: uuid.UUID, body: MuteInput, user=Depends(require_operator), db=Depends(get_db)):
+def mute(id: uuid.UUID, body: MuteInput, user=Depends(require_member), db=Depends(get_db)):
     item = get_item(db, Incident, id, lock=True)
+    check_location(db, user, item.location_id)
     service.mute(db, item, body.minutes, user.username)
     db.commit()
     return {"id": id}

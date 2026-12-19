@@ -242,6 +242,11 @@ def test_reminders_escalate_and_acknowledgement_stops_them(fleet):
     assert len(messages) == 2
 
 
+def other_id(fleet):
+    with fleet.sessions() as db:
+        return db.scalar(select(Operator.id).where(Operator.username == "other"))
+
+
 def test_target_encryption_auth_scope_and_test_button(fleet):
     target = recipient(fleet)
     with fleet.sessions() as db:
@@ -252,9 +257,9 @@ def test_target_encryption_auth_scope_and_test_button(fleet):
         db.flush()
         row.owner_id = other.id
         db.commit()
-    assert (
-        fleet.client.post(f"/api/v1/notifications/targets/{target['id']}/test").status_code == 404
-    )
+    # An administrator looks after everyone's recipients (Użytkownicy → a person).
+    listed = fleet.client.get(f"/api/v1/notifications/targets?owner_id={other_id(fleet)}").json()
+    assert [x["id"] for x in listed] == [target["id"]]
     own = recipient(fleet, "own@example.test")
     assert fleet.client.post(f"/api/v1/notifications/targets/{own['id']}/test").status_code == 201
     messages = []

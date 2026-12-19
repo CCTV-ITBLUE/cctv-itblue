@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.kernel.admin import get_item
 from app.kernel.database import get_db
 from app.kernel.models import Device, Location, Organization
-from app.kernel.security import require_operator
+from app.kernel.security import check_location, require_member
 from app.modules.reports.service import compute_sla
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
@@ -19,12 +19,13 @@ def reports(
     location_id: uuid.UUID,
     start: date,
     end: date,
-    user=Depends(require_operator),
+    user=Depends(require_member),
     db=Depends(get_db),
 ):
     if end < start or (end - start).days > 365:
         raise HTTPException(422, "Zakres: od 1 do 366 dni")
     location = get_item(db, Location, location_id)
+    check_location(db, user, location.id)
     tz = ZoneInfo(location.timezone_name)
     a = datetime.combine(start, time.min, tzinfo=tz).astimezone(UTC)
     b = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)

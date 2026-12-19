@@ -23,7 +23,7 @@ from app.kernel.database import get_db
 from app.kernel.models import Device, Location, Operator, Probe, ProbeStatus
 from app.kernel.probe_wait import PREVIEW, ProbeWaits
 from app.kernel.schemas import ApiModel, CameraConnection, valid_ip, valid_rtsp_path
-from app.kernel.security import cipher, require_operator
+from app.kernel.security import can_see, cipher, require_member, require_operator
 from app.kernel.services import served_locations, serves
 
 router = APIRouter(prefix="/api/v1")
@@ -443,7 +443,7 @@ def create_preview(
 def request_snapshot(
     device_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
     db: Annotated[Session, Depends(get_db)],
 ):
     return request_camera_image(device_id, request, operator, db, live=False)
@@ -453,7 +453,7 @@ def request_snapshot(
 def request_live(
     device_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
     db: Annotated[Session, Depends(get_db)],
     options: LiveOptions | None = None,
 ):
@@ -469,7 +469,7 @@ def request_live(
 
 def request_camera_image(device_id, request, operator, db, *, live, profile_token=None):
     device = db.get(Device, device_id)
-    if not device or device.archived_at:
+    if not device or device.archived_at or not can_see(db, operator, device.location_id):
         raise HTTPException(404, "Nie znaleziono kamery")
     if not device.is_active or device.auth_suspended_at:
         raise HTTPException(409, "Włącz kamerę i odblokuj jej testy, aby pobrać obraz")
@@ -496,7 +496,7 @@ def request_camera_image(device_id, request, operator, db, *, live, profile_toke
 def preview_status(
     preview_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
 ):
     previews = request.app.state.camera_previews
     with previews.lock:
@@ -523,7 +523,7 @@ def preview_status(
 def snapshot_image(
     preview_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
 ):
     previews = request.app.state.camera_previews
     with previews.lock:
@@ -538,7 +538,7 @@ def snapshot_image(
 def watch_live(
     preview_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
 ):
     previews = request.app.state.camera_previews
     with previews.lock:
@@ -557,7 +557,7 @@ def watch_live(
 def stop_live(
     preview_id: uuid.UUID,
     request: Request,
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
 ):
     previews = request.app.state.camera_previews
     with previews.lock:
@@ -571,7 +571,7 @@ def stop_live(
 
 
 def watching_operator(
-    operator: Annotated[Operator, Depends(require_operator)],
+    operator: Annotated[Operator, Depends(require_member)],
     db: Annotated[Session, Depends(get_db)],
 ):
     """Check the session for every frame, but hold no database connection while waiting."""
