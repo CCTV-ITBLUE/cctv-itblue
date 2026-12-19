@@ -151,7 +151,7 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
     # one address 5 wrong passwords. Known and unknown names behave the same, and nobody can
     # lock an operator out from another device.
     address = request.client.host if request.client else "local"
-    pair = (address, body.username)
+    pair = (address, body.username.strip().lower())
     attempts = request.app.state.login_attempts
     with login_lock:
         for key in [k for k, t in attempts.items() if t[-1] <= now - LOGIN_WINDOW]:

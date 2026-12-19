@@ -94,7 +94,9 @@ def require_operator(request: Request, db=Depends(get_db)):
     asks for require_member, so a route nobody thought about stays closed."""
     user = require_member(request, db)
     if user.role != "admin":
-        if not denial_worth_noting(user.id, request.url.path):
+        # The route's pattern, not the address: changing an id in the address is the same refusal.
+        route = getattr(request.scope.get("route"), "path", "")
+        if not denial_worth_noting(user.id, request.method + " " + route):
             raise HTTPException(403, "Tylko administrator")
         db.rollback()
         db.add(

@@ -5,7 +5,7 @@ import uuid
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.kernel.models import AuditEvent, Operator
+from app.kernel.models import AuditEvent, Operator, utc_now
 from app.modules.notifications.models import NotificationTarget
 from app.modules.telegram_bot.bot import in_scope, open_incidents, state_text
 from app.modules.telegram_bot.invites import chat_target
@@ -276,7 +276,78 @@ def test_archived_location_does_not_block_switching_off(fleet):
     }
     response = fleet.client.put(f"/api/v1/users/{created['id']}", json=body)
     assert response.status_code == 200, response.text
-    assert response.json()["location_ids"] == [fleet.location]
+    # Kept on the list: it comes back to the person if the location is restored.
+    assert set(response.json()["location_ids"]) == {fleet.location, other_location}
+
+
+def test_user_with_only_archived_locations_can_be_switched_off(fleet):
+    other_location, other_device = second_location(fleet)
+    created = person(fleet, [other_location])
+    fleet.client.post(f"/api/v1/devices/{other_device}/archive")
+    fleet.client.post(f"/api/v1/locations/{other_location}/archive")
+    body = {"display_name": "Jan", "role": "user", "location_ids": [other_location]}
+    off = fleet.client.put(f"/api/v1/users/{created['id']}", json={**body, "active": False})
+    assert off.status_code == 200, off.text
+    on = fleet.client.put(f"/api/v1/users/{created['id']}", json={**body, "active": True})
+    assert on.status_code == 422
+
+
+def test_probe_outage_elsewhere_stays_with_administrators(fleet):
+    """A probe standing in location A also tests B: its outage names A and its client."""
+    from app.kernel.models import KernelEvent, Probe
+    from app.modules.alarms.models import Incident
+    from app.modules.notifications.models import NotificationDelivery, NotificationEvent
+    from app.modules.telegram_bot.bot import concerns
+
+    other_location, _ = second_location(fleet)
+    created = person(fleet, [other_location])
+    target = post(
+        fleet.client,
+        "/notifications/targets",
+        {
+            "label": "Jan",
+            "channel": "email",
+            "address": "jan@example.test",
+            "owner_id": created["id"],
+        },
+    )
+    with fleet.sessions() as db:
+        payload = {
+            "incident_id": str(uuid.uuid4()),
+            "location_id": fleet.location,
+            "location_ids": [fleet.location, other_location],
+            "severity": "critical",
+        }
+        kernel = KernelEvent(topic="alarm.opened.v1", subject_id="x", payload=payload)
+        db.add(kernel)
+        db.flush()
+        db.add(NotificationEvent(id=kernel.id, kind="opened", payload=payload))
+        db.commit()
+    deliver(fleet, lambda *a: None)
+    with fleet.sessions() as db:
+        assert not db.scalar(
+            select(NotificationDelivery.id).where(
+                NotificationDelivery.target_id == uuid.UUID(target["id"])
+            )
+        )
+        probe = db.get(Probe, uuid.UUID(fleet.probe))
+        incident = Incident(
+            location_id=uuid.UUID(fleet.location),
+            probe_id=probe.id,
+            cause="probe_offline",
+            severity="critical",
+            opened_at=probe.last_seen_at or utc_now(),
+        )
+        chat = NotificationTarget(
+            owner_id=uuid.UUID(created["id"]),
+            label="Jan",
+            channel="telegram",
+            fingerprint="f" * 64,
+            config_encrypted="unused",
+            enabled=True,
+        )
+        chat.allowed = {other_location}
+        assert not concerns(db, chat, incident)
 
 
 def test_repeated_refusals_are_logged_once(fleet):

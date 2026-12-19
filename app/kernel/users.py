@@ -68,9 +68,9 @@ def unknowable_password():
     return hash_password(secrets.token_urlsafe(32))
 
 
-def set_locations(db, person, body):
+def set_locations(db, person, body, active=True):
     ids = set(body.location_ids) if body.role == "user" else set()
-    if body.role == "user" and not ids:
+    if body.role == "user" and not ids and active:
         raise HTTPException(422, "Użytkownik musi mieć co najmniej jedną lokalizację")
     had = set(
         db.scalars(
@@ -82,8 +82,9 @@ def set_locations(db, person, body):
     )
     if ids - found - had:
         raise HTTPException(422, "Nieznana lokalizacja")
-    ids &= found  # An archived location given earlier simply drops out.
-    if body.role == "user" and not ids:
+    # A location archived after it was given stays listed (it comes back if restored), but an
+    # active account needs at least one working location. Switching off always succeeds.
+    if body.role == "user" and active and not ids & found:
         raise HTTPException(422, "Użytkownik musi mieć co najmniej jedną aktywną lokalizację")
     db.execute(delete(OperatorLocation).where(OperatorLocation.operator_id == person.id))
     for id in ids:
@@ -153,7 +154,7 @@ def change_person(
         .order_by(Operator.id)
         .with_for_update()
     ).all()
-    person = db.get(Operator, id)
+    person = db.get(Operator, id, populate_existing=True)  # as locked, not as read before
     if not person:
         raise HTTPException(404, "Nie znaleziono osoby")
     keeps_admin = body.role == "admin" and body.active and body.panel_access
@@ -169,7 +170,7 @@ def change_person(
     gave_panel = body.panel_access and not person.panel_access
     person.display_name = body.display_name.strip()
     person.role, person.active, person.panel_access = body.role, body.active, body.panel_access
-    set_locations(db, person, body)
+    set_locations(db, person, body, active=body.active)
     if lost:
         sign_out(db, person)  # New rights from the next sign-in; nothing old stays open.
     password = None
