@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.10.0",
+        changes=(
+            "Nowy ekran Moje powiadomienia: każdy sam wybiera kanały i rodzaje alarmów.",
+            "Przypomnienia, próg kilku minut, godziny ciszy i wstrzymanie na 1 h, 4 h lub do rana.",
+            "E-mail na bieżąco albo jako podsumowanie dzienne o 7:00.",
+            "Podgląd: ile wiadomości przyszłoby wczoraj z nowymi ustawieniami. W Telegramie /cisza.",
+        ),
+    ),
+    Release(
         version="1.9.0",
         changes=(
             "Dwie role: Administrator (wszystko) i Użytkownik (tylko wybrane lokalizacje).",

@@ -12,10 +12,11 @@ from sqlalchemy import select
 from app.kernel import recorder_monitor
 from app.kernel.models import Device, Location, Probe, Recorder, utc_now
 from app.kernel.recorders import recorder_status
-from app.kernel.services import served_locations, serves
+from app.kernel.services import audit, served_locations, serves
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import SITE_DETAIL, acknowledge, mute, snapshot
 from app.modules.notifications.channels import effective
+from app.modules.notifications.preferences import pause_person, preferences
 from app.modules.notifications.transports import alarm_buttons
 from app.modules.telegram_bot.client import TelegramError, call
 from app.modules.telegram_bot.invites import accept, chat_target
@@ -29,18 +30,40 @@ STRANGERS_PER_MINUTE = 10
 COMMANDS = [
     {"command": "stan", "description": "Stan sond i kamer"},
     {"command": "alarmy", "description": "Trwające awarie"},
+    {"command": "cisza", "description": "Wstrzymaj powiadomienia na chwilę"},
     {"command": "pomoc", "description": "Co potrafi bot"},
 ]
+QUIET_CHOICES = {"quiet:60": 60, "quiet:240": 240, "quiet:morning": None, "quiet:off": 0}
+QUIET_BUTTONS = {
+    "inline_keyboard": [
+        [
+            {"text": "1 godzina", "callback_data": "quiet:60"},
+            {"text": "4 godziny", "callback_data": "quiet:240"},
+            {"text": "Do rana", "callback_data": "quiet:morning"},
+        ],
+        [{"text": "Wznów teraz", "callback_data": "quiet:off"}],
+    ]
+}
 HELP = (
     "Wysyłam alarmy o awariach i o powrocie do działania.\n\n"
     "/stan: stan sond i kamer\n"
-    "/alarmy: trwające awarie\n\n"
+    "/alarmy: trwające awarie\n"
+    "/cisza: wstrzymaj powiadomienia na godzinę, 4 godziny albo do rana\n\n"
     "Pod alarmem: „Przyjmuję” zatrzymuje przypomnienia, „Wycisz na godzinę” je odkłada."
 )
 NOT_ADDED = (
     "Ten bot odpowiada tylko osobom dodanym w panelu IT-BLUE CCTV. "
     "Poproś administratora o nowy link. Link działa godzinę i tylko raz."
 )
+
+
+def quiet_text(db, target):
+    prefs = preferences(db, target.owner_id)
+    now = utc_now()
+    if prefs.paused_until and prefs.paused_until > now:
+        until = prefs.paused_until.astimezone(ZoneInfo("Europe/Warsaw")).strftime("%d.%m %H:%M")
+        return f"Powiadomienia są wstrzymane do {until}. Na jak długo wstrzymać?"
+    return "Na jak długo wstrzymać powiadomienia? Wrócą same."
 
 
 def ago(moment, now):
@@ -307,6 +330,8 @@ class Bot:
                 replies = []
             elif text.startswith("/stan"):
                 replies = [(state_text(db, target), None)]
+            elif text.startswith("/cisza"):
+                replies = [(quiet_text(db, target), QUIET_BUTTONS)]
             elif text.startswith("/alarmy"):
                 rows = open_incidents(db, target)
                 replies = [(incident_text(db, x), buttons(x)) for x in rows[:SHOWN_ALARMS]]
@@ -328,9 +353,34 @@ class Bot:
             self.strangers.append(now)
             self.say(chat_id, NOT_ADDED)
 
+    def quieted(self, query, chat, sender):
+        """/cisza buttons: the person's own pause, the same as in the panel."""
+        answer, allowed = "Nie masz dostępu.", False
+        if chat.get("type") == "private" and chat.get("id") == sender.get("id"):
+            with self.context.sessions() as db:
+                target = chat_target(db, chat["id"])
+                if target:
+                    now = utc_now()
+                    until = pause_person(db, target.owner_id, QUIET_CHOICES[query["data"]], now)
+                    audit(db, "telegram", "notification.pause", target.owner_id)
+                    db.commit()
+                    allowed = True
+                    answer = (
+                        "Powiadomienia wznowione."
+                        if until is None
+                        else "Wstrzymane do "
+                        + until.astimezone(ZoneInfo("Europe/Warsaw")).strftime("%H:%M")
+                        + ". Awarie sond i lokalizacji administrator dostaje nadal."
+                    )
+        self.answer(query["id"], answer)
+        if allowed:
+            self.say(chat["id"], answer)
+
     def pressed(self, query):
         message = query.get("message") or {}
         chat, sender = message.get("chat") or {}, query.get("from") or {}
+        if str(query.get("data") or "") in QUIET_CHOICES:
+            return self.quieted(query, chat, sender)
         asked = re.fullmatch(
             r"(ack|mute|unmute):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})",
             str(query.get("data") or ""),

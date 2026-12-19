@@ -1,5 +1,16 @@
 # Zmiany
 
+## 1.10.0
+
+- Nowy ekran Moje powiadomienia dla każdego konta; administrator otwiera go dla dowolnej osoby (Użytkownicy → Powiadomienia). Bez zapisanych ustawień wszystko działa jak dotąd.
+- Kanały: Telegram i push włączane osobno; e-mail na bieżąco, jako podsumowanie dzienne o 7:00 albo wyłączony. Push można włączyć na własnym telefonie, a swój kanał wysłać testowo lub usunąć.
+- Rodzaje alarmów: awaria sondy lub lokalizacji, kamery, rejestratory, powroty do działania, sprawy systemowe (tylko administrator). Administrator zawsze dostaje awarie sond i lokalizacji, także w godzinach ciszy i podczas wstrzymania; nie da się zapisać ustawień, po których żaden administrator nie dostawałby ich żadnym kanałem.
+- Przypomnienia: jak w centrali, wyłączone, co 30 minut, co godzinę albo co 4 godziny. Próg: alarm od razu, po 5 lub po 15 minutach; krótsze przerwy tylko w panelu i w podsumowaniu.
+- Godziny ciszy (domyślnie 22–7, wyłączone): w tym czasie przychodzi tylko awaria sondy lub lokalizacji, reszta po ciszy, jeśli awaria trwa. „Wstrzymaj wszystko” na 1 godzinę, 4 godziny albo do rana, w panelu i w Telegramie (/cisza).
+- Użytkownik może zawęzić powiadomienia do części swoich lokalizacji, nigdy rozszerzyć.
+- Podgląd na ekranie: ile wiadomości przyszło w ostatniej dobie i ile byłoby z nowymi ustawieniami.
+- Migracja 0017: tabela `notification_preferences` (jeden wiersz na osobę, tylko dodanie).
+
 ## 1.9.0
 
 - Dwie role kont: Administrator ma dostęp do wszystkiego; Użytkownik widzi tylko lokalizacje wybrane przez administratora (przegląd, lokalizacje, kamery, incydenty, raporty SLA, podgląd obrazu) i może w nich przyjąć lub wyciszyć alarm, dodać notatkę i uruchomić test kamery. Nie zmienia instalacji, sond, kont ani powiadomień.

@@ -23,6 +23,7 @@ from app.modules.notifications.models import (
     NotificationEvent,
     NotificationTarget,
 )
+from app.modules.notifications.preferences import personal
 from app.modules.notifications.transports import CHANNELS, DeliveryError
 
 # A recovery whose alarm was never sent is not reported when the break was this short.
@@ -40,6 +41,7 @@ def queue_event(db, event, context):
         "notification.replay.v1": "opened",
         "system.backup.v1": "backup_ok" if event.payload.get("ok") else "backup_failed",
         "system.logins.v1": "logins",
+        "notification.daily.v1": "daily",
     }[event.topic]
     if kind == "recovered" and event.payload.get("closed_kind") != "recovered":
         return  # Changing cause, archive and disable are not evidence of recovery.
@@ -133,7 +135,7 @@ def fanout(context):
                     continue  # Account names and addresses are for the administrator only.
                 if (
                     allowed is not None
-                    and event.kind != "test"
+                    and event.kind not in {"test", "daily"}
                     # Only the alarm's own location: a probe outage elsewhere names other
                     # places and clients, which a Użytkownik must not learn about.
                     and event.payload.get("location_id") not in allowed
@@ -148,7 +150,7 @@ def fanout(context):
                     continue
                 if (
                     target.location_ids
-                    and event.kind != "test"
+                    and event.kind not in {"test", "daily"}
                     and not set(target.location_ids) & places
                     and not heard_opening(db, event, target)
                 ):
@@ -200,6 +202,13 @@ def describe(event, settings, kind=None):
             + "/#/notifications",
             "short": "Test kanału powiadomień IT-BLUE CCTV.",
             "path": "/#/notifications",
+        }
+    if kind == "daily":
+        return {
+            "title": p["title"],
+            "body": p["body"] + f"\nIncydenty: {settings.public_base_url}/#/incidents",
+            "short": p["short"],
+            "path": "/#/incidents",
         }
     if kind in {"backup_ok", "backup_failed"}:
         at = p.get("last_success_at")
@@ -360,7 +369,7 @@ def judge(context, db, item, target, event, now):
     if not target.enabled or (target.owner_id and (not owner or not owner.active)):
         return "cancel", None
     allowed = owner_scope(db, owner)
-    if allowed is not None and event.kind not in {"test", "recovered"}:
+    if allowed is not None and event.kind not in {"test", "recovered", "daily"}:
         # Locations taken away from a Użytkownik after the message was queued.
         if (
             event.kind in {"backup_ok", "backup_failed", "logins"}
@@ -415,6 +424,9 @@ def judge(context, db, item, target, event, now):
         incident and not incident.closed_at
     ):
         return "cancel", "expired"
+    own = personal(db, owner, target, event, kind, incident, now)
+    if own:
+        return own  # The person's own settings: channel, kinds, reminders, delay, quiet, pause.
     return "send", kind
 
 

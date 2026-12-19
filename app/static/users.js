@@ -30,6 +30,7 @@ export function registerUsers(sdk){
   const actions=!p.active?button('Włącz','user-enable',p.id):
    button('Edytuj','user-edit',p.id)
    +(p.panel_access&&p.id!==me?.id?button('Nowe hasło','user-password',p.id,'quiet'):'')
+   +(sdk.hasPage('my-notifications')?button('Powiadomienia','user-notify',p.id,'quiet'):'')
    +(sdk.hasPage('notifications')?button('Link do Telegrama','user-telegram',p.id,'quiet'):'')
    +(p.id!==me?.id?button('Wyłącz','user-disable',p.id,'quiet'):'');
   return `<article class="row-card${p.active?'':' muted'}"><div class="row-title"><div class="row-icon" aria-hidden="true">${esc(initials(p))}</div><div>
@@ -83,6 +84,7 @@ export function registerUsers(sdk){
  async function action(kind,id){
   const p=people.find(x=>x.id===id);
   if(kind==='user-edit')return form(p);
+  if(kind==='user-notify')return sdk.navigate('my-notifications/'+id);
   if(kind==='user-password'){
    if(!confirm(`Nadać nowe hasło tymczasowe dla: ${name(p)}? Obecne przestanie działać, a ta osoba zostanie wylogowana.`))return;
    return showPassword(await api(`/users/${id}/password`,'POST'));

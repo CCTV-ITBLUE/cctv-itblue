@@ -1,8 +1,9 @@
 import * as ui from './ui.js';
 import {registerUsers} from './users.js';
+import {registerMine} from './mine.js';
 const {$,esc,icon,toast} = ui;
 // What a Użytkownik may open; everything else is for administrators. The central checks it too.
-const memberPages=new Set(['dashboard','locations','devices','incidents','reports']);
+const memberPages=new Set(['dashboard','locations','devices','incidents','reports','my-notifications']);
 const memberWidgets=new Set(['incidents']);
 let me=null;
 const isAdmin=()=>me?.role==='admin';
@@ -64,6 +65,7 @@ async function enter(user){
  const modules=await api('/modules');
  for(const module of modules){if(!module.ui)continue;const extension=await import(module.ui);extension.register(sdk);}
  if(isAdmin())registerUsers(sdk);
+ if(modules.some(m=>m.id==='notifications'))registerMine(sdk);
  const known=[...groups];for(const p of pages.values())if(p.group&&!known.includes(p.group))known.push(p.group);
  const section=p=>known.includes(p.group)?p.group:known.at(-1);
  $('nav').innerHTML=known.map((name,i)=>{const items=[...pages.values()].filter(p=>section(p)===name).sort((a,b)=>a.order-b.order);
