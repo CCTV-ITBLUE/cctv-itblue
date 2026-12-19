@@ -1,4 +1,4 @@
-/* Widgets: one box shape for everything a module adds to the Przegląd page. */
+/* Widgets: one box shape for everything a module adds to the Teraz page. */
 .widget { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
 .widget-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
 .widget-head h2 { margin: 0; font-size: 14px; font-weight: 650; }

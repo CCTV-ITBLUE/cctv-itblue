@@ -4,7 +4,7 @@ import {registerMine} from './mine.js';
 const {$,esc,icon,toast} = ui;
 // What a Użytkownik may open; everything else is for administrators. The central checks it too.
 const memberPages=new Set(['dashboard','locations','devices','incidents','reports','my-notifications']);
-const memberWidgets=new Set(['incidents']);
+const memberWidgets=new Set();  // Użytkownik widzi problemy na kartach Teraz, bez okien modułów.
 let me=null;
 const isAdmin=()=>me?.role==='admin';
 const pages = new Map();
@@ -96,8 +96,8 @@ function routeChanged(){
  let page=pages.get(route[0]);
  if(!page){$('#page-title').textContent='Moduł niedostępny';$('#page-description').textContent='Ten moduł nie jest włączony w centrali.';$('#page-body').innerHTML=ui.empty('Brak tej strony','Wybierz dostępny moduł z menu.');$('#create').hidden=true;return;}
  const parent=parentOf(page.id);
- for(const n of document.querySelectorAll('[data-page]')){n.classList.toggle('active',n.dataset.page===parent);n.setAttribute('aria-current',n.dataset.page===page.id?'page':'false');}
- $('#mine').classList.toggle('active',page.id==='my-notifications');
+ for(const n of document.querySelectorAll('[data-page]')){n.classList.toggle('active',n.dataset.page===parent);n.setAttribute('aria-current',n.dataset.page===page.id?'page':n.dataset.page===parent?'true':'false');}
+ $('#mine').classList.toggle('active',page.id==='my-notifications');$('#mine').setAttribute('aria-current',page.id==='my-notifications'?'page':'false');
  // Under a place of the menu, the way back is its name.
  const up=parent&&parent!==page.id&&pages.get(parent);
  $('#breadcrumb-parent').innerHTML=up?`<button type="button" class="quiet crumb" data-nav="${esc(parent)}">${esc(up.title)}</button><span aria-hidden="true">/</span>`:'';

@@ -227,7 +227,7 @@ const probeOnline=p=>p.status==='online'&&!p.token_revoked;
 const probeDevices=p=>{const places=probePlaces(p);return state.devices.filter(d=>places.includes(d.location_id));};
 const probeCameras=p=>probeDevices(p).filter(d=>d.is_active)
     .map(d=>({last:d.last_tested_at,hint:Boolean(d.last_tested_at)&&!['online','skipped_maintenance'].includes(d.status)}));
-// O kamerach decyduje ta sama ocena co w Przeglądzie, razem z brakiem świeżych pomiarów.
+// O kamerach decyduje ta sama ocena co na ekranie Teraz, razem z brakiem świeżych pomiarów.
 const probeLocation=p=>{
     const all=probePlaces(p).map(id=>locationHealth(byId('locations',id),p,state.devices.filter(d=>d.location_id===id)));
     if(!all.length)return null;
@@ -568,13 +568,13 @@ function showLiveGrid(locationId,first=0){
     $('#live-next')?.addEventListener('click',()=>showLiveGrid(locationId,next));
     askStillWatching(view,()=>showLiveGrid(locationId,first));
 }
-// Ten sam stan i te same słowa co w Przeglądzie (locationHealth), z powodem w podpowiedzi.
+// Ten sam stan i te same słowa co na ekranie Teraz (locationHealth), z powodem w podpowiedzi.
 function locationBadge(item,devices){
     const health=locationHealth(item,probeAt(item.id),devices),level=overviewLevels.find(x=>x.id===health.level);
     return `<span title="${esc(health.reason||level.one)}">${stateMark(health.level)}</span>`;
 }
 function locationRow(item){const devices=state.devices.filter(d=>d.location_id===item.id);const ok=devices.filter(d=>d.is_active&&d.status==='online'&&!d.stale).length;return `<article class="row-card"><div class="row-title"><div class="row-icon" aria-hidden="true">${icon('locations')}</div><div><h3>${esc(item.name)}</h3><p>${esc(orgName(item.organization_id))}${item.address?' · '+esc(item.address):''}</p></div></div><div class="row-meta"><p><strong>${ok} / ${devices.length}</strong>kamer działa</p>${locationBadge(item,devices)}<div class="actions">${button('Otwórz →','location-open',item.id)}${page==='locations'?button('Serwis','location-maintenance',item.id)+button('Alarmy','location-alarm-settings',item.id,'quiet')+button('Edytuj','edit-location',item.id,'quiet')+button('Archiwizuj','archive-location',item.id,'quiet'):''}</div></div></article>`;}
-// Przegląd: jeden wiersz na lokalizację, najpilniejsze na górze. Szczegóły są po otwarciu lokalizacji.
+// Wiersz lokalizacji (Teraz i Lokalizacje): jeden wiersz na lokalizację, najpilniejsze na górze. Szczegóły są po otwarciu lokalizacji.
 const overviewLevels=[
     {id:'fault',label:'Awarie',one:'Awaria',color:'red'},{id:'warning',label:'Uwaga',one:'Uwaga',color:'yellow'},
     {id:'setup',label:'Do dokończenia',one:'Do dokończenia',color:'blue'},{id:'ok',label:'Działa',one:'Działa',color:'green'},
@@ -672,7 +672,7 @@ function dashboard(){
         ${shown.length?`<div class="now-list">${shown.map(nowCard).join('')}</div>`:''}
         ${problems.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
         ${quiet('setup')}${quiet('ok')}
-        <div id="dashboard-widgets" class="now-widgets" aria-label="Centrala"></div>
+        <div id="dashboard-widgets" class="now-widgets" role="region" aria-label="Centrala"></div>
         ${sdk.hasPage('incidents')?`<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty i historia →</button></p>`:''}`;
 }
 // One problem location: what is wrong, since when, who took it, and the two things to do.
@@ -779,7 +779,7 @@ function recorderBadge(recorder,answers){
     if(recorder.status!=='online')return badge(...(statuses[recorder.status]||['unknown','Stan nieustalony']));
     const levels=answers.map(([level])=>level);
     if(recorder.problems.some(x=>x.severity==='critical')||levels.includes('bad'))return badge('offline','Awaria');
-    if(recorder.problems.length||levels.includes('warn'))return badge('auth_error','Do sprawdzenia');
+    if(recorder.problems.length||levels.includes('warn'))return badge('auth_error','Uwaga');
     return levels.includes('unknown')?badge('unknown','Niepełne dane'):badge('online','Działa');
 }
 function recorderCard(recorder){
@@ -1559,8 +1559,9 @@ if(name==='now-all'){nowAll=true;return render();}
 if(name==='now-fold'){nowOpen.has(id)?nowOpen.delete(id):nowOpen.add(id);return render();}
 if(name==='now-ack'){
     const waiting=(state.openIncidents||[]).filter(i=>!i.acknowledged_at&&(i.location_ids||[i.location_id]).includes(id));
-    for(const incident of waiting)await api(`/incidents/${incident.id}/ack`,'POST');
-    return sdk.saved(waiting.length>1?`Przyjęto ${waiting.length} awarie`:'Przyjęto awarię');
+    const results=await Promise.allSettled(waiting.map(incident=>api(`/incidents/${incident.id}/ack`,'POST')));
+    const done=results.filter(r=>r.status==='fulfilled').length;
+    return sdk.saved(done===waiting.length?(done>1?`Przyjęto ${done} awarie`:'Przyjęto awarię'):`Przyjęto ${done} z ${waiting.length}. Spróbuj ponownie.`);
 }
 if(name==='location-open'){locationFilter=id;return navigate('devices');}
 if(name.startsWith('archive-')){const kind=mapping[name.split('-')[1]],item=byId(kind,id);return confirmAction('Archiwizuj: '+item.name,'Obiekt przestanie być monitorowany i zniknie z aktywnych list. Historia pozostanie w bazie.',()=>api(`/${kind}/${id}/archive`,'POST'),item.name);}

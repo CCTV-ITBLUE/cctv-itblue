@@ -1,4 +1,4 @@
-/* Przegląd: status banner, filter tiles, then two columns (locations | module widgets). */
+/* Teraz: summary banner, problem cards, folded quiet locations, then module widgets. */
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: var(--s5); align-items: start; }
 .dashboard-main { min-width: 0; }
 .dashboard-widgets { display: grid; gap: var(--s4); min-width: 0; }
@@ -173,7 +173,9 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .mine-row select { min-width: 0; max-width: 100%; }
 .mine fieldset { min-width: 0; }  /* fieldset nie kurczy się sam (min-content) */
 @media (max-width: 760px) {
-  main button, main select, main input:not([type=checkbox]):not([type=radio]), main summary { min-height: 44px; }
+  :is(main, #modal) :is(button, .primary, .secondary, .quiet, .danger, .actions button, select, summary, input:not([type=checkbox]):not([type=radio])) { min-height: 44px; }
+  .toast { bottom: calc(82px + env(safe-area-inset-bottom)); }
+  .breadcrumb .crumb { min-height: 44px; }
   main input[type=checkbox], main input[type=radio] { width: 24px; height: 24px; }
   .mine-row { min-width: 0; max-width: 100%; }
   .mine-row select { flex: 1 1 100%; width: 100%; }

@@ -5,27 +5,33 @@ i funkcje bez przebudowy układu.
 
 ## Szkielet
 
-- Menu po lewej, podzielone na grupy: **Monitoring** (Przegląd, Incydenty, Raporty),
-  **Instalacje** (Klienci, Lokalizacje, Urządzenia, Sondy), **System** (Powiadomienia,
-  Stan systemu, Dziennik). Strona wybiera grupę polem `group` w `sdk.page({...})`.
-  Nieznana grupa trafia na koniec menu.
+- Menu ma 4 miejsca (`MAIN` w `app/static/app.js`): **Teraz**, **Lokalizacje**, **Raporty**,
+  **Ustawienia** (tylko Administrator). Pole `group` w `sdk.page({...})` nie tworzy już
+  pozycji menu. Strona podrzędna ma miejsce nadrzędne: `PARENT` (np. Incydenty → Teraz)
+  albo sekcję na stronie Ustawienia (`SETTINGS`); nieznana strona trafia do Ustawień,
+  sekcja „Inne”. Ścieżka u góry prowadzi z powrotem do miejsca nadrzędnego.
+- „Moje powiadomienia” są przy nazwie konta, nie w menu.
 - Szerokość ≥ 1101 px: pełne menu. 761–1100 px: wąski pasek ikon (nazwa w `title`).
-  ≤ 760 px: pasek poziomy pod logo.
-- Treść: nagłówek strony, strona, stopka z czasem odświeżenia.
+  ≤ 760 px: pasek na dole ekranu, przyciski co najmniej 44 px.
+- `sdk.navCount(id, n)` pokazuje liczbę przy pozycji menu (Teraz: lokalizacje z awarią).
 
-## Przegląd
+## Teraz
 
-Przegląd odpowiada na pytanie „czy jest dobrze?” w kilka sekund: baner stanu, cztery filtry,
-lista lokalizacji. Obok listy są **okna** dodawane przez moduły:
+Teraz odpowiada na pytanie „co wymaga uwagi?”: jedno zdanie podsumowania, karta dla każdej
+lokalizacji z awarią lub uwagą (powód, od kiedy, kto przyjął, Przyjmuję, Otwórz), a
+lokalizacje „Do dokończenia” i działające zwinięte do jednej linii. Stany mają kształt i słowo,
+nie tylko kolor: Awaria (kwadrat), Uwaga (trójkąt), Do dokończenia (kółko przerywane),
+Działa (kółko, bez koloru).
+
+Pod kartami są **okna** dodawane przez moduły; okno, które zwraca pusty tekst, jest ukryte:
 
 ```js
 sdk.widget({id:'moj-modul', title:'Tytuł', order:30,
   link:{label:'Wszystkie', page:'moj-modul'},   // opcjonalnie
-  async render(){ return '<p>HTML okna</p>'; }});
+  async render(){ return problem ? '<p>HTML okna</p>' : ''; }});
 ```
 
-Błąd jednego okna nie psuje reszty. Okna dostają stałą ramkę, więc moduł dostarcza tylko
-treść. Dane szczegółowe zostają na stronie modułu, w oknie wystarczy kilka najważniejszych wierszy.
+Błąd jednego okna nie psuje reszty. Okno pokazuj tylko wtedy, gdy jest coś do zrobienia.
 
 ## Wygląd
 
