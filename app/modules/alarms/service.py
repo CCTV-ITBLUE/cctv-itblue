@@ -57,6 +57,8 @@ SITE_DETAIL = "cameras_unreachable"
 REMINDER_DOUBLINGS = 3
 # Reminders of one location due this close together go out together, as one message.
 REMINDER_TOGETHER_S = 900
+# A result that reached the central this much after its test was kept by the probe meanwhile.
+KEPT_S = 90
 STARTED_AT = utc_now()
 
 
@@ -94,10 +96,13 @@ def maintenance_until(db, device_id, now=None, *, location_id=None):
     return max(ends, default=None)
 
 
-def probe_absent(db, probe_id, at, timeout_s):
-    """The central had lost this probe when it took this test: its alarm told about the time.
+def probe_absent(db, probe_id, at, received, timeout_s):
+    """A test the probe kept while the central had lost it: the probe's alarm told about it.
 
-    A probe back from an outage sends the tests it kept meanwhile; they open no new alarms."""
+    A probe back from an outage sends the tests it kept meanwhile; they open no new alarms.
+    Tests sent live (soon after they were taken) always count."""
+    if not received or (received - at).total_seconds() < KEPT_S:
+        return False
     probe = db.get(Probe, probe_id)
     if not probe:
         return False
@@ -112,6 +117,14 @@ def probe_absent(db, probe_id, at, timeout_s):
                 Incident.closed_at.is_(None) | (Incident.closed_at >= at),
             )
         )
+    )
+
+
+def kept_failure(db, device, probe, now, context):
+    """The camera's latest test was kept through a probe outage: no alarm on its own."""
+    last = last_result(db, device.id, now, inclusive=True)
+    return bool(last) and probe_absent(
+        db, probe.id, last.tested_at, last.received_at, context.settings.probe_offline_after_s
     )
 
 
@@ -415,7 +428,11 @@ def observed(db, event, context):
     timing = alarm_timing(db, device.location_id, cfg)
     outcome = data["outcome"]
     if outcome != "online" and probe_absent(
-        db, uuid.UUID(data["probe_id"]), at, context.settings.probe_offline_after_s
+        db,
+        uuid.UUID(data["probe_id"]),
+        at,
+        event.occurred_at,
+        context.settings.probe_offline_after_s,
     ):
         return
     if outcome == "unknown":
@@ -815,12 +832,7 @@ def sweep(context, now=None):
                 )
                 and device.last_tested_at
                 and (now - device.last_tested_at).total_seconds() >= CONFIRM_S
-                and not (
-                    probe
-                    and probe_absent(
-                        db, probe.id, device.last_tested_at, context.settings.probe_offline_after_s
-                    )
-                )
+                and not (probe and kept_failure(db, device, probe, now, context))
                 and not site_recent(db, device.location_id, now, interval)
                 and not (
                     failing == IncidentCause.DEVICE_OFFLINE
@@ -869,16 +881,20 @@ def sweep(context, now=None):
                 continue
             if maintenance_until(db, incident.device_id, now, location_id=incident.location_id):
                 continue
-            waiting.append((incident, reminder_due(incident, announced, cfg)))
+            waiting.append((incident, reminder_due(incident, announced, cfg), announced))
         # One due reminder brings the others of its location due soon, so they come as one.
         together = timedelta(seconds=REMINDER_TOGETHER_S)
-        places = {i.location_id for i, due in waiting if now >= due}
-        for incident, due in waiting:
+        places = {i.location_id for i, due, _ in waiting if now >= due}
+        for incident, due, announced in waiting:
             slow = incident.cause.value in SLOW
-            if now >= due or (
-                not slow and incident.location_id in places and due - now <= together
-            ):
-                remind(db, incident, now, cfg)
+            pulled = (
+                not slow
+                and incident.notification_sent_at
+                and incident.location_id in places
+                and due - now <= together
+            )
+            if now >= due or pulled:
+                remind(db, incident, now, cfg, announced)
         db.commit()
 
 
@@ -898,13 +914,15 @@ def reminder_gap(incident, cfg):
     return timedelta(seconds=cfg.remind_after_s * 2**doublings)
 
 
-def remind(db, incident, now, cfg):
+def remind(db, incident, now, cfg, announced):
     slow = incident.cause.value in SLOW
     incident.reminder_count += 1
     incident.next_reminder_at = now + reminder_gap(incident, cfg)
     body = snapshot(db, incident)
     body["reminder_number"] = incident.reminder_count
-    age = (now - incident.opened_at).total_seconds()
+    # Urgent counts from when people were told, not from a start that may lie far back.
+    since = incident.notification_sent_at or max(announced, incident.opened_at)
+    age = (now - since).total_seconds()
     body["escalated"] = not slow and age >= cfg.escalate_after_s
     if body["escalated"]:
         body["severity"] = "critical"

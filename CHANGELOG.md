@@ -2,9 +2,10 @@
 
 ## 1.8.0
 
-- Kilka awarii w jednej lokalizacji (awarie, przypomnienia, powroty należne w ciągu 2 minut) przychodzi jako jedna wiadomość z listą urządzeń. Pojedyncza awaria wygląda jak dotąd, z przyciskami w Telegramie.
+- Kilka awarii w jednej lokalizacji (awarie należne w tej samej chwili, przypomnienia i powroty w ciągu 2 minut) przychodzi jako jedna wiadomość z listą urządzeń. Pojedyncza awaria wygląda jak dotąd, z przyciskami w Telegramie.
 - Wyniki, które sonda zebrała w czasie, gdy centrala jej nie widziała, nie otwierają już nowych alarmów kamer; brak świeżych pomiarów liczy się od powrotu sondy. Usuwa to falę alarmów i powrotów po powrocie sondy (18.12).
 - Pierwsze przypomnienie 30 minut po wysłaniu alarmu (nie od wstecznie ustalonego początku awarii), potem co 1, 2 i 4 godziny; przypomnienia jednej lokalizacji należne w ciągu 15 minut idą razem.
+- Oznaczenie PILNE godzinę po wysłaniu alarmu bez przyjęcia (było: 30 minut od początku awarii).
 - Brak kopii bazy poza serwerem zgłaszany raz w tygodniu; inne problemy kopii jak dotąd raz na dobę.
 
 ## Sonda 1.5.2

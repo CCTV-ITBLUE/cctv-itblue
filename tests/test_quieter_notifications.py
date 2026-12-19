@@ -95,8 +95,8 @@ def test_tests_kept_during_a_probe_outage_open_no_new_alarms(fleet):
             at = (old + timedelta(seconds=n)).isoformat()
             kept.append(result(fleet, "offline", device_id=device, tested_at=at))
     send(fleet, kept)
-    assert [c for c, _ in open_causes(fleet)] == ["probe_offline"] or open_causes(fleet) == []
-    assert not [c for c, _ in open_causes(fleet) if c != "probe_offline"]
+    sweep(alarms(fleet))
+    assert open_causes(fleet) == []
     # A fresh failure after the return still counts.
     send(fleet, failure(fleet, "stream_error"))
     assert ("stream_error", fleet.device) in open_causes(fleet)
@@ -176,3 +176,26 @@ def test_standing_offsite_warning_comes_once_a_week(watched):  # noqa: F811
     assert len(watched.look()) == 1  # a day later: no repeat of a known choice
     age(days=7)
     assert len(watched.look()) == 2
+
+
+def test_live_failure_while_the_probe_alarm_is_still_open_counts(fleet):
+    lost_probe(fleet, minutes_ago=10)  # the central has not yet closed the probe alarm
+    send(fleet, failure(fleet, "stream_error"))  # sent at once: not kept, so it counts
+    assert ("stream_error", fleet.device) in open_causes(fleet)
+
+
+def test_reminders_become_urgent_an_hour_after_the_alarm_went_out(fleet):
+    recipient(fleet)
+    send(fleet, failure(fleet))
+    deliver(fleet, lambda *a: None)
+    titles = []
+    for sent_ago in (35, 65):
+        with fleet.sessions() as db:
+            incident = db.scalar(select(Incident))
+            incident.opened_at = utc_now() - timedelta(hours=5)  # a start far back
+            incident.notification_sent_at = utc_now() - timedelta(minutes=sent_ago)
+            incident.next_reminder_at = utc_now() - timedelta(seconds=1)
+            db.commit()
+        sweep(alarms(fleet))
+        deliver(fleet, lambda cfg, t, m, id: titles.append(m["title"]))
+    assert titles[0].startswith("PRZYPOMNIENIE") and titles[1].startswith("PILNE")

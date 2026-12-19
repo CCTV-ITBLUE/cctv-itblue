@@ -365,20 +365,12 @@ def judge(context, db, item, target, event, now):
         ):
             return "wait", now + timedelta(seconds=60)
         if kind == "recovered":
-            prior_events = db.scalars(
-                select(NotificationEvent).where(NotificationEvent.kind == "opened")
-            )
-            ids = [e.id for e in prior_events if e.payload.get("incident_id") == str(incident.id)]
-            delivered = (
-                db.scalar(
-                    select(NotificationDelivery.id).where(
-                        NotificationDelivery.event_id.in_(ids),
-                        NotificationDelivery.target_id == target.id,
-                        NotificationDelivery.status == "sent",
-                    )
+            delivered = db.scalar(
+                select(NotificationDelivery.id).where(
+                    NotificationDelivery.dedup_key == "opened:" + str(incident.id),
+                    NotificationDelivery.target_id == target.id,
+                    NotificationDelivery.status == "sent",
                 )
-                if ids
-                else None
             )
             if not delivered:
                 lasted = (incident.closed_at or now) - incident.opened_at
@@ -407,7 +399,9 @@ def companions(context, db, item, target, event, kind, now):
             NotificationDelivery.target_id == target.id,
             NotificationDelivery.id != item.id,
             NotificationDelivery.status.in_(["pending", "retry"]),
-            NotificationDelivery.next_attempt_at <= now + timedelta(seconds=TOGETHER_S),
+            # A new alarm keeps its short hold (it may still end or join a site alarm).
+            NotificationDelivery.next_attempt_at
+            <= now + timedelta(seconds=0 if kind == "opened" else TOGETHER_S),
             NotificationEvent.kind.in_(topics),
             (NotificationDelivery.lease_until.is_(None))
             | (NotificationDelivery.lease_until <= now),

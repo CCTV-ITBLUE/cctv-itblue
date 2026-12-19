@@ -226,7 +226,8 @@ def test_reminders_escalate_and_acknowledgement_stops_them(fleet):
     with fleet.sessions() as db:
         incident = db.scalar(select(Incident))
         id = str(incident.id)
-        incident.opened_at = utc_now() - timedelta(minutes=35)
+        incident.opened_at = utc_now() - timedelta(minutes=65)
+        incident.notification_sent_at = utc_now() - timedelta(minutes=65)  # urgent after an hour
         incident.next_reminder_at = utc_now() - timedelta(seconds=1)
         db.commit()
     sweep(Context(fleet.settings, fleet.sessions, fleet.app.state.modules, "alarms"))
