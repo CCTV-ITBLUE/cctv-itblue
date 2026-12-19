@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.kernel import recorder_monitor
-from app.kernel.models import Device, Location, Probe, Recorder, utc_now
+from app.kernel.models import Device, Location, MaintenanceWindow, Probe, Recorder, utc_now
 from app.kernel.recorders import recorder_status
 from app.kernel.services import audit, served_locations, serves
 from app.modules.alarms.models import Incident
@@ -19,8 +19,10 @@ from app.modules.alarms.service import SITE_DETAIL, acknowledge, mute, snapshot
 from app.modules.notifications.channels import effective
 from app.modules.notifications.preferences import pause_person, preferences
 from app.modules.notifications.transports import alarm_buttons
+from app.modules.telegram_bot import commands
 from app.modules.telegram_bot.client import TelegramError, call
 from app.modules.telegram_bot.invites import accept, chat_target
+from app.releases import VERSION
 
 log = logging.getLogger("cctv.telegram")
 
@@ -28,12 +30,9 @@ WAIT_S = 25
 SHOWN_ALARMS = 5
 TEXT_LIMIT = 4000  # Telegram refuses anything above 4096 characters.
 STRANGERS_PER_MINUTE = 10
-COMMANDS = [
-    {"command": "stan", "description": "Stan sond i kamer"},
-    {"command": "alarmy", "description": "Trwające awarie"},
-    {"command": "cisza", "description": "Wstrzymaj powiadomienia na chwilę"},
-    {"command": "pomoc", "description": "Co potrafi bot"},
-]
+COMMANDS = commands.EVERYONE  # an administrator's chat gets its own, longer menu
+ACTIONS_PER_MINUTE = 12
+DENIAL_QUIET_S = 600
 QUIET_CHOICES = {"quiet:60": 60, "quiet:240": 240, "quiet:morning": None, "quiet:off": 0}
 QUIET_BUTTONS = {
     "inline_keyboard": [
@@ -45,6 +44,10 @@ QUIET_BUTTONS = {
         [{"text": "Wznów teraz", "callback_data": "quiet:off"}],
     ]
 }
+BUTTONS_NOTE = (
+    "Pod alarmem: „Przyjmuję” zatrzymuje przypomnienia, „Wycisz na godzinę” je odkłada, "
+    "„Testuj teraz” sprawdza kamerę."
+)
 HELP = (
     "Wysyłam alarmy o awariach i o powrocie do działania.\n\n"
     "/stan: stan sond i kamer\n"
@@ -139,14 +142,14 @@ def recorder_lines(db, location, now):
     return lines, wrong
 
 
-def state_text(db, target, now=None):
+def state_text(db, target, now=None, only=None):
     now = now or utc_now()
     locations = [
         x
         for x in db.scalars(
             select(Location).where(Location.archived_at.is_(None)).order_by(Location.name)
         )
-        if in_scope(target, x.id)
+        if in_scope(target, x.id) and (only is None or x.id == only)
     ]
     lines = []
     for location in locations:
@@ -226,7 +229,7 @@ def incident_text(db, incident, now=None):
 
 def buttons(incident, now=None):
     muted = bool(incident.muted_until and incident.muted_until > (now or utc_now()))
-    return alarm_buttons(incident.id, not incident.acknowledged_at, muted)
+    return alarm_buttons(incident.id, not incident.acknowledged_at, muted, incident.device_id)
 
 
 def open_incidents(db, target):
@@ -246,6 +249,9 @@ class Bot:
         self.offset = None
         self.introduced = False
         self.strangers = []
+        self.menus = {}  # chat -> role whose menu it shows
+        self.actions = {}  # chat -> moments of recent changes
+        self.denials = {}  # (chat, command) -> last logged refusal
 
     def api(self, method, payload, timeout=10):
         return self.send(self.token, method, payload, timeout)
@@ -327,8 +333,29 @@ class Bot:
                     return self.say(chat_id, f"Połączono: {label}.\n\n{HELP}")
                 db.rollback()
             target = chat_target(db, chat_id)
+            command = text.split()[0].split("@")[0].lower() if text.strip() else ""
+            if target:
+                self.menu(chat_id, target)
             if not target:
                 replies = []
+            elif command in commands.ADMIN_ONLY and not commands.admin(target):
+                self.denied(db, chat_id, target, command)
+                replies = [(commands.REFUSED, None)]
+            elif command == "/przerwa":
+                replies = [commands.choose_location(db, target, in_scope, "brk")]
+            elif command == "/sondy":
+                replies = [(commands.probes_text(db), None)]
+            elif command == "/system":
+                replies = [(commands.system_text(db, self.context, VERSION), None)]
+            elif command == "/ustawienia":
+                replies = [commands.settings_view(db, target)]
+            elif command == "/lokalizacja":
+                rows = commands.places(db, target, in_scope)
+                replies = [
+                    commands.location_view(db, target, rows[0], state_text)
+                    if len(rows) == 1
+                    else commands.choose_location(db, target, in_scope, "loc")
+                ]
             elif text.startswith("/stan"):
                 replies = [(state_text(db, target), None)]
             elif text.startswith("/cisza"):
@@ -340,11 +367,51 @@ class Bot:
                     replies.append((f"Trwa jeszcze {len(rows) - SHOWN_ALARMS}. Są w panelu.", None))
                 replies = replies or [("Nie trwa żadna awaria.", None)]
             else:
-                replies = [(HELP, None)]
+                replies = [(commands.help_text(target, BUTTONS_NOTE), None)]
         if not target:
             return self.refuse(chat_id, text)
         for reply, markup in replies:
             self.say(chat_id, reply, markup)
+
+    def menu(self, chat_id, target):
+        """The bot's menu in this chat matches the person's role, also after a change."""
+        role = getattr(target, "owner_role", "user")
+        if self.menus.get(chat_id) == role:
+            return
+        scope = {"type": "chat", "chat_id": chat_id}
+        try:
+            if role == "admin":
+                self.api("setMyCommands", {"commands": commands.ADMIN, "scope": scope})
+            else:
+                self.api("deleteMyCommands", {"scope": scope})
+            self.menus[chat_id] = role
+        except TelegramError as exc:
+            log.warning("Telegram menu not set (%s)", exc.code)
+
+    def denied(self, db, chat_id, target, command):
+        """An administrator's command from a Użytkownik: refused and noted, not too often."""
+        now = time.monotonic()
+        if now - self.denials.get((chat_id, command), -DENIAL_QUIET_S) < DENIAL_QUIET_S:
+            return
+        self.denials[(chat_id, command)] = now
+        audit(
+            db,
+            commands.actor(target),
+            "access.denied",
+            None,
+            {"via": "telegram", "command": command},
+        )
+        db.commit()
+
+    def busy(self, chat_id):
+        """At most a few changes a minute from one chat."""
+        now = time.monotonic()
+        recent = [t for t in self.actions.get(chat_id, []) if now - t < 60]
+        self.actions[chat_id] = recent
+        if len(recent) >= ACTIONS_PER_MINUTE:
+            return True
+        recent.append(now)
+        return False
 
     def refuse(self, chat_id, text):
         """Strangers get one short answer to /start, and not in unlimited numbers."""
@@ -391,6 +458,11 @@ class Bot:
         chat, sender = message.get("chat") or {}, query.get("from") or {}
         if str(query.get("data") or "") in QUIET_CHOICES:
             return self.quieted(query, chat, sender)
+        if re.fullmatch(
+            r"(set|rem|del|loc|test|testok|brk|brkd|brkok|brkend):.{1,50}",
+            str(query.get("data") or ""),
+        ):
+            return self.acted(query, chat, sender, message)
         asked = re.fullmatch(
             r"(ack|mute|unmute):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})",
             str(query.get("data") or ""),
@@ -421,6 +493,67 @@ class Bot:
             except TelegramError as exc:
                 if exc.code != "rejected":  # Pressed twice: the buttons already look like this.
                     raise
+
+    def acted(self, query, chat, sender, message):
+        """Stage 4 buttons: settings, a location, a camera test, a service break."""
+        kind, _, value = str(query["data"]).partition(":")
+        answer, text, markup = "Nie masz dostępu.", None, None
+        private = chat.get("type") == "private" and chat.get("id") == sender.get("id")
+        changes = kind in {"set", "rem", "del", "testok", "brkok", "brkend"}
+        if private and changes and self.busy(chat["id"]):
+            return self.answer(query["id"], "Za dużo zmian naraz. Spróbuj za minutę.")
+        with self.context.sessions() as db:
+            target = chat_target(db, chat["id"]) if private else None
+            if target:
+                answer, text, markup = self.act(db, target, kind, value, chat["id"])
+                try:
+                    db.commit()
+                except IntegrityError:
+                    db.rollback()
+                    answer, text, markup = "Spróbuj jeszcze raz.", None, None
+        self.answer(query["id"], answer or "")
+        if text:
+            self.say(chat["id"], text, markup)
+
+    def act(self, db, target, kind, value, chat_id):
+        if kind in {"set", "rem", "del"}:
+            what = value if kind == "set" else f"{kind}={value}"
+            answer, text, markup = commands.change_setting(db, target, what)
+            return answer, text, markup
+        id = commands.parse_id(value.rpartition(":")[2])
+        if kind in {"loc", "brk", "brkd", "brkok"}:
+            location = db.get(Location, id) if id else None
+            if not location or location.archived_at or not in_scope(target, location.id):
+                return "Nie masz dostępu do tej lokalizacji.", None, None
+            if kind == "loc":
+                return "", *commands.location_view(db, target, location, state_text)
+            if not commands.admin(target):
+                self.denied(db, chat_id, target, "/przerwa")
+                return commands.REFUSED, None, None
+            key = value.partition(":")[0]
+            if kind == "brk":
+                return "", *commands.ask_break(location)
+            if key not in commands.BREAKS:
+                return "Nie rozumiem.", None, None
+            if kind == "brkd":
+                return "", *commands.confirm_break(location, key)
+            text, markup = commands.start_break(db, target, location, key)
+            return "", text, markup
+        if kind == "brkend":
+            window = db.get(MaintenanceWindow, id, with_for_update=True) if id else None
+            location_id = window and (
+                window.location_id or db.get(Device, window.device_id).location_id
+            )
+            if not commands.admin(target) or not window or not in_scope(target, location_id):
+                return "Nie masz dostępu.", None, None
+            text, markup = commands.stop_break(db, target, window)
+            return "", text, markup
+        device = db.get(Device, id) if id else None
+        if kind == "test":
+            text, markup = commands.ask_test(db, target, device, in_scope)
+            return "", text, markup
+        text, markup = commands.run_test(db, target, device, in_scope)
+        return "", text, markup
 
     @staticmethod
     def change(db, incident, action, target):

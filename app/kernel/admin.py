@@ -538,7 +538,7 @@ def location_maintenance(
     return create_maintenance(db, user, location, body)
 
 
-def create_maintenance(db, user, location, body, *, device_id=None):
+def create_maintenance(db, user, location, body, *, device_id=None, actor=None):
     if body.starts_at < utc_now() - timedelta(seconds=60):
         raise HTTPException(422, "Nie można wstecznie wyłączyć awarii z SLA")
     window = MaintenanceWindow(
@@ -548,7 +548,7 @@ def create_maintenance(db, user, location, body, *, device_id=None):
     )
     db.add(window)
     location.config_version += 1
-    audit(db, user.username, "maintenance.create", device_id or location.id)
+    audit(db, actor or user.username, "maintenance.create", device_id or location.id)
     db.commit()
     return {"id": window.id}
 
@@ -1076,6 +1076,14 @@ def operators(user=Depends(require_operator), db=Depends(get_db)):
 def test_device(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     device = get_item(db, Device, id)
     check_location(db, user, device.location_id)
+    command = queue_test(db, device, user.username)
+    db.commit()
+    return {"id": command.id}
+
+
+def queue_test(db, device, actor):
+    """Ask the location's probe to test one camera now (panel and Telegram)."""
+    id = device.id
     if device.archived_at or not device.is_active:
         raise HTTPException(409, "Kamera nie jest monitorowana")
     probe = db.scalar(
@@ -1098,14 +1106,21 @@ def test_device(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db))
     command = ProbeCommand(probe_id=probe.id, command=CommandType.RUN_TESTS, payload=payload)
     db.add(command)
     db.flush()
-    audit(db, user.username, "device.test", id)
-    db.commit()
-    return {"id": command.id}
+    audit(db, actor, "device.test", id)
+    return command
 
 
 @router.post("/maintenance/{id}/cancel")
 def cancel_maintenance(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
     window = get_item(db, MaintenanceWindow, id, lock=True)
+    end_maintenance(db, window, user.username)
+    db.commit()
+    return {"id": id}
+
+
+def end_maintenance(db, window, actor):
+    """Stop a service break now (panel and Telegram)."""
+    id = window.id
     now = utc_now()
     if window.ends_at <= now:
         raise HTTPException(409, "Zakończonego serwisu nie można zmienić")
@@ -1121,9 +1136,7 @@ def cancel_maintenance(id: uuid.UUID, user=Depends(require_operator), db=Depends
             str(scope_id),
             {scope: str(scope_id)},
         )
-    audit(db, user.username, "maintenance.cancel", id)
-    db.commit()
-    return {"id": id}
+    audit(db, actor, "maintenance.cancel", id)
 
 
 @router.post("/{kind}/{id}/archive")

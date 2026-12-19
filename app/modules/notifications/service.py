@@ -520,7 +520,11 @@ def deliver_one(context, delivery_id, sender=None):
                 and kind in {"opened", "reminder"}
                 and "telegram_bot" in context.modules.by_id
             ):
-                message["incident"] = {"id": incident.id, "waiting": not incident.acknowledged_at}
+                message["incident"] = {
+                    "id": incident.id,
+                    "waiting": not incident.acknowledged_at,
+                    "device_id": incident.device_id,
+                }
         db.commit()  # Commit the claim before network I/O, one delivery at a time.
     error = None
     try:

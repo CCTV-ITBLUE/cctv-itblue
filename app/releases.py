@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.11.0",
+        changes=(
+            "Bot Telegram według roli: każdy widzi w menu tylko swoje polecenia.",
+            "Nowe w bocie: /ustawienia, /lokalizacja i „Testuj teraz” przy kamerze.",
+            "Dla administratora: /przerwa (z potwierdzeniem), /sondy i /system, tylko odczyt.",
+            "Uprawnienia sprawdzane przy każdym kliknięciu; akcje z Telegrama w Dzienniku.",
+        ),
+    ),
+    Release(
         version="1.10.0",
         changes=(
             "Nowy ekran Moje powiadomienia: każdy sam wybiera kanały i rodzaje alarmów.",

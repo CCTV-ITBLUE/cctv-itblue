@@ -164,7 +164,7 @@ def test_alarm_buttons_act_and_are_audited(fleet, telegram):
     target, message = deliver(fleet)[0]
     assert target["chat_id"] == str(CHAT)
     item = incident(fleet)
-    assert message["incident"] == {"id": item.id, "waiting": True}
+    assert message["incident"] == {"id": item.id, "waiting": True, "device_id": item.device_id}
 
     assert "godzinę" in telegram.press(f"mute:{item.id}")
     assert incident(fleet).muted_until > utc_now() + timedelta(minutes=59)
@@ -329,7 +329,7 @@ def test_chat_left_by_another_operator_can_be_taken_over(fleet, telegram):
         db.flush()
         db.scalar(select(NotificationTarget)).owner_id = other.id
         db.commit()
-    assert telegram.say("/start " + invite(fleet)) == [bot.HELP]
+    assert telegram.say("/start " + invite(fleet))[0].startswith("Jesteś połączony jako: dawny")
     with fleet.sessions() as db:
         db.scalar(select(Operator).where(Operator.username == "dawny")).active = False
         db.commit()

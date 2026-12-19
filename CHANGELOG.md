@@ -1,5 +1,14 @@
 # Zmiany
 
+## 1.11.0
+
+- Bot Telegram według roli. Menu poleceń w rozmowie zależy od roli osoby i zmienia się po zmianie roli. Polecenia administratora wpisane przez Użytkownika są odrzucane i zapisywane w Dzienniku (`access.denied`, raz na 10 minut dla polecenia).
+- Dla wszystkich: /ustawienia (rodzaje alarmów, przypomnienia, próg, godziny ciszy włącz/wyłącz, tryb e-maila; te same zasady co w panelu), /lokalizacja (stan jednej lokalizacji) i „Testuj teraz” przy kamerze, z potwierdzeniem; przycisk „Testuj teraz” także pod alarmem kamery.
+- Tylko administrator: /przerwa (przerwa serwisowa lokalizacji na 1 godzinę, 4 godziny albo do rana, z potwierdzeniem i przyciskiem zakończenia), /sondy i /system (tylko odczyt).
+- Restart i aktualizacja sondy, konta, kamery, rejestratory, kanały i konfiguracja pozostają wyłącznie w panelu.
+- Rola i lokalizacje sprawdzane przy każdym kliknięciu; najwyżej 12 zmian na minutę z jednej rozmowy; zmiany z Telegrama zapisywane w Dzienniku z dopiskiem „(Telegram)”.
+- Bez migracji.
+
 ## 1.10.0
 
 - Nowy ekran Moje powiadomienia dla każdego konta; administrator otwiera go dla dowolnej osoby (Użytkownicy → Powiadomienia). Bez zapisanych ustawień wszystko działa jak dotąd.

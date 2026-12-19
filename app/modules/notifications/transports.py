@@ -48,14 +48,17 @@ def email(cfg, target, message, delivery_id):
         raise DeliveryError("smtp_failed") from exc
 
 
-def alarm_buttons(incident_id, waiting, muted=False):
+def alarm_buttons(incident_id, waiting, muted=False, device_id=None):
     row = [{"text": "Przyjmuję", "callback_data": f"ack:{incident_id}"}] if waiting else []
     row.append(
         {"text": "Wznów powiadomienia", "callback_data": f"unmute:{incident_id}"}
         if muted
         else {"text": "Wycisz na godzinę", "callback_data": f"mute:{incident_id}"}
     )
-    return {"inline_keyboard": [row]}
+    rows = [row]
+    if device_id:  # The person may test the camera from here, as in the panel.
+        rows.append([{"text": "Testuj teraz", "callback_data": f"test:{device_id}"}])
+    return {"inline_keyboard": rows}
 
 
 def telegram(cfg, target, message, delivery_id):
@@ -73,7 +76,9 @@ def telegram(cfg, target, message, delivery_id):
     # In a group (negative number) anybody could press, so buttons go to private chats only.
     if message.get("incident") and not str(target["chat_id"]).startswith("-"):
         payload["reply_markup"] = alarm_buttons(
-            message["incident"]["id"], message["incident"]["waiting"]
+            message["incident"]["id"],
+            message["incident"]["waiting"],
+            device_id=message["incident"].get("device_id"),
         )
     try:
         with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
