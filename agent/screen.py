@@ -118,16 +118,23 @@ def netwatch_brief(report):
         return None
 
     def moment(value):
-        when = parse(value)
-        return when.isoformat(timespec="seconds") if when else None
+        try:
+            when = parse(value)
+            return when.isoformat(timespec="seconds") if when else None
+        except (OverflowError, TypeError, ValueError):
+            return None
 
     def action(value):
-        if isinstance(value, dict) and value.get("step") in NETWATCH_REPORTED:
-            at = moment(value.get("at"))
-            return {"step": value["step"], "at": at} if at else None
+        try:
+            if isinstance(value, dict) and value.get("step") in NETWATCH_REPORTED:
+                at = moment(value.get("at"))
+                return {"step": value["step"], "at": at} if at else None
+        except TypeError:  # an unhashable step
+            pass
         return None
 
     phase = report.get("phase")
+    phase = phase if isinstance(phase, str) else None
     actions = report.get("actions") if isinstance(report.get("actions"), list) else []
     return {
         "phase": phase if phase in NETWATCH_PHASES else None,

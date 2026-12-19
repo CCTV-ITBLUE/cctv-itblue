@@ -25,9 +25,10 @@ STEPS = {
 
 def moment(value):
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
+    return when if when.tzinfo else None  # a time without a zone cannot be compared
 
 
 def ago(when, now):
@@ -47,7 +48,10 @@ def watchdog_state(health, now):
     if not isinstance(report, dict):
         return None
     written, received = moment(report.get("written_at")), moment(report.get("received_at"))
-    if not written or not received or (received - written).total_seconds() > STALE_S:
+    # The probe's clock may differ from the central's: take away the measured difference.
+    skew = ((health or {}).get("link") or {}).get("skew_ms") or 0
+    age = (received - written).total_seconds() - skew / 1000 if written and received else None
+    if age is None or not -STALE_S <= age <= STALE_S:
         return "warn", "nie działa (sprawdź usługę cctv-probe-netwatch na sondzie)"
     level, text = PHASES.get(report.get("phase"), ("none", "stan nieznany"))
     last = report.get("last_action") or {}

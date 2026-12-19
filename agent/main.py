@@ -354,7 +354,14 @@ class Probe:
         body = self.heartbeat_body()
         if "usage" in body:  # Also when refused: a report must never cost the next heartbeat.
             self.usage_sent_at = time.monotonic()
-        data = self.request("POST", "heartbeat", json=body)
+        try:
+            data = self.request("POST", "heartbeat", json=body)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 422:
+                # A central that no longer reads the optional parts (e.g. rolled back):
+                # the next heartbeat goes without them, so the probe never looks offline.
+                self.usage_wanted = self.netwatch_wanted = False
+            raise
         self.usage_wanted = bool(data.get("accepts_usage"))
         self.netwatch_wanted = bool(data.get("accepts_netwatch"))
         if "usage" in body:

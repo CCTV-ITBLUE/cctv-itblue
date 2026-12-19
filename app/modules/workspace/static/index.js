@@ -172,10 +172,11 @@ const netwatchPhases={ok:['ok','czuwa'],router_ok:['ok','czuwa; router odpowiada
     lost:['warn','sonda nie widzi routera; strażnik czeka'],reconnect:['warn','ponownie łączy sieć'],restart_network:['warn','restartuje obsługę sieci'],
     reboot:['warn','restartuje sondę'],reboot_held:['warn','restart sondy wstrzymany (najwyżej raz na 6 godzin)']};
 const netwatchSteps={reconnect:'ponowne połączenie',restart_network:'restart sieci',reboot:'restart sondy'};
-function netwatchCheck(n){
+function netwatchCheck(n,skew){
     if(!n||typeof n!=='object')return null;
     const written=Date.parse(n.written_at),received=Date.parse(n.received_at);
-    if(!written||!received||received-written>120000)return['warn','nie działa'];
+    const age=received-written-skew;  // bez różnicy zegarów sondy i centrali
+    if(!written||!received||Math.abs(age)>120000)return['warn','nie działa'];
     const [level,text]=netwatchPhases[n.phase]||['none','stan nieznany'];
     const last=n.last_action||{};
     return [level,text+(netwatchSteps[last.step]&&last.at?'; ostatnio '+netwatchSteps[last.step]+' '+agoText(last.at):'')];
@@ -208,7 +209,7 @@ function probeChecks(p,cameras){
     const hot=h.cpu_temp_c>=70,full=h.ram_percent>=85,low=h.disk_free_mb!=null&&h.disk_free_mb<1024;
     add('Urządzenie',hot||full||low?'warn':h.cpu_percent==null&&h.ram_percent==null?'none':'ok',probeLoad(h),
         low?'Brakuje miejsca na dysku sondy.':hot?'Sonda się przegrzewa. Popraw chłodzenie.':'Kończy się pamięć sondy.');
-    const guard=netwatchCheck(h.netwatch);
+    const guard=netwatchCheck(h.netwatch,(h.link||{}).skew_ms||0);
     if(guard)add('Strażnik sieci',guard[0],guard[1],guard[0]==='warn'?'Szczegóły na ekranie sondy i w: journalctl -u cctv-probe-netwatch -n 30':'');
     return out;
 }

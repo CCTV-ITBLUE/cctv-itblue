@@ -98,3 +98,47 @@ def test_central_refuses_unknown_words(fleet):
     assert beat(fleet, [], netwatch=bad).status_code == 422
     assert beat(fleet, [], netwatch=bad | {"last_action": None, "extra": 1}).status_code == 422
     assert json.dumps(netwatch_brief(report()))  # what a real probe sends always fits
+
+
+def test_a_refusing_central_gets_the_next_heartbeat_without_it(probe, monkeypatch):  # noqa: F811
+    import httpx
+    import pytest
+
+    monkeypatch.setattr(agent_main, "netwatch_report", lambda: report())
+    probe.answer["accepts_netwatch"] = True
+    probe.heartbeat_once()
+    probe.heartbeat_once()
+    assert "netwatch" in probe.bodies[-1]
+    probe.code = 422  # the central was rolled back to a version without the field
+    with pytest.raises(httpx.HTTPStatusError):
+        probe.heartbeat_once()
+    probe.code = 200
+    probe.answer.pop("accepts_netwatch")
+    probe.heartbeat_once()
+    assert "netwatch" not in probe.bodies[-1] and "usage" not in probe.bodies[-1]
+
+
+def test_odd_times_never_break_anything():
+    brief = netwatch_brief(
+        report(
+            written_at="0001-01-01T00:00:00+05:00",
+            phase=["x"],
+            last_action={"step": ["reboot"], "at": NOW.isoformat()},
+        )
+    )
+    assert brief["written_at"] is None and brief["phase"] is None and brief["last_action"] is None
+    naive = {"netwatch": {"phase": "ok", "written_at": "2026-12-19T10:00:00", "received_at": "x"}}
+    assert watchdog_state(naive, utc_now())[0] == "warn"
+
+
+def test_probe_clock_difference_is_taken_into_account():
+    now = utc_now()
+    health = {
+        "netwatch": {
+            "phase": "ok",
+            "written_at": (now - timedelta(minutes=5)).isoformat(),  # probe clock 5 min behind
+            "received_at": now.isoformat(),
+        },
+        "link": {"skew_ms": 300_000},
+    }
+    assert watchdog_state(health, now)[0] == "ok"
