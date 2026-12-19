@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.9.0",
+        changes=(
+            "Dwie role: Administrator (wszystko) i Użytkownik (tylko wybrane lokalizacje).",
+            "Nowy ekran Użytkownicy: dodawanie osób, rola, lokalizacje, hasło tymczasowe.",
+            "Użytkownik widzi i dostaje alarmy tylko ze swoich lokalizacji, też w Telegramie.",
+            "Administrator ustawia powiadomienia i link do Telegrama dla każdej osoby.",
+        ),
+    ),
+    Release(
         version="1.8.0",
         changes=(
             "Kilka awarii w jednej lokalizacji przychodzi jako jedna wiadomość, z listą urządzeń.",

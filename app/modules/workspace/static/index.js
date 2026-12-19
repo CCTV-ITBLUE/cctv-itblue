@@ -85,6 +85,8 @@ function locationConnection(id){
     const p=probeAt(id);
     if(!p)return '<p>Brak sondy w tej lokalizacji. Dodaj ją w zakładce Sondy. Jeśli sieć tej lokalizacji jest dostępna dla innej sondy, wybierz przy niej: Więcej → Lokalizacje sondy.</p>';
     const deployment=p.draining_at?'Monitoring wstrzymany':p.activated_at?'Monitoring uruchomiony':'Monitoring nieuruchomiony';
+    // A Użytkownik sees only whether the probe works; addresses and counters are for administrators.
+    if(!sdk.isAdmin())return `<p>Sonda: <strong>${esc(p.name)}</strong> ${badge(p.status)} ${esc(deployment)}</p><div class="facts"><p><span>Ostatni kontakt</span>${ago(p.last_seen_at)}</p></div>`;
     return `<p>Sonda: <strong>${esc(p.name)}</strong>${p.location_id===id?'':' (stoi w: '+esc(locationName(p.location_id))+')'} ${badge(p.status,p.token_revoked?'Dostęp unieważniony':undefined)} ${esc(deployment)}</p>
         <p>IP: ${esc(p.lan_ip||'—')} · MAC: ${esc((p.mac_addresses||[]).join(', ')||'—')} · Wersja ${esc(p.software_version||'—')}</p>
         ${probeContact(p)}
@@ -1611,14 +1613,15 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
  async render(args=[]){
     page=id;
     if(id==='dashboard')overviewFilter=overviewLevels.some(level=>level.id===args[0])?args[0]:'';
-    const keys=['dashboard','organizations','locations','devices','probes','recorders'];
+    // A Użytkownik gets only whether the probes work, not their addresses or controls.
+    const keys=['dashboard','organizations','locations','devices',sdk.isAdmin()?'probes':'probes/brief','recorders'];
     if(id==='events')keys.push('events');
     if(id==='probes')keys.push('probe-enrollment');
     // Usage never holds back the rest of the page.
     const usage=id==='probes'||id==='devices'?loadUsage():null;
     const values=await Promise.all(keys.map(k=>api('/'+k)));
     await usage;
-    keys.forEach((k,i)=>state[k==='probe-enrollment'?'probeEnrollment':k]=values[i]);
+    keys.forEach((k,i)=>state[{'probe-enrollment':'probeEnrollment','probes/brief':'probes'}[k]||k]=values[i]);
     if(id==='probes')await loadProbeDetails();
     await render();
  }, action});

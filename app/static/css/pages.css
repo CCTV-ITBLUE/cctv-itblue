@@ -105,3 +105,11 @@
 .import-list .import-state:empty { display: none; }
 .import-list .import-state.red { color: var(--red); }
 .import-list .import-state.green { color: var(--green); }
+
+/* Użytkownik: only viewing, testing and handling alarms; the central refuses the rest anyway. */
+body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]){display:none!important}
+fieldset{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin:0 0 var(--s4);display:grid;gap:var(--s2)}
+fieldset[hidden]{display:none}
+fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
+#modal-body fieldset .check-label, #modal-body .check-label{display:flex;flex-direction:row;align-items:center;gap:10px;font-size:13.5px;color:var(--text)}
+#modal-body .check-label input{width:17px;height:17px;min-height:17px;padding:0;flex:none;margin:0}

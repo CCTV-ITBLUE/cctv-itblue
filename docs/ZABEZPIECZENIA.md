@@ -11,6 +11,8 @@ ryzyko, ale nie dają gwarancji odporności na każdy atak.
 | Sonda w tunelu | Adres bramy, TCP 443 | Osobny klucz, adres i certyfikat dla każdej sondy. Bez panelu, SSH, bazy i innych sond. |
 | Operator | Panel, TCP 443, sieć prywatna | Zatwierdzone urządzenia i drugi składnik logowania u dostawcy tej sieci. |
 | Administrator | SSH, sieć prywatna | Klucze, bez hasła i bez logowania na root. Dostęp awaryjny przy serwerze. |
+| Panel: Administrator | Wszystkie lokalizacje i ustawienia | Konta, sondy, instalacja, powiadomienia, dziennik. Co najmniej jeden zawsze zostaje. |
+| Panel: Użytkownik | Tylko lokalizacje wybrane przez administratora | Podgląd, raporty, przyjęcie alarmu, test kamery. Każdy inny adres: odmowa i wpis `access.denied` w Dzienniku. |
 | Sam serwer | API 127.0.0.1:8000, PostgreSQL 127.0.0.1:5432 | Nigdy na zewnątrz. |
 
 ## Lista przed uruchomieniem

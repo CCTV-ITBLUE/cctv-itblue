@@ -1,5 +1,13 @@
 # Zmiany
 
+## 1.9.0
+
+- Dwie role kont: Administrator ma dostęp do wszystkiego; Użytkownik widzi tylko lokalizacje wybrane przez administratora (przegląd, lokalizacje, kamery, incydenty, raporty SLA, podgląd obrazu) i może w nich przyjąć lub wyciszyć alarm, dodać notatkę i uruchomić test kamery. Nie zmienia instalacji, sond, kont ani powiadomień.
+- Każdy adres panelu jest domyślnie tylko dla administratora; Użytkownik dostaje się wyłącznie do wypisanej listy adresów, każdy ograniczony do jego lokalizacji. Próba wejścia gdzie indziej jest odrzucana i zapisywana w Dzienniku (`access.denied`).
+- Nowy ekran Użytkownicy: dodawanie osób, zmiana roli i lokalizacji, wyłączanie kont, nowe hasło tymczasowe (pokazywane raz, do zmiany przy pierwszym logowaniu), osoby tylko z powiadomieniami (bez konta w panelu). Ostatniego administratora nie można odebrać ani wyłączyć. Zmiana roli lub wyłączenie konta wylogowuje tę osobę.
+- Powiadomienia i bot Telegram trzymają się zakresu osoby: Użytkownik dostaje alarmy i widzi /stan oraz /alarmy tylko ze swoich lokalizacji; sprawy systemowe (kopie bazy, nieudane logowania) tylko administratorzy. Administrator tworzy odbiorców i link do Telegrama dla wybranej osoby.
+- Migracja 0016: kolumny roli, nazwy, dostępu do panelu, obowiązku zmiany hasła i ostatniego logowania w `operators` oraz tabela `operator_locations`. Istniejące konta stają się administratorami.
+
 ## 1.8.0
 
 - Kilka awarii w jednej lokalizacji (awarie należne w tej samej chwili, przypomnienia i powroty w ciągu 2 minut) przychodzi jako jedna wiadomość z listą urządzeń. Pojedyncza awaria wygląda jak dotąd, z przyciskami w Telegramie.

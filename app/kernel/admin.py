@@ -200,6 +200,7 @@ def login(body: LoginRequest, request: Request, response: Response, db=Depends(g
 
 def whoami(user):
     return {
+        "id": str(user.id),
         "username": user.username,
         "display_name": user.display_name,
         "role": user.role,
@@ -643,6 +644,36 @@ def probes(archived: bool = False, user=Depends(require_operator), db=Depends(ge
         | {"location_name": location_name, "extra_location_ids": extra.get(x.id, [])}
         for x, location_name in rows
     ]
+
+
+@router.get("/probes/brief")
+def probes_brief(user=Depends(require_member), db=Depends(get_db)):
+    """Just whether each probe works, for the locations this person sees: no addresses."""
+    seen = visible_locations(db, user)
+    extra = {}
+    for row in db.scalars(select(ProbeExtraLocation)):
+        extra.setdefault(row.probe_id, []).append(row.location_id)
+    result = []
+    for x in db.scalars(select(Probe).where(Probe.archived_at.is_(None)).order_by(Probe.name)):
+        places = [x.location_id, *extra.get(x.id, [])]
+        if seen is not None:
+            places = [p for p in places if p in seen]
+            if not places:
+                continue
+        brief = public(
+            x,
+            "id",
+            "name",
+            "status",
+            "last_seen_at",
+            "token_revoked",
+            "activated_at",
+            "draining_at",
+        )
+        brief["location_id"] = x.location_id if seen is None or x.location_id in seen else None
+        brief["extra_location_ids"] = [p for p in places if p != x.location_id]
+        result.append(brief)
+    return result
 
 
 def refuse_served_location(db, location, probe_id=None):
