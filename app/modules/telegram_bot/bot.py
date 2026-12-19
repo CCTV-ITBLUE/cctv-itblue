@@ -266,6 +266,8 @@ class Bot:
         return bool(token)
 
     def say(self, chat_id, text, markup=None):
+        if len(text) > TEXT_LIMIT:  # Telegram refuses longer messages outright.
+            text = text[:TEXT_LIMIT].rsplit("\n", 1)[0] + "\n… reszta w panelu."
         payload = {
             "chat_id": chat_id,
             "text": text,
@@ -334,8 +336,7 @@ class Bot:
                 db.rollback()
             target = chat_target(db, chat_id)
             command = text.split()[0].split("@")[0].lower() if text.strip() else ""
-            if target:
-                self.menu(chat_id, target)
+            self.menu(chat_id, target)
             if not target:
                 replies = []
             elif command in commands.ADMIN_ONLY and not commands.admin(target):
@@ -375,8 +376,11 @@ class Bot:
 
     def menu(self, chat_id, target):
         """The bot's menu in this chat matches the person's role, also after a change."""
-        role = getattr(target, "owner_role", "user")
-        if self.menus.get(chat_id) == role:
+        role = getattr(target, "owner_role", "user") if target else None
+        known = self.menus.get(chat_id)
+        if role is None and known != "admin":
+            return  # A stranger, or a chat that never had the administrator's menu.
+        if role == known:
             return
         scope = {"type": "chat", "chat_id": chat_id}
         try:
@@ -384,7 +388,7 @@ class Bot:
                 self.api("setMyCommands", {"commands": commands.ADMIN, "scope": scope})
             else:
                 self.api("deleteMyCommands", {"scope": scope})
-            self.menus[chat_id] = role
+            self.menus[chat_id] = role or "user"
         except TelegramError as exc:
             log.warning("Telegram menu not set (%s)", exc.code)
 
@@ -499,8 +503,7 @@ class Bot:
         kind, _, value = str(query["data"]).partition(":")
         answer, text, markup = "Nie masz dostępu.", None, None
         private = chat.get("type") == "private" and chat.get("id") == sender.get("id")
-        changes = kind in {"set", "rem", "del", "testok", "brkok", "brkend"}
-        if private and changes and self.busy(chat["id"]):
+        if private and self.busy(chat["id"]):
             return self.answer(query["id"], "Za dużo zmian naraz. Spróbuj za minutę.")
         with self.context.sessions() as db:
             target = chat_target(db, chat["id"]) if private else None
@@ -522,7 +525,7 @@ class Bot:
             return answer, text, markup
         id = commands.parse_id(value.rpartition(":")[2])
         if kind in {"loc", "brk", "brkd", "brkok"}:
-            location = db.get(Location, id) if id else None
+            location = db.get(Location, id, with_for_update=kind == "brkok") if id else None
             if not location or location.archived_at or not in_scope(target, location.id):
                 return "Nie masz dostępu do tej lokalizacji.", None, None
             if kind == "loc":
@@ -541,10 +544,12 @@ class Bot:
             return "", text, markup
         if kind == "brkend":
             window = db.get(MaintenanceWindow, id, with_for_update=True) if id else None
-            location_id = window and (
-                window.location_id or db.get(Device, window.device_id).location_id
-            )
-            if not commands.admin(target) or not window or not in_scope(target, location_id):
+            camera = window and window.device_id and db.get(Device, window.device_id)
+            location_id = window and (window.location_id or (camera and camera.location_id))
+            if not commands.admin(target):
+                self.denied(db, chat_id, target, "/przerwa")
+                return commands.REFUSED, None, None
+            if not window or not location_id or not in_scope(target, location_id):
                 return "Nie masz dostępu.", None, None
             text, markup = commands.stop_break(db, target, window)
             return "", text, markup
@@ -559,7 +564,7 @@ class Bot:
     def change(db, incident, action, target):
         if incident.closed_at:
             return "Ta awaria już się zakończyła.", {"inline_keyboard": []}
-        actor = f"{target.label} (Telegram)"[:100]
+        actor = commands.actor(target)
         if action == "ack":
             if incident.acknowledged_at:
                 answer = f"Już przyjęte przez: {incident.acknowledged_by}"[:200]

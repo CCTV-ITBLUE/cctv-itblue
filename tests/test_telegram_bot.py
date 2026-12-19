@@ -174,12 +174,13 @@ def test_alarm_buttons_act_and_are_audited(fleet, telegram):
         assert db.scalar(select(KernelEvent).where(KernelEvent.topic == "alarm.resumed.v1"))
 
     assert "Przyjęte" in telegram.press(f"ack:{item.id}")
-    assert incident(fleet).acknowledged_by == "Jan (Telegram)"
+    actor = incident(fleet).acknowledged_by
+    assert actor.endswith(" (Telegram)") and actor != "Jan (Telegram)"  # the person, not the label
     keys = telegram.sent("editMessageReplyMarkup")[-1]["reply_markup"]["inline_keyboard"][0]
     assert [x["callback_data"] for x in keys] == [f"mute:{item.id}"]
     assert "Już przyjęte" in telegram.press(f"ack:{item.id}")
     with fleet.sessions() as db:
-        actions = [x.action for x in db.scalars(select(AuditEvent)) if x.actor == "Jan (Telegram)"]
+        actions = [x.action for x in db.scalars(select(AuditEvent)) if x.actor == actor]
     assert actions == ["incident.mute", "incident.mute", "incident.ack"]
 
     send(fleet, [result(fleet)])

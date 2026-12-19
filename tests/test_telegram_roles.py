@@ -9,6 +9,7 @@ from tests.test_roles import person, second_location
 from tests.test_telegram_bot import invite, telegram  # noqa: F401
 
 USER_CHAT = 777
+CHAT_ADMIN = 555
 
 
 def connect_user(fleet, telegram, locations):  # noqa: F811
@@ -138,3 +139,24 @@ def test_too_many_changes_are_slowed(fleet, telegram):  # noqa: F811
     telegram.say("/start " + invite(fleet))
     answers = [telegram.press("set:cam") for _ in range(14)]
     assert answers.count("Zapisano") == 12 and answers[-1].startswith("Za dużo")
+
+
+def test_long_replies_are_cut_and_reads_are_limited(fleet, telegram):  # noqa: F811
+    telegram.say("/start " + invite(fleet))
+    telegram.bot.say(CHAT_ADMIN, "x\n" * 5000)
+    assert len(telegram.sent()[-1]["text"]) <= 4100
+    answers = [telegram.press(f"loc:{fleet.location}") for _ in range(14)]
+    assert answers[-1].startswith("Za dużo")
+
+
+def test_disabled_administrator_loses_the_menu(fleet, telegram):  # noqa: F811
+    telegram.say("/start " + invite(fleet))
+    telegram.say("/pomoc")
+    with fleet.sessions() as db:
+        db.scalar(select(Operator)).active = False
+        db.commit()
+    telegram.say("/pomoc")
+    assert (
+        "deleteMyCommands",
+        {"scope": {"type": "chat", "chat_id": CHAT_ADMIN}},
+    ) in telegram.calls
