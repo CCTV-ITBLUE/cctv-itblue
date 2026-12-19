@@ -187,9 +187,9 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .place-state p { margin: 0; color: var(--muted); flex: 1 1 200px; }
 .place-state.setup { border-left-style: dashed; }
 .place-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: var(--s4) 0 var(--s4); overflow-x: auto; scrollbar-width: none; }
-.place-tabs [role=tab] { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: var(--s3) var(--s4); min-height: 44px; font-size: 15px; white-space: nowrap; }
-.place-tabs [role=tab]:hover { color: var(--text); }
-.place-tabs [role=tab][aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); font-weight: 700; }
+.place-tabs .place-tab { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: var(--s3) var(--s4); min-height: 44px; font-size: 15px; white-space: nowrap; }
+.place-tabs .place-tab:hover { color: var(--text); }
+.place-tabs .place-tab[aria-current=page] { color: var(--text); border-bottom-color: var(--accent); font-weight: 700; }
 .place-count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--panel-2, var(--line)); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; }
 .place-list { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s3); }
 .place-item { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3) var(--s4); }
@@ -209,6 +209,8 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .device-table button.link:hover { color: var(--accent); text-decoration: underline; }
 @media (max-width: 760px) {
   .place-item-head { grid-template-columns: 1fr; }
-  .place-tabs [role=tab] { padding: var(--s3); }
+  .place-tabs .place-tab { padding: var(--s3); }
   .device-table th:nth-child(3), .device-table td:nth-child(3) { display: none; }  /* Typ: rejestrator ma to w nazwie */
 }
+
+.hidden-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }

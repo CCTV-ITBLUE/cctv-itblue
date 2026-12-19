@@ -8,6 +8,8 @@
 - Sondy: stan opisuje tylko zdrowie sondy (łączność, zegar, kolejka, dysk, tempo); awarie kamer są w stanie lokalizacji.
 - Nazwy rejestratorów bez powtórzeń („Rejestrator Rejestrator”).
 - `sdk.heading(tytuł, opis)` w powłoce: strona o jednej rzeczy podaje jej nazwę w tytule i ścieżce.
+- Incydenty miejsca (przycisk Przyjmuję, historia) liczone po `location_ids`, jak na ekranie Teraz, więc obejmują incydenty sondy obsługującej kilka miejsc.
+- Zakładki to nawigacja (`aria-current`); po wyborze fokus zostaje na wybranej zakładce. Otwarcie zakładki Sonda lub ekranu sondy zostawia tę sondę rozwiniętą na stronie Sondy.
 - Bez migracji, bez zmian w API i w sondzie.
 
 ## 1.13.0 — nowy panel, etap B

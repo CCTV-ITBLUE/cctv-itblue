@@ -664,14 +664,16 @@ function dashboard(){
             +(open?`<div class="overview-list">${items.map(overviewRow).join('')}</div>`:'');};
     return `<section class="overview-summary ${color}"><div><h2>${esc(title)}</h2>
         <p>Działa ${count('ok')} z ${plural(health.length,'lokalizacji','lokalizacji','lokalizacji')} · ${working} z ${plural(total,'kamery','kamer','kamer')}</p></div></section>
-        ${shown.length?`<div class="now-list">${shown.map(nowCard).join('')}</div>`:''}
+        ${shown.length?`<div class="now-list">${shown.map(item=>nowCard(item)).join('')}</div>`:''}
         ${problems.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
         ${quiet('setup')}${quiet('ok')}
         <div id="dashboard-widgets" class="now-widgets" role="region" aria-label="Centrala"></div>
         ${sdk.hasPage('incidents')?`<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty i historia →</button></p>`:''}`;
 }
 // One problem location: what is wrong, since when, who took it, and the two things to do.
+// here: the card heads the location's own page, so it skips the name and the way in.
 function nowCard(item,here=false){
+    here=here===true;
     const open=(state.openIncidents||[]).filter(i=>(i.location_ids||[i.location_id]).includes(item.location.id));
     const since=open.reduce((a,i)=>!a||i.opened_at<a?i.opened_at:a,'');
     const waiting=open.filter(i=>!i.acknowledged_at);
@@ -685,7 +687,7 @@ function nowCard(item,here=false){
 // Każdy stan ma własny kształt, nie tylko kolor (WCAG 1.4.1): kwadrat, trójkąt, kółko, kółko przerywane.
 function stateMark(level,word){const meta=overviewLevels.find(x=>x.id===level);return `<span class="state-mark ${level}"><i aria-hidden="true"></i>${esc(word||meta.one)}</span>`;}
 // --- Strona lokalizacji (etap C): wszystko o jednym miejscu, w zakładkach. Adres: #/location/<id>/<zakładka>.
-const place={id:'',tab:'kamery',history:null};
+const place={id:'',tab:'kamery',history:null,focus:''};
 const recorderTitle=r=>/^rejestrator/i.test(r.name)?r.name:'Rejestrator '+r.name;
 function placeTabs(id){
     const cameras=state.devices.filter(d=>d.location_id===id),recorders=state.recorders.filter(r=>r.location_id===id);
@@ -701,12 +703,13 @@ function locationPage(){
     if(!tabs.some(([id])=>id===place.tab))place.tab='kamery';
     sdk.heading?.(loc.name,[orgName(loc.organization_id),loc.address].filter(Boolean).join(' · '));
     const card=health.level==='fault'||health.level==='warning'?nowCard(health,true)
-        :`<section class="place-state ${health.level}"><h2>${stateMark(health.level)}</h2><p>${esc(health.reason||(health.total?`Działa ${health.working} z ${plural(health.total,'kamery','kamer','kamer')}`:''))}</p>
+        :`<section class="place-state ${health.level}"><h2><span class="hidden-title">Stan lokalizacji: </span>${stateMark(health.level)}</h2><p>${esc(health.reason||(health.total?`Działa ${health.working} z ${plural(health.total,'kamery','kamer','kamer')}`:''))}</p>
             ${liveCameras(loc.id).length>1?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',loc.id)}</div>`:''}</section>`;
-    const tabList=`<div class="place-tabs" role="tablist" aria-label="Lokalizacja ${esc(loc.name)}">${tabs.map(([id,label,count])=>
-        `<button type="button" role="tab" id="tab-${id}" aria-selected="${place.tab===id}" aria-controls="place-panel" data-action="place-tab" data-id="${id}">${esc(label)}${count?` <span class="place-count">${count}</span>`:''}</button>`).join('')}</div>`;
+    const tabList=`<nav class="place-tabs" aria-label="Części lokalizacji">${tabs.map(([id,label,count])=>
+        `<button type="button" class="place-tab" aria-current="${place.tab===id?'page':'false'}" data-action="place-tab" data-id="${id}">${esc(label)}${count?` <span class="place-count">${count}</span>`:''}</button>`).join('')}</nav>`;
+    const title=tabs.find(([id])=>id===place.tab)[1];
     const panel={kamery:placeCameras,sonda:placeProbe,rejestrator:placeRecorders,historia:placeHistory,ustawienia:placeSettings}[place.tab](loc);
-    return `${card}${tabList}<div id="place-panel" role="tabpanel" aria-labelledby="tab-${place.tab}">${panel}</div>`;
+    return `${card}${tabList}<section id="place-panel" aria-labelledby="place-panel-title"><h2 id="place-panel-title" class="hidden-title">${esc(title)}</h2>${panel}</section>`;
 }
 // Kamery: najpierw te z problemem. Na wierzchu tylko to, co potrzebne co dzień; reszta w „Szczegóły”.
 function cameraWord(d){
@@ -768,7 +771,7 @@ function placeHistory(loc){
         :h.slaError?`<p class="note warn">Nie udało się policzyć SLA: ${esc(h.slaError)}</p>`:'';
     const state_=i=>i.closed_at?'Zamknięty':i.acknowledged_at?'Przyjęty':'Otwarty';
     const rows=h.incidents||[];
-    const list=sdk.hasPage('incidents')?`<section><h2>Incydenty</h2>${rows.length?table(['Otwarto','Co','Stan','Trwał'],rows.map(i=>[esc(fmt(i.opened_at)),esc(i.subject),
+    const list=sdk.hasPage('incidents')?`<section><h2>Incydenty</h2>${h.incidentsError?`<p class="note warn">Nie udało się wczytać incydentów: ${esc(h.incidentsError)}</p>`:rows.length?table(['Otwarto','Co','Stan','Trwał'],rows.map(i=>[esc(fmt(i.opened_at)),esc(i.subject),
         i.closed_at?state_(i):badge(i.acknowledged_at?'unknown':'offline',state_(i)),esc(elapsedText(Math.round(((i.closed_at?Date.parse(i.closed_at):Date.now())-Date.parse(i.opened_at))/1000)))]))
         :'<p>W tej lokalizacji nie było incydentów.</p>'}<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty →</button></p></section>`:'';
     return slaBox+list;
@@ -783,13 +786,13 @@ function placeSettings(loc){
 }
 async function loadPlaceHistory(id){
     const old=place.history?.id===id?place.history:null;
-    const fresh=old&&Date.now()-old.at<300000;  // SLA liczy się z całego miesiąca; wystarczy co 5 minut.
+    const fresh=old&&old.sla&&Date.now()-old.at<300000;  // SLA liczy się z całego miesiąca; wystarczy co 5 minut, błąd ponawiamy.
     const day=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
     const end=new Date(),start=new Date(Date.now()-29*86400000);
     const [incidents,sla]=await Promise.all([
-        sdk.hasPage('incidents')?api(`/incidents?location_id=${encodeURIComponent(id)}&limit=30`).catch(()=>[]):[],
+        sdk.hasPage('incidents')?api('/incidents?limit=300').then(rows=>rows.filter(i=>(i.location_ids||[i.location_id]).includes(id)).slice(0,30)).catch(e=>({error:e.message})):[],
         fresh?Promise.resolve(old.sla):sdk.hasPage('reports')?api(`/reports?location_id=${encodeURIComponent(id)}&start=${day(start)}&end=${day(end)}`).catch(e=>({error:e.message})):null]);
-    place.history={id,at:fresh?old.at:Date.now(),incidents,sla:sla?.error?null:sla,slaError:sla?.error||''};
+    place.history={id,at:fresh?old.at:Date.now(),incidents:incidents?.error?null:incidents,incidentsError:incidents?.error||'',sla:sla?.error?null:sla,slaError:sla?.error||''};
 }
 function deviceCard(d){
     const status = !d.is_active ? 'unknown' : d.auth_suspended_at ? 'skipped_auth_frozen' : d.stale ? 'unknown' : d.status;
@@ -1669,7 +1672,7 @@ if(name==='now-ack'){
 }
 if(name==='location-open'){locationFilter=id;return navigate('location/'+id);}
 if(name==='place-open'){const [loc,tab]=id.split('/');locationFilter=loc;return navigate(`location/${loc}/${tab||'kamery'}`);}
-if(name==='place-tab')return navigate(`location/${place.id}/${id}`);
+if(name==='place-tab'){place.focus=id;return navigate(`location/${place.id}/${id}`);}
 if(name==='place-back')return navigate('locations');
 if(name==='place-report')return navigate('reports');
 if(name==='place-probe-screen'){probeUi.open=id;probeUi.view='screen';screenUntil=Date.now()+screenLimit;return navigate('probes');}
@@ -1754,7 +1757,7 @@ async function render(){
         ...state.recorders.map(r=>{const [,word,level]=recorderWord(r);return {d:r,kind:'Rejestrator',tab:'rejestrator',level,word};})]
         .sort((a,b)=>where(a.d.location_id).localeCompare(where(b.d.location_id),'pl',{numeric:true})||a.d.name.localeCompare(b.d.name,'pl',{numeric:true}));
     html=rows.length?`<div class="table-wrap"><table class="device-table"><thead><tr><th>Nazwa</th><th>Lokalizacja</th><th>Typ</th><th>Stan</th></tr></thead><tbody>${rows.map(x=>
-        `<tr><td><button type="button" class="link" data-action="place-open" data-id="${esc(x.d.location_id+'/'+x.tab)}">${esc(x.d.name)}</button></td><td>${esc(where(x.d.location_id))}</td><td>${x.kind}</td>
+        `<tr><td>${x.d.location_id?`<button type="button" class="link" data-action="place-open" data-id="${esc(x.d.location_id+'/'+x.tab)}">${esc(x.d.name)}</button>`:esc(x.d.name)}</td><td>${esc(where(x.d.location_id))}</td><td>${x.kind}</td>
         <td>${stateMark(x.level,x.word)}</td></tr>`).join('')}</tbody></table></div>`
         :empty('Brak urządzeń','Dodaj kamerę lub rejestrator do lokalizacji.','Dodaj urządzenie','new-device');
  }
@@ -1762,6 +1765,7 @@ async function render(){
  if(page==='location') html=locationPage();
  if(page==='events') html=state.events.length?table(['Czas','Operator','Działanie','Obiekt'],state.events.map(x=>[esc(fmt(x.occurred_at)),esc(x.actor),esc(eventLabels[x.action]||x.action),esc(x.target_id?.slice(0,8)||'—')])):empty('Dziennik jest pusty','Tu pojawią się działania operatorów i sond.');
  $('#page-body').innerHTML=html;
+ if(page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
  $('#overview-search')?.addEventListener('input',e=>{overviewSearch=e.target.value;overviewLimit=overviewPage;$('#overview-results').innerHTML=overviewList(overviewHealth());});
  $('#probe-search')?.addEventListener('input',e=>filterFoundProbes(e.target.value));
  if($('#dashboard-widgets'))await sdk.renderWidgets($('#dashboard-widgets'));
@@ -1788,7 +1792,8 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     // Teraz shows since when and who took each problem; without the alarm module it simply has no buttons.
     if(id==='dashboard')state.openIncidents=sdk.hasPage('incidents')?await api('/incidents?state=open&limit=1000').catch(()=>[]):[];
     if(id==='location'){
-        state.openIncidents=sdk.hasPage('incidents')&&place.id?await api(`/incidents?state=open&location_id=${encodeURIComponent(place.id)}&limit=1000`).catch(()=>[]):[];
+        // Not ?location_id: an incident of a probe serving several places is stored at one of them (location_ids has all).
+        state.openIncidents=sdk.hasPage('incidents')&&place.id?await api('/incidents?state=open&limit=1000').catch(()=>[]):[];
         const p=probeAt(place.id);
         if(place.tab==='sonda'&&p&&sdk.isAdmin()){if(probeUi.open!==p.id){probeUi.open=p.id;probeUi.diagnostics=null;}await loadProbeDetails();}
         if(place.tab==='historia'&&place.id)await loadPlaceHistory(place.id);

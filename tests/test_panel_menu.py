@@ -69,3 +69,10 @@ def test_probe_state_does_not_take_camera_faults():
     workspace = text("app/modules/workspace/static/index.js")
     summary = re.search(r"function probeSummary\(p\)\{(.*?)\n\}", workspace, re.S).group(1)
     assert "place?.level" not in summary and "place.level" not in summary
+
+
+def test_teraz_cards_are_not_given_the_list_index():
+    # Array.map passes the index as a second argument; nowCard(item, here) must not get it.
+    workspace = text("app/modules/workspace/static/index.js")
+    assert ".map(nowCard)" not in workspace
+    assert "here=here===true;" in workspace
