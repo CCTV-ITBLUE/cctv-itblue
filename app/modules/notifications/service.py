@@ -261,6 +261,176 @@ def describe(event, settings, kind=None):
     }
 
 
+# Alarms of one location due within this time of the first go out with it, as one message.
+TOGETHER_S = 120
+GROUP_MAX = 20
+GROUPED = {"opened", "reminder", "recovered", "summary"}
+
+
+def count_word(n):
+    if n == 1:
+        return "1 urządzenie"
+    if n % 10 in {2, 3, 4} and n % 100 not in {12, 13, 14}:
+        return f"{n} urządzenia"
+    return f"{n} urządzeń"
+
+
+def render_group(events, settings, kind):
+    """Several alarms of one location as one message."""
+    first = events[0].payload
+    label = {
+        "opened": "AWARIA",
+        "recovered": "DZIAŁANIE PRZYWRÓCONE",
+        "reminder": "PRZYPOMNIENIE",
+        "summary": "KRÓTKA PRZERWA",
+    }[kind]
+    if any(e.payload.get("escalated") for e in events):
+        label = "PILNE — BRAK PRZYJĘCIA"
+    tz = ZoneInfo(first.get("timezone", "Europe/Warsaw"))
+
+    def clock(value):
+        return datetime.fromisoformat(value).astimezone(tz).strftime("%H:%M") if value else "--"
+
+    lines = [f"Klient: {first['organization']}", f"Lokalizacja: {first['location']}", ""]
+    names = []
+    for e in events:
+        p = e.payload
+        subject = " ".join(str(p.get("subject") or p.get("device") or p.get("probe")).split())
+        names.append(subject)
+        line = f"• {subject}: {p['description']}, od {clock(p['opened_at'])}"
+        if p.get("closed_at"):
+            seconds = max(
+                0,
+                int(
+                    (
+                        datetime.fromisoformat(p["closed_at"])
+                        - datetime.fromisoformat(p["opened_at"])
+                    ).total_seconds()
+                ),
+            )
+            line += f", przerwa {seconds // 60} min"
+        lines.append(line)
+    count = count_word(len(events))
+    title = " ".join(f"{label}: {count} — {first['location']}".splitlines())[:250]
+    lines.append("")
+    if kind in {"opened", "reminder"}:
+        lines.append("Przyjęcie: w panelu albo /alarmy w Telegramie.")
+    lines.append("Awarie: " + settings.public_base_url + "/#/incidents")
+    message = {
+        "title": title,
+        "body": "\n".join(lines),
+        "path": "/#/incidents",
+        "short": f"{first['organization']} · {first['location']} · {count}: {', '.join(names)}"[
+            :300
+        ],
+    }
+    if settings.trial:
+        message["title"] = "[TEST] " + message["title"]
+    return message
+
+
+def judge(context, db, item, target, event, now):
+    """What to do with a due delivery now: ("send", kind), ("cancel", code) or ("wait", until)."""
+    owner = db.get(Operator, target.owner_id) if target.owner_id else None
+    if not target.enabled or (target.owner_id and (not owner or not owner.active)):
+        return "cancel", None
+    incident = (
+        db.get(Incident, uuid.UUID(event.payload["incident_id"]))
+        if event.payload.get("incident_id")
+        else None
+    )
+    kind = event.kind
+    if incident:
+        if kind in {"opened", "reminder"} and incident.closed_at:
+            # A recovery event sends a single summary when the opening was never sent.
+            return "cancel", None
+        if kind == "reminder" and incident.acknowledged_at:
+            return "cancel", None
+        paused = (
+            incident.muted_until if incident.muted_until and incident.muted_until > now else None
+        )
+        service_end = maintenance_until(
+            db, incident.device_id, now, location_id=incident.location_id
+        )
+        if kind in {"opened", "reminder"} and (paused or service_end):
+            return "wait", max(x for x in (paused, service_end) if x)
+        # A site connection alarm carries current loss of visibility instead of a camera storm.
+        probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
+        if (
+            (incident.device_id or incident.detail == SITE_DETAIL)
+            and kind in {"opened", "reminder"}
+            and probe
+            and probe.status in {"offline", "conflict"}
+            and probe_explains(db, probe, incident.location_id, now)
+        ):
+            return "wait", now + timedelta(seconds=60)
+        if kind == "recovered":
+            prior_events = db.scalars(
+                select(NotificationEvent).where(NotificationEvent.kind == "opened")
+            )
+            ids = [e.id for e in prior_events if e.payload.get("incident_id") == str(incident.id)]
+            delivered = (
+                db.scalar(
+                    select(NotificationDelivery.id).where(
+                        NotificationDelivery.event_id.in_(ids),
+                        NotificationDelivery.target_id == target.id,
+                        NotificationDelivery.status == "sent",
+                    )
+                )
+                if ids
+                else None
+            )
+            if not delivered:
+                lasted = (incident.closed_at or now) - incident.opened_at
+                if lasted.total_seconds() < SHORT_BREAK_S:
+                    # Nobody was told about it, so a short break stays in the history only.
+                    return "cancel", "short_break"
+                kind = "summary"
+    if (now - event.created_at).total_seconds() > 7 * 86400 and not (
+        incident and not incident.closed_at
+    ):
+        return "cancel", "expired"
+    return "send", kind
+
+
+def companions(context, db, item, target, event, kind, now):
+    """Other alarms of the same location and kind due for this person soon: sent together."""
+    location = event.payload.get("location_id")
+    if kind not in GROUPED or not location or not event.payload.get("incident_id"):
+        return []
+    topics = {"opened": ["opened"], "reminder": ["reminder"]}.get(kind, ["recovered"])
+    found, seen = [], {event.payload["incident_id"]}
+    for other, other_event in db.execute(
+        select(NotificationDelivery, NotificationEvent)
+        .join(NotificationEvent, NotificationDelivery.event_id == NotificationEvent.id)
+        .where(
+            NotificationDelivery.target_id == target.id,
+            NotificationDelivery.id != item.id,
+            NotificationDelivery.status.in_(["pending", "retry"]),
+            NotificationDelivery.next_attempt_at <= now + timedelta(seconds=TOGETHER_S),
+            NotificationEvent.kind.in_(topics),
+            (NotificationDelivery.lease_until.is_(None))
+            | (NotificationDelivery.lease_until <= now),
+        )
+        .order_by(NotificationDelivery.next_attempt_at)
+        .with_for_update(skip_locked=True, of=NotificationDelivery)
+    ):
+        incident_id = other_event.payload.get("incident_id")
+        if other_event.payload.get("location_id") != location or not incident_id:
+            continue
+        if incident_id in seen or len(found) >= GROUP_MAX - 1:
+            continue
+        verdict, value = judge(context, db, other, target, other_event, now)
+        if verdict == "cancel":
+            other.status, other.error_code = "cancelled", value
+            continue
+        if verdict == "wait" or value != kind:
+            continue  # Its own time, or another kind of message: it goes on its own.
+        seen.add(incident_id)
+        found.append((other, other_event))
+    return found
+
+
 def deliver_one(context, delivery_id, sender=None):
     now = utc_now()
     with context.sessions() as db:
@@ -275,95 +445,43 @@ def deliver_one(context, delivery_id, sender=None):
             return
         target = db.get(NotificationTarget, item.target_id)
         event = db.get(NotificationEvent, item.event_id)
-        owner = db.get(Operator, target.owner_id) if target.owner_id else None
-        if not target.enabled or (target.owner_id and (not owner or not owner.active)):
-            item.status = "cancelled"
+        verdict, value = judge(context, db, item, target, event, now)
+        if verdict == "cancel":
+            item.status, item.error_code = "cancelled", value
             db.commit()
             return
-        incident = (
-            db.get(Incident, uuid.UUID(event.payload["incident_id"]))
-            if event.payload.get("incident_id")
-            else None
-        )
-        kind = event.kind
-        if incident:
-            if kind in {"opened", "reminder"} and incident.closed_at:
-                # A recovery event sends a single summary when the opening was never sent.
-                item.status = "cancelled"
-                db.commit()
-                return
-            if kind == "reminder" and incident.acknowledged_at:
-                item.status = "cancelled"
-                db.commit()
-                return
-            paused = (
-                incident.muted_until
-                if incident.muted_until and incident.muted_until > now
-                else None
-            )
-            service_end = maintenance_until(
-                db, incident.device_id, now, location_id=incident.location_id
-            )
-            if kind in {"opened", "reminder"} and (paused or service_end):
-                item.next_attempt_at = max(x for x in (paused, service_end) if x)
-                db.commit()
-                return
-            # A site connection alarm carries current loss of visibility instead of a camera storm.
-            probe = db.get(Probe, incident.probe_id) if incident.probe_id else None
-            if (
-                (incident.device_id or incident.detail == SITE_DETAIL)
-                and kind in {"opened", "reminder"}
-                and probe
-                and probe.status in {"offline", "conflict"}
-                and probe_explains(db, probe, incident.location_id, now)
-            ):
-                item.next_attempt_at = now + timedelta(seconds=60)
-                db.commit()
-                return
-            if kind == "recovered":
-                prior_events = db.scalars(
-                    select(NotificationEvent).where(NotificationEvent.kind == "opened")
-                )
-                ids = [
-                    e.id for e in prior_events if e.payload.get("incident_id") == str(incident.id)
-                ]
-                delivered = (
-                    db.scalar(
-                        select(NotificationDelivery.id).where(
-                            NotificationDelivery.event_id.in_(ids),
-                            NotificationDelivery.target_id == target.id,
-                            NotificationDelivery.status == "sent",
-                        )
-                    )
-                    if ids
-                    else None
-                )
-                if not delivered:
-                    lasted = (incident.closed_at or now) - incident.opened_at
-                    if lasted.total_seconds() < SHORT_BREAK_S:
-                        # Nobody was told about it, so a short break stays in the history only.
-                        item.status, item.error_code = "cancelled", "short_break"
-                        db.commit()
-                        return
-                    kind = "summary"
-        if (now - event.created_at).total_seconds() > 7 * 86400 and not (
-            incident and not incident.closed_at
-        ):
-            item.status, item.error_code = "cancelled", "expired"
+        if verdict == "wait":
+            item.next_attempt_at = value
             db.commit()
             return
-        item.status = "sending"
-        item.attempts += 1
-        item.lease_until = now + timedelta(seconds=90)
-        attempt = NotificationAttempt(delivery_id=item.id, number=item.attempts)
-        db.add(attempt)
+        kind = value
+        group = [(item, event), *companions(context, db, item, target, event, kind, now)]
+        claims = []
+        for member, _ in group:
+            member.status = "sending"
+            member.attempts += 1
+            member.lease_until = now + timedelta(seconds=90)
+            attempt = NotificationAttempt(delivery_id=member.id, number=member.attempts)
+            db.add(attempt)
+            claims.append((member, attempt))
         db.flush()
-        attempt_id, attempt_number = attempt.id, item.attempts
+        claims = [(m.id, a.id, m.attempts) for m, a in claims]
+        incidents = [
+            uuid.UUID(e.payload["incident_id"]) for _, e in group if e.payload.get("incident_id")
+        ]
         channel, secret = target.channel, target.config_encrypted
         cfg = effective(context, db)
-        message = render(event, context.settings, kind)
-        if incident and kind in {"opened", "reminder"} and "telegram_bot" in context.modules.by_id:
-            message["incident"] = {"id": incident.id, "waiting": not incident.acknowledged_at}
+        if len(group) > 1:
+            message = render_group([e for _, e in group], context.settings, kind)
+        else:
+            message = render(event, context.settings, kind)
+            incident = db.get(Incident, incidents[0]) if incidents else None
+            if (
+                incident
+                and kind in {"opened", "reminder"}
+                and "telegram_bot" in context.modules.by_id
+            ):
+                message["incident"] = {"id": incident.id, "waiting": not incident.acknowledged_at}
         db.commit()  # Commit the claim before network I/O, one delivery at a time.
     error = None
     try:
@@ -376,29 +494,34 @@ def deliver_one(context, delivery_id, sender=None):
     except Exception:
         error = DeliveryError("transport_failed")
     with context.sessions() as db:
-        item = db.get(NotificationDelivery, delivery_id)
-        if item.attempts != attempt_number:
-            return
-        attempt = db.get(NotificationAttempt, attempt_id)
-        attempt.finished_at = utc_now()
-        item.lease_until = None
-        if error:
-            item.error_code = attempt.error_code = error.code
-            item.status = (
-                "dead" if error.permanent or item.attempts >= cfg.notify_max_attempts else "retry"
-            )
-            attempt.status = "failed"
-            wait = error.retry_after or min(3600, 15 * 2 ** min(item.attempts - 1, 8))
-            item.next_attempt_at = utc_now() + timedelta(seconds=wait)
-            if error.code in {"push_expired", "telegram_blocked"}:
-                db.get(NotificationTarget, item.target_id).enabled = False
-        else:
-            item.status = attempt.status = "sent"
-            item.accepted_at = utc_now()
-            item.error_code = None
-            if incident:
-                current = db.get(Incident, incident.id)
-                current.notification_sent_at = current.notification_sent_at or utc_now()
+        for member_id, attempt_id, number in claims:
+            item = db.get(NotificationDelivery, member_id)
+            if item.attempts != number:
+                continue
+            attempt = db.get(NotificationAttempt, attempt_id)
+            attempt.finished_at = utc_now()
+            item.lease_until = None
+            if error:
+                item.error_code = attempt.error_code = error.code
+                item.status = (
+                    "dead"
+                    if error.permanent or item.attempts >= cfg.notify_max_attempts
+                    else "retry"
+                )
+                attempt.status = "failed"
+                wait = error.retry_after or min(3600, 15 * 2 ** min(item.attempts - 1, 8))
+                item.next_attempt_at = utc_now() + timedelta(seconds=wait)
+                if error.code in {"push_expired", "telegram_blocked"}:
+                    db.get(NotificationTarget, item.target_id).enabled = False
+            else:
+                item.status = attempt.status = "sent"
+                item.accepted_at = utc_now()
+                item.error_code = None
+        if not error:
+            for incident_id in incidents:
+                current = db.get(Incident, incident_id)
+                if current:
+                    current.notification_sent_at = current.notification_sent_at or utc_now()
         db.commit()
 
 

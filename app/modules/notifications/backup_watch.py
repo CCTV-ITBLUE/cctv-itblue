@@ -10,6 +10,9 @@ from app.kernel.models import KernelEvent, utc_now
 
 TOPIC = "system.backup.v1"
 REPEAT = timedelta(hours=24)
+# A copy kept only on the server is a known, standing choice: a weekly word is enough.
+QUIET_PROBLEMS = {"no_offsite"}
+QUIET_REPEAT = timedelta(days=7)
 # About half an hour: a computer back from a weekend off first gets time to catch up.
 PATIENCE = 6
 streak = 0
@@ -36,7 +39,9 @@ def watch_backup(context):
         if check["ready"]:
             news = reported
         else:
-            due = not reported or utc_now() - last.occurred_at >= REPEAT
+            same = reported and last.payload.get("problem") == check["problem"]
+            repeat = QUIET_REPEAT if same and check["problem"] in QUIET_PROBLEMS else REPEAT
+            due = not reported or utc_now() - last.occurred_at >= repeat
             news = due and streak >= PATIENCE
         if news:
             at = check["last_success_at"]

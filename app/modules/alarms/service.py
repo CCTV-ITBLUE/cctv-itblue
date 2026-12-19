@@ -53,6 +53,10 @@ CONFIRMING = FAILING | {TestOutcome.UNKNOWN}
 # grows with the number of cameras, as scheduled tests go one after another with a repeat each.
 SITE_WINDOW_PER_CAMERA_S = 20
 SITE_DETAIL = "cameras_unreachable"
+# Reminders double from the first one up to this many times its gap: 30 min, 1 h, 2 h, 4 h.
+REMINDER_DOUBLINGS = 3
+# Reminders of one location due this close together go out together, as one message.
+REMINDER_TOGETHER_S = 900
 STARTED_AT = utc_now()
 
 
@@ -88,6 +92,38 @@ def maintenance_until(db, device_id, now=None, *, location_id=None):
         if not w.cancelled_at or w.cancelled_at > now
     ]
     return max(ends, default=None)
+
+
+def probe_absent(db, probe_id, at, timeout_s):
+    """The central had lost this probe when it took this test: its alarm told about the time.
+
+    A probe back from an outage sends the tests it kept meanwhile; they open no new alarms."""
+    probe = db.get(Probe, probe_id)
+    if not probe:
+        return False
+    margin = timedelta(seconds=silence_limit(probe, timeout_s))
+    return bool(
+        db.scalar(
+            select(Incident.id).where(
+                Incident.probe_id == probe_id,
+                Incident.device_id.is_(None),
+                Incident.cause == IncidentCause.PROBE_OFFLINE,
+                Incident.opened_at <= at + margin,
+                Incident.closed_at.is_(None) | (Incident.closed_at >= at),
+            )
+        )
+    )
+
+
+def probe_back_at(db, probe_id):
+    """When the central last regained this probe after losing it."""
+    return db.scalar(
+        select(func.max(Incident.closed_at)).where(
+            Incident.probe_id == probe_id,
+            Incident.device_id.is_(None),
+            Incident.cause == IncidentCause.PROBE_OFFLINE,
+        )
+    )
 
 
 def probe_explains(db, probe, location_id, now=None):
@@ -378,6 +414,10 @@ def observed(db, event, context):
     cfg = context.config()
     timing = alarm_timing(db, device.location_id, cfg)
     outcome = data["outcome"]
+    if outcome != "online" and probe_absent(
+        db, uuid.UUID(data["probe_id"]), at, context.settings.probe_offline_after_s
+    ):
+        return
     if outcome == "unknown":
         state.unknown_count += 1
         state.unknown_since = state.unknown_since or at
@@ -729,6 +769,9 @@ def sweep(context, now=None):
                 end = min(window.ends_at, window.cancelled_at or window.ends_at)
                 if window.starts_at < end <= now:
                     reference = max(reference, end)
+            back = probe_back_at(db, probe.id) if probe else None
+            if back and back <= now:
+                reference = max(reference, back)  # Tests restart once the probe is back.
             interval = device.scan_interval_s or location.scan_interval_s
             stale_after = timing["stale_intervals"] * interval
             if (now - reference).total_seconds() > stale_after:
@@ -772,6 +815,12 @@ def sweep(context, now=None):
                 )
                 and device.last_tested_at
                 and (now - device.last_tested_at).total_seconds() >= CONFIRM_S
+                and not (
+                    probe
+                    and probe_absent(
+                        db, probe.id, device.last_tested_at, context.settings.probe_offline_after_s
+                    )
+                )
                 and not site_recent(db, device.location_id, now, interval)
                 and not (
                     failing == IncidentCause.DEVICE_OFFLINE
@@ -804,6 +853,7 @@ def sweep(context, now=None):
                 close(db, site, now, "recovered" if answered else "changed")
         sweep_recorders(db, by_location, now)
         db.flush()
+        waiting = []
         for incident in db.scalars(select(Incident).where(Incident.closed_at.is_(None))):
             if not db.scalar(
                 select(KernelEvent.id).where(
@@ -817,17 +867,45 @@ def sweep(context, now=None):
                 continue
             if maintenance_until(db, incident.device_id, now, location_id=incident.location_id):
                 continue
+            due = reminder_due(incident, cfg)
+            if due:
+                waiting.append((incident, due))
+        # One due reminder brings the others of its location due soon, so they come as one.
+        together = timedelta(seconds=REMINDER_TOGETHER_S)
+        places = {i.location_id for i, due in waiting if now >= due}
+        for incident, due in waiting:
             slow = incident.cause.value in SLOW
-            every = timedelta(seconds=SLOW_REMINDER_S if slow else cfg.remind_after_s)
-            due = incident.next_reminder_at or incident.opened_at + every
-            if now >= due:
-                incident.reminder_count += 1
-                incident.next_reminder_at = now + every
-                body = snapshot(db, incident)
-                body["reminder_number"] = incident.reminder_count
-                age = (now - incident.opened_at).total_seconds()
-                body["escalated"] = not slow and age >= cfg.escalate_after_s
-                if body["escalated"]:
-                    body["severity"] = "critical"
-                publish(db, "alarm.reminder.v1", str(incident.id), body)
+            if now >= due or (
+                not slow and incident.location_id in places and due - now <= together
+            ):
+                remind(db, incident, now, cfg)
         db.commit()
+
+
+def reminder_due(incident, cfg):
+    """When the next reminder is due; none before the alarm itself reached anybody."""
+    if incident.next_reminder_at:
+        return incident.next_reminder_at
+    if not incident.notification_sent_at:
+        return None  # Nobody was told yet: a reminder of it would be the first news.
+    return incident.notification_sent_at + reminder_gap(incident, cfg)
+
+
+def reminder_gap(incident, cfg):
+    if incident.cause.value in SLOW:
+        return timedelta(seconds=SLOW_REMINDER_S)
+    doublings = min(incident.reminder_count, REMINDER_DOUBLINGS)
+    return timedelta(seconds=cfg.remind_after_s * 2**doublings)
+
+
+def remind(db, incident, now, cfg):
+    slow = incident.cause.value in SLOW
+    incident.reminder_count += 1
+    incident.next_reminder_at = now + reminder_gap(incident, cfg)
+    body = snapshot(db, incident)
+    body["reminder_number"] = incident.reminder_count
+    age = (now - incident.opened_at).total_seconds()
+    body["escalated"] = not slow and age >= cfg.escalate_after_s
+    if body["escalated"]:
+        body["severity"] = "critical"
+    publish(db, "alarm.reminder.v1", str(incident.id), body)
