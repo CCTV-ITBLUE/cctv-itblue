@@ -4,18 +4,23 @@ import re
 from pathlib import Path
 
 STATIC = Path("app/static")
-SCRIPTS = [*STATIC.glob("*.js"), *Path("app/modules").glob("*/static/index.js")]
+SCRIPTS = [*STATIC.glob("*.js"), *Path("app/modules").glob("*/static/*.js")]
 
 
 def text(path):
     return Path(path).read_text(encoding="utf-8")
 
 
+def workspace_text():
+    # The workspace module is split into parts (etap D); index.js imports them.
+    return "\n".join(text(f) for f in sorted(Path("app/modules/workspace/static").glob("*.js")))
+
+
 def registered_pages():
     ids = set()
     for script in SCRIPTS:
         ids |= set(re.findall(r"page\(\{id:'([a-z-]+)'", text(script)))
-    workspace = text("app/modules/workspace/static/index.js")
+    workspace = workspace_text()
     titles = re.search(r"const titles=\{([^}]*)\}", workspace).group(1)
     return ids | set(re.findall(r"([a-z-]+):'", titles))
 
@@ -53,9 +58,9 @@ def test_location_page_is_one_place_with_tabs():
     assert (
         "location:'locations'" in shell and "'location'," in shell
     )  # parent and open to Użytkownik
-    workspace = text("app/modules/workspace/static/index.js")
+    workspace = workspace_text()
     assert (
-        "if(name==='location-open'){locationFilter=id;return navigate('location/'+id);}"
+        "if(name==='location-open'){S.locationFilter=id;return navigate('location/'+id);}"
         in workspace
     )
     tabs = re.search(r"function placeTabs\(id\)\{(.*?)\n\}", workspace, re.S).group(1)
@@ -66,13 +71,32 @@ def test_location_page_is_one_place_with_tabs():
 
 
 def test_probe_state_does_not_take_camera_faults():
-    workspace = text("app/modules/workspace/static/index.js")
+    workspace = workspace_text()
     summary = re.search(r"function probeSummary\(p\)\{(.*?)\n\}", workspace, re.S).group(1)
     assert "place?.level" not in summary and "place.level" not in summary
 
 
 def test_teraz_cards_are_not_given_the_list_index():
     # Array.map passes the index as a second argument; nowCard(item, here) must not get it.
-    workspace = text("app/modules/workspace/static/index.js")
+    workspace = workspace_text()
     assert ".map(nowCard)" not in workspace
     assert "here=here===true;" in workspace
+
+
+def test_workspace_parts_are_wired():
+    """Every part index.js imports exists, and every function or value a part takes from W
+    is put on W by some part; a missing one would only fail when its button is pressed."""
+    folder = Path("app/modules/workspace/static")
+    entry = text(folder / "index.js")
+    parts = re.findall(r"from '\./([a-z]+\.js)'", entry)
+    assert parts and all((folder / p).exists() for p in parts)
+    assert sorted(parts + ["index.js"]) == sorted(p.name for p in folder.glob("*.js"))
+    given, taken = set(), set()
+    for name in [*parts, "index.js"]:
+        body = text(folder / name)
+        for block in re.findall(r"Object\.assign\(W,\{([^}]*)\}\)", body):
+            given |= {x.strip() for x in block.split(",") if x.strip()}
+        taken |= set(re.findall(r"(\w+)=\(\.\.\.a\)=>W\.\1\(\.\.\.a\)", body))
+        for block in re.findall(r"const \{([^}]*)\}=W;", body):
+            taken |= {x.strip() for x in block.split(",") if x.strip()}
+    assert taken - given == set()

@@ -1,3 +1,4 @@
+import re
 import threading
 from datetime import timedelta
 
@@ -179,7 +180,7 @@ def test_list_is_bounded_and_forgets_silent_devices(monkeypatch):
 
 
 def test_panel_offers_search_and_add(operator):
-    script = operator.client.get("/modules/workspace/assets/index.js").text
+    script = workspace_script(operator.client)
     for text in ("Sondy znalezione w sieci", "probe-search", "add-found-probe", "duplicate_mac"):
         assert text in script
 
@@ -225,3 +226,10 @@ def test_unknown_probe_keeps_key_and_results(tmp_path, monkeypatch):
     probe_v2.wait_until_removed(item, None, threading.Event(), interval=0)
     assert not item.certificate_path.exists()
     assert item.private_path.exists() and queue.exists()
+
+
+def workspace_script(client):
+    """The served workspace module with all parts it imports (etap D)."""
+    entry = client.get("/modules/workspace/assets/index.js").text
+    parts = re.findall(r"from '\./([a-z]+\.js)'", entry)
+    return entry + "".join(client.get(f"/modules/workspace/assets/{p}").text for p in parts)

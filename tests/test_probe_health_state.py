@@ -72,7 +72,9 @@ def test_offline_probe_has_no_health_words(fleet):
 
 
 def test_panel_has_a_sentence_for_every_word():
-    script = Path("app/modules/workspace/static/index.js").read_text(encoding="utf-8")
+    script = "".join(
+        f.read_text(encoding="utf-8") for f in Path("app/modules/workspace/static").glob("*.js")
+    )
     for word in health_issues(ALL):
         assert f"{word}:'" in script, word
 

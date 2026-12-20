@@ -1,6 +1,15 @@
+import re
+
 from tests.conftest import post
 
 URL = "/api/v1/probes"
+
+
+def workspace_script(client):
+    """The served workspace module with all parts it imports (etap D)."""
+    entry = client.get("/modules/workspace/assets/index.js").text
+    parts = re.findall(r"from '\./([a-z]+\.js)'", entry)
+    return entry + "".join(client.get(f"/modules/workspace/assets/{p}").text for p in parts)
 
 
 def test_archived_probe_releases_its_name(operator):
@@ -19,6 +28,6 @@ def test_hardware_change_is_reported_as_conflict(fleet):
 
 def test_panel_and_api_have_no_built_in_probe(operator):
     assert operator.client.get("/api/v1/local-probe").status_code in (404, 405)
-    script = operator.client.get("/modules/workspace/assets/index.js").text
+    script = workspace_script(operator.client)
     for text in ("localProbe", "isLocalProbe", "local_probe", "local-start", "ondy lokalnej"):
         assert text not in script
