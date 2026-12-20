@@ -1,6 +1,7 @@
 export function register(sdk) {
 const {$,esc,fmt,pct,badge,button,empty,toast,stat,icon,table,modal,field,selectField,formDialog,api,navigate,refresh,saved} = sdk;
-let page='dashboard', locationFilter='';
+// Stan strony, który zmieniają różne części modułu (etap D: jeden obiekt zamiast luźnych zmiennych).
+const S={page:'dashboard',locationFilter:'',screenLoading:false,screenUntil:0,liveView:null,nowAll:false,probeSearch:''};
 let state={organizations:[],locations:[],devices:[],recorders:[],probes:[],events:[],dashboard:{}};
 const eventLabels={'login':'Logowanie','login_failed':'Nieudane logowanie','organization.create':'Dodano klienta','organization.update':'Zmieniono klienta','location.create':'Dodano lokalizację','location.update':'Zmieniono lokalizację','device.create':'Dodano kamerę','probe.locations':'Zmieniono lokalizacje sondy','recorder.create':'Dodano rejestrator','recorder.update':'Zmieniono rejestrator','recorder.archive':'Usunięto rejestrator','recorder.channel':'Zmieniono kanał rejestratora','recorder.disks':'Przyjęto obecne dyski rejestratora','device.update':'Zmieniono kamerę','device.unfreeze':'Odblokowano testy','maintenance.create':'Zaplanowano serwis','probe.create':'Dodano sondę','probe.assign':'Przypisano sondę','probe.revoke':'Unieważniono certyfikat sondy','probe.command':'Zlecono zadanie sondzie','incident.ack':'Przyjęto incydent','command.ack':'Potwierdzono zadanie','probe.conflict':'Wykryto konflikt sondy','devices.archive':'Zarchiwizowano kamerę','probes.archive':'Zarchiwizowano sondę','locations.archive':'Zarchiwizowano lokalizację','organizations.archive':'Zarchiwizowano klienta'};
 const commandDetails={test_completed:'Testy zakończone',test_requested:'Testy zlecone',delivery_limit:'Brak potwierdzenia',unsupported:'Nieobsługiwane zadanie',expired:'Wygasło',
@@ -59,7 +60,7 @@ function countdown(lastIso,intervalS){
     return `<span data-countdown-from="${esc(lastIso)}" data-countdown-interval="${esc(intervalS)}">${esc(text)}</span>`;
 }
 function tickCountdowns(){
-    if(!['dashboard','probes','devices'].includes(page))return;
+    if(!['dashboard','probes','devices'].includes(S.page))return;
     for(const el of document.querySelectorAll('#page-body [data-countdown-from]')){
         const text=countdownText(el.dataset.countdownFrom,Number(el.dataset.countdownInterval));
         if(el.textContent!==text)el.textContent=text;
@@ -325,7 +326,7 @@ const screenStyles=new Set(['dim','ok','warn','bad','title','head','frame','bar'
 function probeScreen(p){
     if(!probeScreenSupported(p))return `<p class="note">Podgląd ekranu działa od wersji sondy 1.1.0${p.software_version?`, ta ma ${esc(p.software_version)}`:''}.</p>`;
     const shown=probeUi.screen?.id===p.id?probeUi.screen:null;
-    const stopped=Date.now()>screenUntil;
+    const stopped=Date.now()>S.screenUntil;
     const status=stopped?'Podgląd zatrzymany po 5 minutach, aby nie zużywać internetu sondy.'
         :probeUi.screenError?'Nie udało się odczytać ekranu: '+esc(probeUi.screenError)
         :!shown?'Łączenie z sondą…'
@@ -335,17 +336,16 @@ function probeScreen(p){
     const lines=(shown?.lines||[]).map(line=>line.map(([text,style])=>`<span class="${screenStyles.has(style)?'screen-'+style:''}">${esc(text)}</span>`).join('')).join('\n');
     return `<p class="facts-line" role="status">${status}</p>${stopped?button('Oglądam dalej','probe-screen-resume',p.id,'primary'):''}${lines?`<pre class="probe-screen" tabindex="0" aria-label="Ekran sondy ${esc(p.name)}">${lines}</pre>`:''}`;
 }
-let screenLoading=false,screenUntil=0;
 const screenLimit=5*60000; // Zapomniana karta nie może bez końca zużywać internetu sondy.
 const onProbesPage=()=>/^#\/probes\b/.test(location.hash);
 async function pollProbeScreen(){
-    const p=page==='probes'&&$('#probe-screen')?openProbe():null;
-    if(!p||document.hidden||screenLoading||probeUi.view!=='screen'||!probeScreenSupported(p))return;
-    if(Date.now()>screenUntil)return drawProbeScreen();
-    screenLoading=true;
+    const p=S.page==='probes'&&$('#probe-screen')?openProbe():null;
+    if(!p||document.hidden||S.screenLoading||probeUi.view!=='screen'||!probeScreenSupported(p))return;
+    if(Date.now()>S.screenUntil)return drawProbeScreen();
+    S.screenLoading=true;
     try{probeUi.screen={id:p.id,...await api(`/probes/${p.id}/screen`)};probeUi.screenError='';}
     catch(error){probeUi.screenError=error.message;}
-    finally{screenLoading=false;}
+    finally{S.screenLoading=false;}
     drawProbeScreen();
 }
 function drawProbeScreen(){
@@ -424,7 +424,7 @@ function savedCameraConnection(device){
 }
 
 async function chooseLiveStream(device){
-    liveView?.abort();
+    S.liveView?.abort();
     modal('Wybierz strumień · '+device.name,
         '<p id="camera-parameters-status" role="status">Sonda odczytuje dane ONVIF…</p>'
         + '<div id="camera-parameters-content"></div>'
@@ -450,15 +450,14 @@ async function chooseLiveStream(device){
 
 // Podgląd na żywo: jedno okno ma jeden wyłącznik (liveView), wspólny dla wszystkich kamer w siatce.
 const liveGridSize=4, liveMinutes=5;
-let liveView=null;
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function openLiveWindow(title,tiles,extra=''){
-    liveView?.abort();
+    S.liveView?.abort();
     const view=new AbortController();
     // Sonda ma limit podglądów, więc nowe ruszają dopiero po zwolnieniu poprzednich.
-    view.freed=Promise.allSettled(liveView?.players||[]);
+    view.freed=Promise.allSettled(S.liveView?.players||[]);
     view.players=[];
-    liveView=view;
+    S.liveView=view;
     modal(title,`<div class="live-grid${tiles.length>1?' many':''}">${tiles.map(device=>`<figure class="live-tile">
             <canvas hidden role="img" aria-label="${esc('Obraz na żywo: '+device.name)}"></canvas>
             <p role="status">Sonda łączy się z kamerą…</p><figcaption>${esc(device.name)}</figcaption></figure>`).join('')}</div>
@@ -574,9 +573,7 @@ const overviewLevels=[
     {id:'fault',label:'Awarie',one:'Awaria',color:'red'},{id:'warning',label:'Uwaga',one:'Uwaga',color:'yellow'},
     {id:'setup',label:'Do dokończenia',one:'Do dokończenia',color:'blue'},{id:'ok',label:'Działa',one:'Działa',color:'green'},
 ];
-const overviewPage=50;
-let overviewFilter='',overviewSearch='',overviewLimit=overviewPage;
-const nowPage=8;let nowAll=false;const nowOpen=new Set();
+const nowPage=8;const nowOpen=new Set();
 const cameraFaults={offline:'brak łączności',auth_error:'błędne hasło',stream_error:'brak obrazu'};
 function plural(n,one,few,many){
     const tens=n%100,unit=n%10;
@@ -636,15 +633,6 @@ function overviewRow(item){
         <span class="overview-reason">${esc(item.reason)}</span>
         <span class="overview-cameras">${item.total?`${item.working} / ${item.total} kamer`:'Brak kamer'}</span></button>`;
 }
-function overviewList(health){
-    const query=overviewSearch.trim().toLowerCase();
-    const matching=health.filter(x=>(!overviewFilter||x.level===overviewFilter)
-        &&(!query||[x.location.name,orgName(x.location.organization_id),x.location.address||''].join(' ').toLowerCase().includes(query)));
-    if(!matching.length)return '<p class="note">Żadna lokalizacja nie pasuje do wyszukiwania lub filtra.</p>';
-    const left=matching.length-overviewLimit;
-    return `<div class="overview-list">${matching.slice(0,overviewLimit).map(overviewRow).join('')}</div>`
-        +(left>0?`<div class="actions">${button('Pokaż więcej ('+left+')','overview-more')}</div>`:'');
-}
 function dashboard(){
     if(!state.organizations.length)return `<section class="welcome"><p class="eyebrow">ZACZNIJ TUTAJ</p><h2>Twoja pierwsza instalacja</h2><p>Dodaj klienta i lokalizację. Następnie połącz sondę i wpisz dane kamer. Pierwsze wyniki pojawią się automatycznie po uruchomieniu testów.</p>${button('Dodaj pierwszego klienta','new-organization','','primary')}<div class="steps"><div class="step"><b><span class="step-number">01</span>Klient</b>Dane firmy</div><div class="step"><b><span class="step-number">02</span>Lokalizacja</b>Obiekt i harmonogram</div><div class="step"><b><span class="step-number">03</span>Sonda</b>Połączenie z centralą</div><div class="step"><b><span class="step-number">04</span>Kamery</b>Adresy i profile połączenia</div></div></section>`;
     if(!state.locations.length)return empty('Tu pojawią się Twoje obiekty','Każda lokalizacja ma własną sondę i harmonogram testów.','Dodaj lokalizację','new-location');
@@ -658,7 +646,7 @@ function dashboard(){
         :count('ok')?'Wszystko działa':'Dokończ konfigurację';
     const color=faults?'red':warnings?'yellow':count('ok')?'calm':'blue';
     const problems=health.filter(x=>x.level==='fault'||x.level==='warning');
-    const shown=nowAll?problems:problems.slice(0,nowPage);
+    const shown=S.nowAll?problems:problems.slice(0,nowPage);
     const quiet=level=>{const items=health.filter(x=>x.level===level);if(!items.length)return '';const open=nowOpen.has(level);
         return `<button type="button" class="now-fold" data-action="now-fold" data-id="${level}" aria-expanded="${open}">${stateMark(level)} <span>${esc(plural(items.length,'lokalizacja','lokalizacje','lokalizacji'))} · ${open?'zwiń':'pokaż'}</span></button>`
             +(open?`<div class="overview-list">${items.map(overviewRow).join('')}</div>`:'');};
@@ -1080,7 +1068,7 @@ function editRecorder(id){
         return edit('locations');
     }
     formDialog('Edytuj rejestrator',
-        selectField('Lokalizacja','location_id',state.locations,item.location_id || locationFilter)
+        selectField('Lokalizacja','location_id',state.locations,item.location_id || S.locationFilter)
         + field('Nazwa rejestratora','name',item.name,'text','',true)
         + `<div class="field-grid">${field('Adres IP','ip_address',item.ip_address,'text','',true)}
         ${field('Port ONVIF','onvif_port',item.onvif_port || 80,'number','',true)}</div>`
@@ -1207,10 +1195,9 @@ async function showRecorderInspection(recorder){
         if(current()) content.textContent = error.message;
     }
 }
-let probeSearch='';
 const probeText=p=>[p.hostname,p.ip_address,...p.mac_addresses,p.fingerprint.slice(0,8)].join(' ').toLowerCase();
 const plainMac=x=>x.toLowerCase().replace(/[^0-9a-z]/g,'');
-const probeMatches=p=>{const q=probeSearch.trim().toLowerCase();return !q||probeText(p).includes(q)||(plainMac(q)&&plainMac(p.mac_addresses.join(' ')).includes(plainMac(q)));};
+const probeMatches=p=>{const q=S.probeSearch.trim().toLowerCase();return !q||probeText(p).includes(q)||(plainMac(q)&&plainMac(p.mac_addresses.join(' ')).includes(plainMac(q)));};
 const foundWarning=p=>p.duplicate_mac?'<p class="red">Dwa urządzenia podają ten sam adres MAC. Jedno może się podszywać.</p>'
     :p.known_as?`<p class="red">Ten adres MAC ma już dodana sonda „${esc(p.known_as)}”. To urządzenie może się podszywać.</p>`:'';
 function foundProbe(p){
@@ -1228,14 +1215,14 @@ function probeV2Enrollment(){
         ${button('Zatwierdź sondę','approve-probe-v2',p.id)}${button('Odrzuć','reject-probe-v2',p.id,'quiet')}</div></article>`);
     return `<section class="incident-detail"><h2>Sondy znalezione w sieci</h2>
         <p class="muted">Włączona i jeszcze niedodana sonda pojawia się tu sama, zwykle w ciągu kilkunastu sekund.</p>
-        <div class="toolbar"><label>Szukaj po adresie MAC, nazwie lub IP<input id="probe-search" data-keep-focus type="search" value="${esc(probeSearch)}" autocomplete="off"></label>${button('Szukaj ponownie','find-probes')}</div>
+        <div class="toolbar"><label>Szukaj po adresie MAC, nazwie lub IP<input id="probe-search" data-keep-focus type="search" value="${esc(S.probeSearch)}" autocomplete="off"></label>${button('Szukaj ponownie','find-probes')}</div>
         <p id="probe-search-empty" class="note" ${found.some(probeMatches)?'hidden':''}>${found.length?'Żadna znaleziona sonda nie pasuje do wyszukiwania.':'Nie znaleziono nowych sond. Sprawdź, czy urządzenie jest włączone i podłączone do tej samej sieci.'}</p>
         ${info.incomplete?'<p class="note warn">Zgłasza się zbyt wiele urządzeń i lista jest niepełna. Nie dodawaj sond, dopóki nie wyjaśnisz przyczyny.</p>':''}
         <details><summary>Inne sposoby dodania</summary><div class="actions">
         ${button('Utwórz zaproszenie','invite-probe-v2','','quiet')}</div></details></section>${found.map(foundProbe).join('')}${cards.join('')}`;
 }
 function filterFoundProbes(value){
-    probeSearch=value;
+    S.probeSearch=value;
     const found=state.probeEnrollment?.discovered||[];
     for(const card of document.querySelectorAll('[data-found]'))card.hidden=!probeMatches(found.find(p=>p.fingerprint===card.dataset.found));
     const none=$('#probe-search-empty');
@@ -1260,7 +1247,7 @@ if(kind==='devices'){
         return settings;
     }
     formDialog(id?'Edytuj kamerę':'Dodaj urządzenie',
-        selectField('Lokalizacja','location_id',state.locations,item.location_id||locationFilter)
+        selectField('Lokalizacja','location_id',state.locations,item.location_id||S.locationFilter)
         + field('Adres IP','ip_address',item.ip_address,'text','IPv4 lub IPv6',true)
         + '<div><div class="actions"><button type="button" class="primary" id="discover-camera">Wykryj połączenie</button>'
         + '<button type="button" class="quiet" id="manual-camera-setup">Wpisz ustawienia ręcznie</button></div>'
@@ -1663,10 +1650,8 @@ if(name==='close')return $('#modal').close();
 if(name==='copy-secret'){try{await navigator.clipboard.writeText($('.token').textContent);toast('Skopiowano');}catch{toast('Zaznacz tekst i skopiuj go ręcznie.');}return;}
 const mapping={organization:'organizations',location:'locations',device:'devices',probe:'probes'};
 if(name.startsWith('new-')||name.startsWith('edit-'))return edit(mapping[name.split('-')[1]],id||undefined);
-if(name==='overview-filter'){overviewLimit=overviewPage;return navigate(overviewFilter===id?'dashboard':'dashboard/'+id);}
-if(name==='overview-more'){overviewLimit+=overviewPage;return render();}
 if(name==='overview-incidents')return navigate('incidents');
-if(name==='now-all'){nowAll=true;return render();}
+if(name==='now-all'){S.nowAll=true;return render();}
 if(name==='now-fold'){nowOpen.has(id)?nowOpen.delete(id):nowOpen.add(id);return render();}
 if(name==='now-ack'){
     const waiting=(state.openIncidents||[]).filter(i=>!i.acknowledged_at&&(i.location_ids||[i.location_id]).includes(id));
@@ -1674,12 +1659,12 @@ if(name==='now-ack'){
     const done=results.filter(r=>r.status==='fulfilled').length;
     return sdk.saved(done===waiting.length?(done>1?`Przyjęto ${done} awarie`:'Przyjęto awarię'):`Przyjęto ${done} z ${waiting.length}. Spróbuj ponownie.`);
 }
-if(name==='location-open'){locationFilter=id;return navigate('location/'+id);}
-if(name==='place-open'){const [loc,tab]=id.split('/');locationFilter=loc;return navigate(`location/${loc}/${tab||'kamery'}`);}
+if(name==='location-open'){S.locationFilter=id;return navigate('location/'+id);}
+if(name==='place-open'){const [loc,tab]=id.split('/');S.locationFilter=loc;return navigate(`location/${loc}/${tab||'kamery'}`);}
 if(name==='place-tab'){place.focus=id;return navigate(`location/${place.id}/${id}`);}
 if(name==='place-back')return navigate('locations');
 if(name==='place-report')return navigate('reports');
-if(name==='place-probe-screen'){probeUi.open=id;probeUi.view='screen';screenUntil=Date.now()+screenLimit;return navigate('probes');}
+if(name==='place-probe-screen'){probeUi.open=id;probeUi.view='screen';S.screenUntil=Date.now()+screenLimit;return navigate('probes');}
 if(name.startsWith('archive-')){const kind=mapping[name.split('-')[1]],item=byId(kind,id);return confirmAction('Archiwizuj: '+item.name,'Obiekt przestanie być monitorowany i zniknie z aktywnych list. Historia pozostanie w bazie.',()=>api(`/${kind}/${id}/archive`,'POST'),item.name);}
 if(name==='unfreeze')return confirmAction('Wznów testy kamery','Upewnij się, że dane logowania są poprawne. Ponowne dwa odrzucenia autoryzacji znów zawieszą testy.',()=>api(`/devices/${id}/unfreeze`,'POST'));
 if(name==='location-maintenance-plan')return formDialog('Zaplanuj serwis · '+locationName(id),field('Początek','starts_at','','datetime-local','Czas według strefy tej przeglądarki.',true)+field('Koniec','ends_at','','datetime-local','',true)+field('Powód','reason','','text','',true)+'<p class="note">Okno obejmuje wszystkie kamery w lokalizacji. Zaplanowane pomiary pokrywające się z serwisem są wyłączane z SLA.</p>',async b=>{b.starts_at=new Date(b.starts_at).toISOString();b.ends_at=new Date(b.ends_at).toISOString();await api(`/locations/${id}/maintenance`,'POST',b);await saved('Zaplanowano serwis lokalizacji');});
@@ -1688,12 +1673,12 @@ if(name==='probe-open'){
     probeUi.open=openProbe()?.id===id?null:id;
     probeUi.diagnostics=null;
     await render();
-    screenUntil=Date.now()+screenLimit;
+    S.screenUntil=Date.now()+screenLimit;
     await loadProbeDetails();
     return onProbesPage()?render():undefined;
 }
-if(name==='probe-screen-resume'){screenUntil=Date.now()+screenLimit;return pollProbeScreen();}
-if(name==='probe-view'){probeUi.view=id;screenUntil=Date.now()+screenLimit;await render();return pollProbeScreen();}
+if(name==='probe-screen-resume'){S.screenUntil=Date.now()+screenLimit;return pollProbeScreen();}
+if(name==='probe-view'){probeUi.view=id;S.screenUntil=Date.now()+screenLimit;await render();return pollProbeScreen();}
 if(name==='add-probe'){
     if(!state.probeEnrollment?.enabled)return toast('Rejestracja sond jest wyłączona w ustawieniach centrali.');
     probeUi.adding=!probeUi.adding;
@@ -1752,10 +1737,10 @@ if(name==='activate-probe')return confirmAction('Uruchom monitoring w tej lokali
 }
 async function render(){
  let html='';
- if(page==='dashboard') html=dashboard();
- if(page==='organizations') html=state.organizations.length?'<div class="card-list">'+state.organizations.map(o=>`<article class="row-card"><div><h3>${esc(o.name)}</h3><p>${esc(o.contact_email||'')} · ${esc(o.contact_phone||'')}</p><p>Cel SLA: ${pct(o.sla_uptime_target)}</p></div><div class="actions">${button('Edytuj','edit-organization',o.id)}${button('Archiwizuj','archive-organization',o.id,'quiet')}</div></article>`).join('')+'</div>':empty('Dodaj pierwszego klienta','Zacznij od firmy, którą obsługujesz.','Dodaj klienta','new-organization');
- if(page==='locations') html=state.locations.length?`<div class="overview-list place-list">${overviewHealth().map(overviewRow).join('')}</div>`:empty('Dodaj lokalizację','Każdy obiekt ma własną sondę.','Dodaj lokalizację','new-location');
- if(page==='devices') {
+ if(S.page==='dashboard') html=dashboard();
+ if(S.page==='organizations') html=state.organizations.length?'<div class="card-list">'+state.organizations.map(o=>`<article class="row-card"><div><h3>${esc(o.name)}</h3><p>${esc(o.contact_email||'')} · ${esc(o.contact_phone||'')}</p><p>Cel SLA: ${pct(o.sla_uptime_target)}</p></div><div class="actions">${button('Edytuj','edit-organization',o.id)}${button('Archiwizuj','archive-organization',o.id,'quiet')}</div></article>`).join('')+'</div>':empty('Dodaj pierwszego klienta','Zacznij od firmy, którą obsługujesz.','Dodaj klienta','new-organization');
+ if(S.page==='locations') html=state.locations.length?`<div class="overview-list place-list">${overviewHealth().map(overviewRow).join('')}</div>`:empty('Dodaj lokalizację','Każdy obiekt ma własną sondę.','Dodaj lokalizację','new-location');
+ if(S.page==='devices') {
     const where=id=>state.locations.find(l=>l.id===id)?.name||'—';
     const rows=[...state.devices.map(d=>{const [level,word]=cameraWord(d);return {d,kind:'Kamera',tab:'kamery',level,word};}),
         ...state.recorders.map(r=>{const [,word,level]=recorderWord(r);return {d:r,kind:'Rejestrator',tab:'rejestrator',level,word};})]
@@ -1765,12 +1750,11 @@ async function render(){
         <td>${stateMark(x.level,x.word)}</td></tr>`).join('')}</tbody></table></div>`
         :empty('Brak urządzeń','Dodaj kamerę lub rejestrator do lokalizacji.','Dodaj urządzenie','new-device');
  }
- if(page==='probes') html=probesPage();
- if(page==='location') html=locationPage();
- if(page==='events') html=state.events.length?table(['Czas','Operator','Działanie','Obiekt'],state.events.map(x=>[esc(fmt(x.occurred_at)),esc(x.actor),esc(eventLabels[x.action]||x.action),esc(x.target_id?.slice(0,8)||'—')])):empty('Dziennik jest pusty','Tu pojawią się działania operatorów i sond.');
+ if(S.page==='probes') html=probesPage();
+ if(S.page==='location') html=locationPage();
+ if(S.page==='events') html=state.events.length?table(['Czas','Operator','Działanie','Obiekt'],state.events.map(x=>[esc(fmt(x.occurred_at)),esc(x.actor),esc(eventLabels[x.action]||x.action),esc(x.target_id?.slice(0,8)||'—')])):empty('Dziennik jest pusty','Tu pojawią się działania operatorów i sond.');
  $('#page-body').innerHTML=html;
- if(page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
- $('#overview-search')?.addEventListener('input',e=>{overviewSearch=e.target.value;overviewLimit=overviewPage;$('#overview-results').innerHTML=overviewList(overviewHealth());});
+ if(S.page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
  $('#probe-search')?.addEventListener('input',e=>filterFoundProbes(e.target.value));
  if($('#dashboard-widgets'))await sdk.renderWidgets($('#dashboard-widgets'));
 }
@@ -1781,9 +1765,8 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     ['organizations','locations','devices'].includes(id)?()=>edit(id):null,
  createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],
  async render(args=[]){
-    page=id;
-    if(id==='dashboard')overviewFilter=overviewLevels.some(level=>level.id===args[0])?args[0]:'';
-    if(id==='location'){if(place.id!==args[0])place.history=null;place.id=args[0]||'';place.tab=args[1]||'kamery';locationFilter=place.id;}
+    S.page=id;
+    if(id==='location'){if(place.id!==args[0])place.history=null;place.id=args[0]||'';place.tab=args[1]||'kamery';S.locationFilter=place.id;}
     // A Użytkownik gets only whether the probes work, not their addresses or controls.
     const keys=['dashboard','organizations','locations','devices',sdk.isAdmin()?'probes':'probes/brief','recorders'];
     if(id==='events')keys.push('events');
