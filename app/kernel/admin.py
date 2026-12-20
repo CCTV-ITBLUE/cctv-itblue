@@ -11,12 +11,13 @@ from pydantic import Field, SecretStr
 from sqlalchemy import func, select
 
 from agent.hints import STAGES, camera_hint
-from app.kernel import agent_packages
+from app.kernel import agent_packages, live_load
 from app.kernel.database import get_db
 from app.kernel.events import publish
 from app.kernel.login_watch import login_failed
 from app.kernel.models import (
     AuditEvent,
+    CentralLoad,
     CommandStatus,
     CommandType,
     Device,
@@ -1066,6 +1067,37 @@ def probe_screen(
         "received_at": picture and picture["received_at"],
         "lines": picture["lines"] if picture else [],
     }
+
+
+@router.get("/probes/{id}/load/live")
+def probe_live_load(
+    id: uuid.UUID, request: Request, user=Depends(require_operator), db=Depends(get_db)
+):
+    """Readings every 2 s while asked (probe 1.9.0). Asking keeps them coming a little longer."""
+    probe = get_item(db, Probe, id)
+    if probe.archived_at:
+        raise HTTPException(409, "Obiekt jest zarchiwizowany")
+    link = (probe.system_health or {}).get("link") or {}
+    supported = "load_live" in link.get("capabilities", [])
+    readings = request.app.state.probe_loads.look(probe.id) if supported else []
+    return {"supported": supported, "online": probe.status == "online", "readings": readings}
+
+
+@router.get("/system/load/live")
+def central_live_load(request: Request, user=Depends(require_operator)):
+    """The central's own server, a reading every 5 s for the last 20 minutes."""
+    return {"readings": request.app.state.central_load.live()}
+
+
+@router.get("/system/load")
+def central_load_history(hours: int = 24, user=Depends(require_operator), db=Depends(get_db)):
+    hours = max(1, min(hours, 24 * live_load.KEEP_DAYS))
+    rows = db.scalars(
+        select(CentralLoad)
+        .where(CentralLoad.started_at >= utc_now() - timedelta(hours=hours))
+        .order_by(CentralLoad.started_at)
+    )
+    return {"series": live_load.central_series(rows)}
 
 
 @router.get("/events")

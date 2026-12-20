@@ -238,6 +238,20 @@ class NetwatchReport(ApiModel):
     actions: list[NetwatchAction] = Field(default_factory=list, max_length=10)
 
 
+LoadPart = Literal[
+    "tests",
+    "watch",
+    "live",
+    "thumbs",
+    "on_demand",
+    "recorders",
+    "central",
+    "screen",
+    "program",
+    "system",
+]
+
+
 class LoadSample(ApiModel):
     """What the probe used over a few minutes and how many cameras it watched then."""
 
@@ -256,7 +270,43 @@ class LoadSample(ApiModel):
     frame_ms: float | None = Field(default=None, ge=0, le=600_000)
     lan_rx_kbps: float | None = Field(default=None, ge=0, le=100_000_000)
     stream_drops: int = Field(ge=0, le=2**31 - 1)
+    # probe 1.9.0, read from central 1.19.0 on (an older central refuses them)
+    parts: dict[LoadPart, float] | None = Field(default=None, max_length=12)
+    ram_parts_mb: dict[LoadPart, int] | None = Field(default=None, max_length=12)
+    lan_tx_kbps: float | None = Field(default=None, ge=0, le=100_000_000)
+    live_streams: int | None = Field(default=None, ge=0, le=1000)
     _utc = field_validator("started_at")(require_aware_utc)
+
+    @field_validator("parts")
+    @classmethod
+    def share(cls, value):
+        if value and any(not 0 <= x <= 100 for x in value.values()):
+            raise ValueError("Udział spoza 0-100%")
+        return value
+
+    @field_validator("ram_parts_mb")
+    @classmethod
+    def megabytes(cls, value):
+        if value and any(not 0 <= x <= 2**31 - 1 for x in value.values()):
+            raise ValueError("Nieprawidłowa pamięć")
+        return value
+
+
+class LiveLoad(ApiModel):
+    """One reading every 2 s while somebody watches the probe's load (probe 1.9.0)."""
+
+    at: datetime
+    cpu: float = Field(ge=0, le=100)
+    parts: dict[LoadPart, float] = Field(max_length=12)
+    ram_pct: float = Field(ge=0, le=100)
+    ram_used_mb: int = Field(ge=0, le=2**31 - 1)
+    ram_total_mb: int = Field(ge=1, le=2**31 - 1)
+    ram_parts_mb: dict[LoadPart, int] = Field(default_factory=dict, max_length=12)
+    temp_c: float | None = Field(default=None, ge=-60, le=150)
+    rx_kbps: float = Field(ge=0, le=100_000_000)
+    tx_kbps: float = Field(ge=0, le=100_000_000)
+    live_streams: int = Field(ge=0, le=1000)
+    _utc = field_validator("at")(require_aware_utc)
 
 
 class HeartbeatRequest(ApiModel):

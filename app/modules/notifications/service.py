@@ -23,7 +23,7 @@ from app.modules.notifications.models import (
     NotificationEvent,
     NotificationTarget,
 )
-from app.modules.notifications.preferences import TAMPER, personal
+from app.modules.notifications.preferences import SYSTEM_KINDS, TAMPER, personal
 from app.modules.notifications.transports import CHANNELS, DeliveryError
 from app.modules.notifications.watch import (
     SWITCHED_OFF,
@@ -47,6 +47,7 @@ def queue_event(db, event, context):
         "notification.replay.v1": "opened",
         "system.backup.v1": "backup_ok" if event.payload.get("ok") else "backup_failed",
         "system.logins.v1": "logins",
+        "system.load.v1": "load_ok" if event.payload.get("ok") else "load_high",
         "notification.daily.v1": "daily",
         "notification.channel_down.v1": "channel_down",
     }[event.topic]
@@ -119,7 +120,7 @@ def fanout(context):
             .with_for_update(skip_locked=True)
         ):
             allocated = False
-            system = event.kind in {"backup_ok", "backup_failed", "logins"}
+            system = event.kind in SYSTEM_KINDS
             dedup = (
                 event.kind + ":" + event.payload["incident_id"]
                 if event.kind in {"opened", "recovered"}
@@ -163,7 +164,7 @@ def fanout(context):
                 ):
                     continue  # A Użytkownik hears only about the locations given to them.
                 if (
-                    event.kind in {"recovered", "reminder", "backup_ok", "backup_failed", "logins"}
+                    event.kind in {"recovered", "reminder", *SYSTEM_KINDS}
                     and event.created_at < target.created_at
                 ):
                     # History, not news. Outages that still last are replayed once.
@@ -207,6 +208,39 @@ def fanout(context):
         db.commit()
 
 
+LOAD_WORDS = {
+    "cpu_busy": "procesor serwera zajęty ponad 85% od 10 minut",
+    "ram_full": "zajęte ponad 90% pamięci serwera",
+    "disk_low": "zostało mniej niż 10% miejsca na dysku serwera",
+    "slow": "centrala odpowiada wolno (ponad 2 s) od 10 minut",
+}
+
+
+def describe_load(p, settings):
+    """The central's own server (system.load.v1), for the administrators only."""
+    numbers = []
+    if p.get("cpu") is not None:
+        numbers.append(f"procesor {p['cpu']:.0f}%")
+    if p.get("ram_pct") is not None:
+        numbers.append(f"pamięć {p['ram_pct']:.0f}%")
+    if p.get("disk_free_mb") is not None:
+        numbers.append(f"wolne na dysku {p['disk_free_mb'] / 1024:.1f} GB")
+    now = ("Teraz: " + ", ".join(numbers) + ".") if numbers else ""
+    if p.get("ok"):
+        title, short = "Centrala znów działa normalnie", ("Obciążenie wróciło do normy. " + now)
+    else:
+        words = [LOAD_WORDS.get(x, x) for x in p.get("problems", [])]
+        title = "CENTRALA PRZECIĄŻONA"
+        short = ("; ".join(words) + ". " if words else "") + now
+    short = short.strip()
+    return {
+        "title": "IT-BLUE CCTV — " + title,
+        "body": f"{short}\nObciążenie na żywo: {settings.public_base_url}/#/load",
+        "short": short,
+        "path": "/#/load",
+    }
+
+
 def render(event, settings, kind=None):
     message = describe(event, settings, kind)
     if settings.trial:
@@ -235,6 +269,8 @@ def describe(event, settings, kind=None):
             "short": p["short"],
             "path": "/#/incidents",
         }
+    if kind in {"load_high", "load_ok"}:
+        return describe_load(p, settings)
     if kind in {"backup_ok", "backup_failed"}:
         at = p.get("last_success_at")
         moment = datetime.fromisoformat(at).astimezone(ZoneInfo("Europe/Warsaw")) if at else None
@@ -403,10 +439,7 @@ def judge(context, db, item, target, event, now):
     allowed = owner_scope(db, owner)
     if allowed is not None and event.kind not in {"test", "recovered", "daily"}:
         # Locations taken away from a Użytkownik after the message was queued.
-        if (
-            event.kind in {"backup_ok", "backup_failed", "logins"}
-            or event.payload.get("location_id") not in allowed
-        ):
+        if event.kind in SYSTEM_KINDS or event.payload.get("location_id") not in allowed:
             return "cancel", None
     incident = (
         db.get(Incident, uuid.UUID(event.payload["incident_id"]))

@@ -27,6 +27,16 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.19.0",
+        changes=(
+            "Nowa strona „Obciążenie” (Ustawienia → Centrala): na żywo serwer centrali i każda "
+            "sonda, z podziałem na to, co zajmuje procesor (testy, pilnowanie obrazu, podgląd, "
+            "miniatury, baza danych, panel i inne). Historia z próbką co minutę z 7 dni.",
+            "Alarmy z obciążenia: procesor ponad 85% przez 10 minut, brak pamięci lub miejsca, "
+            "sonda ponad 75 °C przez 10 minut, zrywające się strumienie. Wymaga sondy 1.9.0.",
+        ),
+    ),
+    Release(
         version="1.18.0",
         changes=(
             "Zdjęcia z kamer w kaflach lokalizacji i na kartach alarmów na ekranie Teraz, "

@@ -35,6 +35,7 @@ class ProbeWaits:
         self.epoch = secrets.token_hex(8)
         self.rings: dict[uuid.UUID, list[int]] = {}
         self.screens: set[uuid.UUID] = set()  # asked to show its screen; told once
+        self.loads: set[uuid.UUID] = set()  # asked for its load every 2 s (1.19.0); told once
         self.waiting: dict[uuid.UUID, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 
     def cursor(self, probe_id):
@@ -55,6 +56,12 @@ class ProbeWaits:
             waiter = self.waiting.get(probe_id)
         self.release(waiter)
 
+    def ask_load(self, probe_id):
+        with self.lock:
+            self.loads.add(probe_id)
+            waiter = self.waiting.get(probe_id)
+        self.release(waiter)
+
     @staticmethod
     def release(waiter):
         if waiter:
@@ -68,8 +75,13 @@ class ProbeWaits:
         """What rang since the cursor; an unknown cursor (restart) means: check everything."""
         with self.lock:
             rings = self.rings.get(probe_id, (0, 0))
-            answer = {"cursor": self.cursor(probe_id), "screen": probe_id in self.screens}
+            answer = {
+                "cursor": self.cursor(probe_id),
+                "screen": probe_id in self.screens,
+                "load": probe_id in self.loads,
+            }
             self.screens.discard(probe_id)
+            self.loads.discard(probe_id)
         epoch, _, counters = (seen or "").partition(":")
         if epoch != self.epoch:
             return answer | {"preview": True, "control": True}
@@ -88,7 +100,7 @@ class ProbeWaits:
         try:
             # Registered first, then compared, so a ring in between cannot be missed.
             result = self.answer(probe_id, seen)
-            if not any(result[key] for key in ("preview", "control", "screen")):
+            if not any(result[key] for key in ("preview", "control", "screen", "load")):
                 try:
                     await asyncio.wait_for(entry[1].wait(), HOLD_S if hold is None else hold)
                 except TimeoutError:

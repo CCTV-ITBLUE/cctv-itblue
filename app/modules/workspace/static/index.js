@@ -4,6 +4,7 @@ import {install as live} from './live.js';
 import {install as now} from './now.js';
 import {install as location} from './location.js';
 import {install as thumbs} from './thumbs.js';
+import {install as load} from './load.js';
 import {install as devices} from './devices.js';
 import {install as forms} from './forms.js';
 import {install as actions} from './actions.js';
@@ -17,6 +18,7 @@ live(W,sdk);
 now(W,sdk);
 location(W,sdk);
 thumbs(W,sdk);
+load(W,sdk);
 devices(W,sdk);
 forms(W,sdk);
 actions(W,sdk);
@@ -56,6 +58,7 @@ async function render(){
  }
  if(S.page==='probes') html=probesPage();
  if(S.page==='location') html=locationPage();
+ if(S.page==='load') html=W.loadPage();
  if(S.page==='events') html=state.events.length?table(['Czas','Operator','Działanie','Obiekt'],state.events.map(x=>[esc(fmt(x.occurred_at)),esc(x.actor),esc(eventLabels[x.action]||x.action),esc(x.target_id?.slice(0,8)||'—')])):empty('Dziennik jest pusty','Tu pojawią się działania operatorów i sond.');
  $('#page-body').innerHTML=html;
  if(S.page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
@@ -63,8 +66,8 @@ async function render(){
  W.thumbsAfterRender();
  if($('#dashboard-widgets'))await Promise.all([sdk.renderWidgets($('#dashboard-top'),true),sdk.renderWidgets($('#dashboard-widgets'))]);
 }
-for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,location:21,organizations:10,locations:20,devices:30,probes:40,events:90}[id],
- description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Firmy, które obsługujesz, i ich cel SLA.',events:'Kto, co i kiedy zmienił w systemie.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Wszystkie kamery i rejestratory. Nazwa otwiera lokalizację.',probes:'Dodawanie sond, przypisanie do miejsc i aktualizacje programu.'}[id]||'',
+for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System',load:'System'}[id]||'Instalacje',order:{dashboard:0,location:21,organizations:10,locations:20,devices:30,probes:40,load:80,events:90}[id],
+ description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Firmy, które obsługujesz, i ich cel SLA.',events:'Kto, co i kiedy zmienił w systemie.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Wszystkie kamery i rejestratory. Nazwa otwiera lokalizację.',probes:'Dodawanie sond, przypisanie do miejsc i aktualizacje programu.',load:'Na żywo: co zajmuje serwer centrali i każdą sondę.'}[id]||'',
  create:id==='probes'?()=>action('add-probe'):
     ['organizations','locations','devices'].includes(id)?()=>edit(id):null,
  createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],
@@ -92,6 +95,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     sdk.navCount?.('dashboard',state.locations.length?overviewHealth().filter(x=>x.level==='fault').length:0);
     if(id==='probes')await loadProbeDetails();
     await render();
+    if(id==='load')W.loadTick();
  }, action});
 setInterval(tickCountdowns,1000);
 setInterval(pollProbeScreen,3000);

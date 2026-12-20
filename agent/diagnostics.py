@@ -219,8 +219,10 @@ def frame(task, *, snapshot=False, why=None):
     `why` gets a short code of a failure; FFmpeg's own messages never leave the child."""
     why = [] if why is None else why
     try:
+        # The word after --for only tells agent.cost what kind of work this is.
+        purpose = "thumbs" if task.get("thumb") else "on_demand" if snapshot else "tests"
         process = subprocess.run(
-            [sys.executable, "-m", "agent.frame"],
+            [sys.executable, "-m", "agent.frame", f"--for={purpose}"],
             input=json.dumps({**task, "snapshot": True} if snapshot else task).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

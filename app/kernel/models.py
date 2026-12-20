@@ -373,6 +373,34 @@ class ProbeOutage(Base):
     )
 
 
+class CentralLoad(Base):
+    """What the central's server used in one minute, by service (0020). Kept a week."""
+
+    __tablename__ = "central_load"
+
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), primary_key=True)
+    period_s: Mapped[int] = mapped_column(Integer)
+    cpu_avg: Mapped[float] = mapped_column(Float)
+    cpu_max: Mapped[float] = mapped_column(Float)
+    cores: Mapped[int] = mapped_column(SmallInteger)
+    ram_used_mb: Mapped[int] = mapped_column(Integer)
+    ram_total_mb: Mapped[int] = mapped_column(Integer)
+    disk_free_mb: Mapped[int | None] = mapped_column(Integer)
+    disk_total_mb: Mapped[int | None] = mapped_column(Integer)
+    services: Mapped[dict | None] = mapped_column(JSON_TYPE)  # name -> {"cpu": %, "ram_mb"}
+    requests: Mapped[int] = mapped_column(Integer)  # to the panel's and probes' API
+    slow_ms: Mapped[float | None] = mapped_column(Float)  # 95 of 100 answered faster
+    errors: Mapped[int] = mapped_column(Integer)  # answers 500 and above
+
+    __table_args__ = (
+        CheckConstraint("period_s >= 10 AND period_s <= 3600", name="ck_central_load_period"),
+        CheckConstraint(
+            "cpu_avg >= 0 AND cpu_avg <= 100 AND cpu_max >= 0 AND cpu_max <= 100",
+            name="ck_central_load_cpu",
+        ),
+    )
+
+
 class ProbeLoad(Base):
     """What one probe used over a few minutes, with how many cameras it watched (0019).
 
@@ -398,6 +426,12 @@ class ProbeLoad(Base):
     frame_ms: Mapped[float | None] = mapped_column(Float)  # average work per frame
     lan_rx_kbps: Mapped[float | None] = mapped_column(Float)  # all cameras into the probe
     stream_drops: Mapped[int] = mapped_column(Integer)
+    # 0020 (probe 1.9.0): average % of the whole probe by kind of work, memory by kind,
+    # traffic out of the probe and live views at once. Empty in older rows.
+    parts: Mapped[dict | None] = mapped_column(JSON_TYPE)
+    ram_parts_mb: Mapped[dict | None] = mapped_column(JSON_TYPE)
+    lan_tx_kbps: Mapped[float | None] = mapped_column(Float)
+    live_streams: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         CheckConstraint("period_s >= 30 AND period_s <= 3600", name="ck_probe_load_period"),

@@ -75,7 +75,8 @@ const nowOpen=new Set();
 const cameraFaults={offline:'brak łączności',auth_error:'błędne hasło',stream_error:'brak obrazu'};
 const probeIssueText={clock_skew:'zegar jest rozregulowany, testy wstrzymane',disk_low:'kończy się miejsce na dysku',
     queue_backlog:'zalega dużo niewysłanych wyników',queue_quarantine:'część wyników odrzucona',queue_full:'kolejka wyników jest pełna',
-    cycle_overdue:'testy nie nadążają za odstępem',cpu_hot:'przegrzewa się'};
+    cycle_overdue:'testy nie nadążają za odstępem',cpu_hot:'przegrzewa się',
+    cpu_busy:'procesor zajęty ponad 85% od 10 minut',ram_full:'zajęte ponad 90% pamięci',cpu_warm:'temperatura ponad 75 °C od 10 minut',streams_dropping:'często zrywają się strumienie z kamer'};
 const place={id:'',tab:'kamery',history:null,focus:''};
 const diskStates = {0:'Brak dysku',1:'Niesformatowany',2:'Formatowanie',3:'Sprawny',
     4:'Uśpiony',5:'Błąd dysku',6:'W trakcie przełączenia',7:'Odłączony'};
@@ -83,6 +84,6 @@ const answerLevels={ok:'green',warn:'yellow',bad:'red',unknown:'blue'};
 const channelStates={recording:['online','Nagrywa'],quiet:['auth_error','Brak świeżego nagrania'],stopped:['offline','Nie nagrywa'],
     unknown:['unknown','Brak danych'],unwatched:['unknown','Nie pilnujemy']};
 const playbackStates={ok:'udana',failed:'nieudana',unavailable:'niedostępna',no_recording:'brak nagrania do próby'};
-const titles={dashboard:'Teraz',location:'Lokalizacja',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',events:'Dziennik działań'};
+const titles={dashboard:'Teraz',location:'Lokalizacja',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',load:'Obciążenie',events:'Dziennik działań'};
 Object.assign(W,{S, advice, ago, agoText, answerLevels, byId, cameraFaults, cameraProfiles, channelStates, checkLevels, commandDetails, countdownText, diskStates, elapsedText, eventLabels, gigabyte, liveGbPerHour, liveGridSize, liveMinutes, locationName, netwatchPhases, netwatchSteps, nowOpen, nowPage, orgName, overviewLevels, place, playbackStates, previewMessage, previewMessages, probeAt, probeHeartbeatS, probeIssueText, probePlaces, probeUi, screenLimit, screenStyles, secondsAgo, state, titles});
 }

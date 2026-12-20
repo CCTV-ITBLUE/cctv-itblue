@@ -322,6 +322,8 @@ class CertificateProbe(Probe):
             self.heartbeat_ready.set()
         if answer.get("screen"):  # An older central does not know this.
             self.show_screen()
+        if answer.get("load"):  # central 1.19.0
+            self.show_load()
         return str(answer["cursor"])
 
     def link_report(self):
@@ -729,6 +731,7 @@ class CertificateProbe(Probe):
                 for row in self.state.usage("day = (SELECT max(day) FROM usage)", 3)
             },
             "batches": list(self.batches),
+            "load": self.last_load,  # what uses the processor, by kind of work (1.9.0)
         }
 
     def heartbeat_body(self):

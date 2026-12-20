@@ -21,7 +21,7 @@ const SETTINGS=[
  ['Instalacje',{organizations:'Klienci i ich lokalizacje',devices:'Tabela wszystkich kamer i rejestratorów, z wyszukiwaniem',probes:'Dodawanie sond, przypisanie i aktualizacje programu'}],
  ['Ludzie i powiadomienia',{users:'Konta, role i dostęp do lokalizacji',notifications:'Telegram, e-mail, push i stan wysyłek'}],
  ['Monitoring',{incidents:'Wszystkie incydenty i ich historia'}],
- ['Centrala',{operations:'Czy centrala, alarmy i kanały działają',events:'Kto, co i kiedy zmienił'}]];
+ ['Centrala',{operations:'Czy centrala, alarmy i kanały działają',load:'Obciążenie na żywo: serwer centrali i każda sonda, historia 7 dni',events:'Kto, co i kiedy zmienił'}]];
 function settingsPage(){
  const known=new Set(SETTINGS.flatMap(([,items])=>Object.keys(items)));
  const other=[...pages.values()].filter(p=>parentOf(p.id)==='settings'&&p.id!=='settings'&&!known.has(p.id));

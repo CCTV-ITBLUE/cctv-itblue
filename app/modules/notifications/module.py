@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from app.kernel.contracts import Job, Module
+from app.kernel.live_load import TOPIC as LOAD
 from app.kernel.login_watch import TOPIC as LOGINS
 from app.modules.notifications.api import router
 from app.modules.notifications.backup_watch import TOPIC, watch_backup
@@ -30,6 +31,7 @@ module = Module(
                 "notification.replay.v1",
                 TOPIC,
                 LOGINS,
+                LOAD,
                 DAILY,
                 CHANNEL_DOWN,
             )

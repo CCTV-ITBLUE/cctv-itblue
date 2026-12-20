@@ -1,5 +1,6 @@
 """IT-BLUE CCTV application factory; schema changes only via Alembic."""
 
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -25,6 +26,7 @@ from app.kernel.assets import PanelAssets
 from app.kernel.config import LOOPBACK, AppEnvironment, get_settings
 from app.kernel.database import make_engine, make_sessions
 from app.kernel.health import operational_health
+from app.kernel.live_load import CentralMeter, ProbeLoads
 from app.kernel.probe_discovery import Discovery
 from app.kernel.probe_screen import ProbeScreens
 from app.kernel.probe_wait import ProbeWaits, watch_commits
@@ -48,6 +50,11 @@ def create_app(settings=None, engine=None):
     app.state.probe_waits = ProbeWaits()
     watch_commits(app.state.sessions, app.state.probe_waits)
     app.state.probe_screens = ProbeScreens(app.state.probe_waits)
+    app.state.probe_loads = ProbeLoads(app.state.probe_waits)
+    # The server's own readings: only the production API (one worker) measures and stores them.
+    app.state.central_load = CentralMeter(
+        app.state.sessions, start=settings.app_env == AppEnvironment.PRODUCTION
+    )
     app.state.login_attempts = {}
     app.state.probe_discovery = Discovery()
     app.state.dummy_hash = hash_password("dummy-password-never-used-for-login")
@@ -103,7 +110,14 @@ def create_app(settings=None, engine=None):
                     return JSONResponse({"detail": "Zbyt duże żądanie"}, status_code=413)
                 body.extend(chunk)
             request._body = bytes(body)
+        started = time.perf_counter()
         response = await call_next(request)
+        path = request.url.path
+        # Held requests (a probe waiting for work, a live picture) would hide the real speed.
+        if path.startswith("/api/") and not path.endswith(("/wait", "/frame")):
+            request.app.state.central_load.request(
+                time.perf_counter() - started, response.status_code
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         if request.url.path.startswith("/api/v2/probes/"):
             # Read by the agent, never by a browser; the rest would outweigh the answer itself.

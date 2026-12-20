@@ -33,14 +33,16 @@ def read_frames(pipe, frames, finished):
 def relay(task, send, stopping, watched=lambda: True):
     """Without a picture nothing else tells the probe that the viewer left, so ask `watched`."""
     with subprocess.Popen(
-        [sys.executable, "-m", "agent.frame"],
+        [sys.executable, "-m", "agent.frame", "--for=live"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as process:
         frames = queue.Queue(maxsize=1)
         finished = threading.Event()
-        reader = threading.Thread(target=read_frames, args=(process.stdout, frames, finished))
+        reader = threading.Thread(
+            target=read_frames, args=(process.stdout, frames, finished), name="live-read"
+        )
         reader.start()
         try:
             with process.stdin:

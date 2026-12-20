@@ -17,7 +17,7 @@ from app.modules.notifications.models import (
     NotificationTarget,
 )
 
-SYSTEM_KINDS = {"backup_ok", "backup_failed", "logins"}
+SYSTEM_KINDS = {"backup_ok", "backup_failed", "logins", "load_high", "load_ok"}
 ALARM_KINDS = {"opened", "reminder", "recovered", "summary"}
 REMINDER_CHOICES = (None, 0, 1800, 3600, 14400)
 DELAY_CHOICES = (0, 300, 900)

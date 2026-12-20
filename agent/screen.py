@@ -425,6 +425,7 @@ def checks(snap, host, now):
     if isinstance(host.get("netwatch"), dict):
         add("Strażnik sieci", *netwatch_state(host["netwatch"], now))
     device_check(add, host)
+    load_check(add, snap)
     if not running or snap.get("phase") != "working":
         return out
     central = snap.get("central") or {}
@@ -590,6 +591,30 @@ def device_check(add, host):
     if not value:
         level = "dim"
     add("Urządzenie", level, ", ".join(value) or "brak odczytu", hint)
+
+
+LOAD_NAMES = {
+    "tests": "testy",
+    "watch": "pilnowanie obrazu",
+    "live": "podgląd",
+    "thumbs": "miniatury",
+    "on_demand": "zdjęcia na żądanie",
+    "recorders": "rejestratory",
+    "central": "łączność",
+    "screen": "pomiary",
+    "program": "program",
+    "system": "reszta systemu",
+}
+
+
+def load_check(add, snap):
+    """What uses the processor now, the three biggest kinds of work (probe 1.9.0)."""
+    reading = snap.get("load") if isinstance(snap, dict) else None
+    if not isinstance(reading, dict) or not isinstance(reading.get("parts"), dict):
+        return
+    parts = sorted(reading["parts"].items(), key=lambda item: -item[1])[:3]
+    text = ", ".join(f"{LOAD_NAMES.get(k, k)} {v:.0f}%" for k, v in parts if v >= 0.5)
+    add("Obciążenie", "ok", text or "prawie zerowe")
 
 
 def check_rows(found):

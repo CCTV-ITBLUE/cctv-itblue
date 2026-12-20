@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.19.0 — etap 8: obciążenie na żywo (sonda 1.9.0, migracja 0020)
+
+- Strona „Obciążenie” (Ustawienia → Centrala, tylko administrator): serwer centrali odczyt co 5 s, każda sonda co 2 s, dopóki strona jest otwarta i widoczna. Procesor, pamięć, dysk/temperatura, ruch sieciowy, podglądy na żywo, zapytania i czas odpowiedzi centrali. Pasek „co zajmuje procesor teraz”: na sondzie testy kamer, pilnowanie obrazu, podgląd na żywo, miniatury, zdjęcia na żądanie, rejestratory, łączność z centralą, pomiary, reszta systemu; na centrali panel i API, baza danych, brama HTTPS, alarmy, powiadomienia, raporty, bot Telegram, reszta systemu. Historia godzina/doba/7 dni z próbką co minutę i podziałem średnim w okresie.
+- Sonda 1.9.0: `agent/cost.py` czyta czas procesora własnych wątków (po nazwie) i procesów potomnych (po słowie `--for=` w wierszu polecenia) co 5 s, co 2 s gdy ktoś patrzy (`POST /api/v2/probes/load/live`, dzwonek `load` w odpowiedzi na `/wait`). Próbka obciążenia co minutę (wcześniej co 5 min) z podziałem; do centrali starszej niż 1.19.0 idą tylko dotychczasowe pola. Na ekranie sondy wiersz „Obciążenie” z trzema największymi pracami.
+- Centrala: pomiar serwera w procesie API (`/proc`, cgroup każdej usługi systemd) i czas odpowiedzi API (bez długo trzymanych zapytań); `central_load` co minutę, 7 dni. `probe_load` trzymane 7 dni (wcześniej 90). Migracja 0020: nowe kolumny `probe_load` i tabela `central_load`.
+- Alarmy: przyczyny `cpu_busy`, `ram_full`, `cpu_warm`, `streams_dropping` w alarmie „Problem działania sondy” (z próbek ostatnich 10 minut); przeciążenie serwera centrali (procesor ponad 85% przez 10 min, pamięć ponad 90%, dysk poniżej 10% wolnego, odpowiedzi wolniejsze niż 2 s przez 10 min) jako powiadomienie systemowe tylko dla administratorów, jak przy kopiach bazy; „znów działa” po 5 spokojnych minutach.
+
 ## 1.18.0 — etap 7: miniatury z kamer (sonda 1.8.0)
 
 - Kafle kamer na ekranie lokalizacji i karty alarmów na ekranie Teraz pokazują małe zdjęcie z kamery (480×270) z godziną jego zrobienia. Panel pyta co 3 minuty, tylko gdy strona jest widoczna; „Odśwież obraz” prosi o nowe zdjęcie jednej kamery (nie częściej niż co 15 s).

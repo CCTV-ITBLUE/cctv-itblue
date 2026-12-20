@@ -176,6 +176,7 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
         "accepts_usage": True,
         "accepts_netwatch": True,
         "accepts_load": True,
+        "accepts_load_parts": True,  # 1.19.0: the split by kind of work (probe 1.9.0)
     }
 
 

@@ -21,6 +21,7 @@ from app.kernel.schemas import (
     ApiModel,
     CommandAck,
     HeartbeatRequest,
+    LiveLoad,
     ProbeRegistrationRequest,
     TestResultBatchRequest,
     TestResultBatchResponse,
@@ -192,6 +193,11 @@ def waiting_probe(probe=Depends(require_certificate), db=Depends(get_db)):
 @router.post("/wait")
 async def wait(body: WaitRequest, request: Request, probe_id=Depends(waiting_probe)):
     return await request.app.state.probe_waits.wait(probe_id, body.cursor)
+
+
+@router.post("/load/live")
+def live_load(body: LiveLoad, request: Request, probe_id=Depends(waiting_probe)):
+    return {"watched": request.app.state.probe_loads.put(probe_id, body.model_dump(mode="json"))}
 
 
 @router.post("/screen")

@@ -125,6 +125,7 @@ if(name==='overview-incidents')return navigate('incidents');
 if(name==='now-all'){S.nowAll=true;return render();}
 if(name==='now-fold'){nowOpen.has(id)?nowOpen.delete(id):nowOpen.add(id);return render();}
 if(name==='thumb-again')return W.thumbAgain(id);
+if(name==='load-history')return W.loadHistory(id);
 if(name==='place-filter'){place.problems=!!id;return render();}
 if(name==='now-take'){
     try{await api(`/incidents/${id}/ack`,'POST');}catch(error){return toast(error.message||'Nie udało się przyjąć alarmu. Spróbuj ponownie.');}

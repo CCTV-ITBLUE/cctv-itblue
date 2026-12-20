@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 
-from app.kernel import recorder_monitor
+from app.kernel import probe_load, recorder_monitor
 from app.kernel.events import publish
 from app.kernel.models import (
     Device,
@@ -763,6 +763,10 @@ def sweep(context, now=None):
                 and (now - probe.created_at).total_seconds() > cfg.first_probe_grace_s,
             }
             issues = health_issues(probe.system_health, cfg.min_disk_mb, cfg.max_queue)
+            if probe.status == "online":  # 1.19.0: a lasting overload, from the minute samples
+                window = probe_load.ALARM_WINDOW + timedelta(minutes=1)
+                rows = probe_load.recent(db, probe.id, now, window)
+                issues += [x for x in probe_load.load_issues(rows, now) if x not in issues]
             conditions[IncidentCause.PROBE_HEALTH] = bool(issues) and probe.status == "online"
             for cause, active in conditions.items():
                 if active:

@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from app.kernel.models import ProbeLoad
 
-KEEP_DAYS = 90
+KEEP_DAYS = 7  # 1.19.0: a sample a minute, kept a week (the owner's choice)
 WINDOW = timedelta(hours=24)
 CPU_LIMIT = 70.0  # percent of the whole probe, leaving room for tests and live views
 RAM_LIMIT = 0.70  # of the probe's memory
@@ -21,7 +21,7 @@ PATROL_WEIGHT = 0.15  # a short visit every 45 s costs a fraction of a lasting s
 PATROL_PACE = 45  # cameras one probe visits on time (4 at once, about 4 s each, every 45 s)
 GUESS = {"cpu": 2.0, "ram": 25.0}  # per guarded camera on a Raspberry Pi 4, before measuring
 BASE = {"cpu": 3.0, "ram": 120.0}  # the probe program watching nothing
-MEASURED_AFTER = 6  # samples (half an hour) with cameras watched
+MEASURED_AFTER_S = 1800  # half an hour of samples with cameras watched
 
 
 def store(db, probe_id, samples, now):
@@ -67,7 +67,7 @@ def capacity(rows):
     idle = [r for r in rows if not r.guarded and not r.patrolled]
     base_cpu = high([r.cpu_avg for r in idle]) if idle else BASE["cpu"]
     base_ram = high([r.own_ram_mb for r in idle]) if idle else BASE["ram"]
-    measured = len(watching) >= MEASURED_AFTER
+    measured = sum(r.period_s for r in watching) >= MEASURED_AFTER_S
     per = dict(GUESS)
     if measured:
         units = [r.guarded + PATROL_WEIGHT * r.patrolled for r in watching]
@@ -128,6 +128,37 @@ def series(rows):
             "lan_rx_kbps": r.lan_rx_kbps,
             "frame_ms": r.frame_ms,
             "stream_drops": r.stream_drops,
+            "parts": r.parts,
+            "ram_parts_mb": r.ram_parts_mb,
+            "lan_tx_kbps": r.lan_tx_kbps,
+            "live_streams": r.live_streams,
         }
         for r in rows
     ]
+
+
+# Alarm rules (central 1.19.0): what lasts ten minutes, never a single spike.
+ALARM_WINDOW = timedelta(minutes=10)
+BUSY_CPU = 85.0
+FULL_RAM = 0.90
+WARM = 75.0
+DROPS = 6  # broken camera streams in ten minutes
+
+
+def load_issues(rows, now):
+    """Short words for a lasting overload of one probe; rows oldest first."""
+    rows = [r for r in rows if r.started_at >= now - ALARM_WINDOW - timedelta(minutes=1)]
+    if not rows:
+        return []
+    covered = sum(r.period_s for r in rows) >= ALARM_WINDOW.total_seconds() * 0.8
+    issues = []
+    if covered and all(r.cpu_avg >= BUSY_CPU for r in rows):
+        issues.append("cpu_busy")
+    if rows[-1].ram_used_mb >= FULL_RAM * rows[-1].ram_total_mb:
+        issues.append("ram_full")
+    temps = [r.temp_max_c for r in rows]
+    if covered and all(t is not None and t >= WARM for t in temps):
+        issues.append("cpu_warm")
+    if sum(r.stream_drops for r in rows) >= DROPS:
+        issues.append("streams_dropping")
+    return issues

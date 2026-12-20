@@ -24,7 +24,7 @@ from agent.camera_discovery import discover_camera
 from agent.diagnostics import diagnose, light_path
 from agent.hints import STAGES
 from agent.live import relay
-from agent.load import LoadMeter
+from agent.load import BASIC, LoadMeter
 from agent.onvif import OnvifError, read_parameters
 from agent.picture_watch import PictureWatch
 from agent.queue import State
@@ -61,8 +61,20 @@ def lan_address(url):
 
 # Wire protocol of this agent; the central stores both so a mixed fleet stays understandable.
 PROTOCOL = 3
-CAPABILITIES = ("results.sent_at", "link.metrics", "wait", "quick", "usage", "image", "load")
+CAPABILITIES = (
+    "results.sent_at",
+    "link.metrics",
+    "wait",
+    "quick",
+    "usage",
+    "image",
+    "load",
+    "load_live",
+)
 HEARTBEAT_S = 30
+SAMPLE_EVERY_S = 5  # what uses the probe, by kind of work (agent.cost)
+LIVE_EVERY_S = 2  # while somebody watches the load in the panel
+LIVE_WATCH_S = 10  # the central's last "watched" keeps the fast pace this long
 MAIN_STREAM_S = 1800  # a guarded camera's main stream is still read this often
 USAGE_REPORT_S = 600
 # Longer than any planned pause between requests, shorter than the gateway's own 75 s, so one
@@ -158,6 +170,15 @@ class Probe:
         self.main_stream_at = {}
         self.picture = PictureWatch(on_change=self.on_picture)
         self.load = LoadMeter(self.picture.child_pid, self.picture.take_stats)
+        self.load_parts_wanted = False  # until the central (1.19.0) says it keeps the split
+        self.load_live_until = 0.0
+        self.last_load = None  # newest reading, for the probe's own screen
+        try:
+            from agent.cost import Costs
+
+            self.costs = Costs()
+        except Exception:  # without psutil the probe works as before
+            self.costs = None
         self.quick_interval_s = 0  # off until the central says otherwise
         self.usage_wanted = False
         self.netwatch_wanted = False  # until the central says it reads the watchdog
@@ -411,10 +432,12 @@ class Probe:
         self.usage_wanted = bool(data.get("accepts_usage"))
         self.netwatch_wanted = bool(data.get("accepts_netwatch"))
         self.load_wanted = bool(data.get("accepts_load"))
+        self.load_parts_wanted = bool(data.get("accepts_load_parts"))
         if "usage" in body:
             self.state.usage_reported(body["usage"])
         if "load" in body:
-            self.load.sent(body["load"])
+            # The oldest ones were sent (new samples are only added at the end).
+            self.load.sent(self.load.pending()[: len(body["load"])])
         for item in data["commands"]:
             self.command(item)
         if self.refresh_due(data):
@@ -467,7 +490,12 @@ class Probe:
         except Exception as exc:  # Counting must never cost a heartbeat.
             log.warning("Pomiar obciążenia pominięty (%s).", type(exc).__name__)
         if self.load_wanted and (samples := self.load.pending()):
-            body["load"] = samples
+            # An older central refuses fields it does not know; sent() matches by identity.
+            body["load"] = (
+                samples
+                if self.load_parts_wanted
+                else [{k: s[k] for k in BASIC if k in s} for s in samples]
+            )
         if self.usage_due() and (rows := self.state.usage()):
             body["usage"] = rows
         if self.netwatch_wanted:
@@ -597,7 +625,9 @@ class Probe:
             return False
         if test.get("thumbnails") is not None:
             # Its own thread: a dozen cameras take a while, other work must not wait for them.
-            threading.Thread(target=self.thumbs_once, args=(test,), daemon=True).start()
+            threading.Thread(
+                target=self.thumbs_once, args=(test,), name="thumbnails", daemon=True
+            ).start()
             return True
         if test.get("inspect_recorder"):
             with self.recorder_lock:
@@ -633,7 +663,10 @@ class Probe:
             # Views closed a moment ago may still hold a decoder. The new one waits for them in
             # its own thread, so snapshots and connection tests are not delayed.
             thread = threading.Thread(
-                target=self.live_once, args=(test, tuple(self.live_threads)), daemon=True
+                target=self.live_once,
+                args=(test, tuple(self.live_threads)),
+                name="live",
+                daemon=True,
             )
             self.live_threads.append(thread)
             thread.start()
@@ -652,6 +685,49 @@ class Probe:
             feedback["image"] = base64.b64encode(result["image"]).decode("ascii")
         self.request("POST", f"camera-previews/{test['id']}/result", json=feedback)
         return True
+
+    def load_loop(self):
+        """Read what uses the probe; while somebody watches, also send each reading."""
+        if self.costs is None:
+            return
+        sending = None
+        try:
+            while not self.closing():
+                live = time.monotonic() < self.load_live_until
+                try:
+                    reading = self.costs.read()
+                    if reading:
+                        self.load.add(reading)
+                        self.last_load = {"at": reading["at"], "parts": reading["parts"]}
+                except Exception as exc:  # Counting must never stop monitoring.
+                    log.debug("Odczyt obciążenia pominięty (%s).", type(exc).__name__)
+                    reading = None
+                if live and reading:
+                    try:
+                        sending = sending or self.stream_client()
+                        try:
+                            response = sending.post("load/live", json=reading, timeout=4)
+                        finally:
+                            usage.settle(sending, usage.PREVIEW)
+                        watched = response.status_code == 200 and response.json().get("watched")
+                    except Exception as exc:
+                        log.debug("Obciążenie niewysłane (%s).", type(exc).__name__)
+                        watched = True  # a lost answer: keep going until the time is up
+                    if watched:
+                        self.show_load()
+                    else:
+                        self.load_live_until = 0.0
+                elif sending is not None:
+                    sending.close()
+                    sending = None
+                self.stop.wait(LIVE_EVERY_S if live else SAMPLE_EVERY_S)
+        finally:
+            if sending is not None:
+                sending.close()
+
+    def show_load(self):
+        """Somebody opened the load of this probe in the panel: readings every 2 s."""
+        self.load_live_until = max(self.load_live_until, time.monotonic() + LIVE_WATCH_S)
 
     def take_thumb(self, task):
         """A small picture of one camera for the panel's tile, or None."""
@@ -988,6 +1064,7 @@ class Probe:
         recorders = threading.Thread(target=self.recorder_loop, name="recorders", daemon=True)
         doorbell = threading.Thread(target=self.wait_loop, name="central-wait", daemon=True)
         quick = threading.Thread(target=self.quick.loop, name="quick-checks", daemon=True)
+        sampler = threading.Thread(target=self.load_loop, name="load-live", daemon=True)
         if not self.stop.is_set():
             thread.start()
             sender.start()
@@ -995,6 +1072,7 @@ class Probe:
             recorders.start()
             doorbell.start()
             quick.start()
+            sampler.start()
         while not self.stop.is_set():
             self.cycle_started = time.monotonic()
             try:
