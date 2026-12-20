@@ -145,20 +145,61 @@ WARM = 75.0
 DROPS = 6  # broken camera streams in ten minutes
 
 
-def load_issues(rows, now):
-    """Short words for a lasting overload of one probe; rows oldest first."""
-    rows = [r for r in rows if r.started_at >= now - ALARM_WINDOW - timedelta(minutes=1)]
-    if not rows:
+CALM_WINDOW = timedelta(minutes=5)  # an open load alarm ends only after this much calm
+CALM_CPU = 80.0
+CALM_TEMP = 72.0
+CALM_RAM = 0.85
+LATE = timedelta(minutes=7)  # samples arrive up to one period (5 min before 1.9.0) late
+
+
+def newest(rows, span):
+    """The newest samples that together cover span, or None when they do not reach it."""
+    taken, covered = [], 0
+    for row in reversed(rows):
+        taken.append(row)
+        covered += row.period_s
+        if covered >= span.total_seconds():
+            return taken
+    return None
+
+
+def load_issues(rows, now, held=()):
+    """Short words for a lasting overload of one probe; rows oldest first.
+
+    A word starts after ten minutes over the line and, once in an open alarm (held),
+    stays until five calm minutes under a lower line, so a border value does not
+    open and close the alarm again and again. Late samples are expected.
+    """
+    rows = [
+        r for r in rows if r.started_at + timedelta(seconds=r.period_s) >= now - LATE - ALARM_WINDOW
+    ]
+    if not rows or rows[-1].started_at + timedelta(seconds=rows[-1].period_s) < now - LATE:
         return []
-    covered = sum(r.period_s for r in rows) >= ALARM_WINDOW.total_seconds() * 0.8
+    busy, calm = newest(rows, ALARM_WINDOW), newest(rows, CALM_WINDOW)
+
+    def lasting(word, over, under):
+        if word in held:
+            return not (calm and all(under(r) for r in calm))
+        return bool(busy) and all(over(r) for r in busy)
+
     issues = []
-    if covered and all(r.cpu_avg >= BUSY_CPU for r in rows):
+    if lasting("cpu_busy", lambda r: r.cpu_avg >= BUSY_CPU, lambda r: r.cpu_avg < CALM_CPU):
         issues.append("cpu_busy")
-    if rows[-1].ram_used_mb >= FULL_RAM * rows[-1].ram_total_mb:
+    full = rows[-1].ram_used_mb >= FULL_RAM * rows[-1].ram_total_mb  # memory: at once
+    if "ram_full" in held:
+        full = not (calm and all(r.ram_used_mb < CALM_RAM * r.ram_total_mb for r in calm))
+    if full:
         issues.append("ram_full")
-    temps = [r.temp_max_c for r in rows]
-    if covered and all(t is not None and t >= WARM for t in temps):
+    if lasting(
+        "cpu_warm",
+        lambda r: r.temp_max_c is not None and r.temp_max_c >= WARM,
+        lambda r: r.temp_max_c is None or r.temp_max_c < CALM_TEMP,
+    ):
         issues.append("cpu_warm")
-    if sum(r.stream_drops for r in rows) >= DROPS:
+    if "streams_dropping" in held:
+        dropping = not (calm and all(r.stream_drops == 0 for r in calm))
+    else:
+        dropping = sum(r.stream_drops for r in newest(rows, ALARM_WINDOW) or rows) >= DROPS
+    if dropping:
         issues.append("streams_dropping")
     return issues

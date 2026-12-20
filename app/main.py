@@ -111,10 +111,16 @@ def create_app(settings=None, engine=None):
                 body.extend(chunk)
             request._body = bytes(body)
         started = time.perf_counter()
-        response = await call_next(request)
         path = request.url.path
         # Held requests (a probe waiting for work, a live picture) would hide the real speed.
-        if path.startswith("/api/") and not path.endswith(("/wait", "/frame")):
+        timed = path.startswith("/api/") and not path.endswith(("/wait", "/frame"))
+        try:
+            response = await call_next(request)
+        except Exception:
+            if timed:
+                request.app.state.central_load.request(time.perf_counter() - started, 500)
+            raise
+        if timed:
             request.app.state.central_load.request(
                 time.perf_counter() - started, response.status_code
             )

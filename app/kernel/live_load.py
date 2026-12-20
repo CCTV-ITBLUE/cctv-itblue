@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 WATCH_S = 15  # after the panel's last look; it asks every 2 s
 ASK_S = 6  # no reading for this long: ring the probe again
+STALE_S = 60  # readings older than this are from an earlier look
 KEEP_LIVE = 300  # readings in memory per probe (10 min at 2 s)
 EVERY_S = 5  # the central's own reading
 KEEP_CENTRAL = 240  # 20 minutes of the central's readings in memory
@@ -72,7 +73,8 @@ class ProbeLoads:
             ask = now - latest >= ASK_S
             if ask:
                 self.asked_at[probe_id] = now
-            result = [r for _, r in readings]
+            # An old run (the page was closed a while) must not join the new one on the chart.
+            result = [r for at, r in readings if now - at <= STALE_S]
         if ask:
             self.waits.ask_load(probe_id)
         return result
@@ -101,9 +103,11 @@ def machine_cpu():
     text = read_file("/proc/stat")
     if not text:
         return None
-    values = [int(x) for x in text.splitlines()[0].split()[1:]]
+    # user nice system idle iowait irq softirq steal (guest is already counted in user)
+    values = [int(x) for x in text.splitlines()[0].split()[1:9]]
     idle = values[3] + (values[4] if len(values) > 4 else 0)
-    return sum(values) - idle, sum(values)
+    steal = values[7] if len(values) > 7 else 0  # taken by the provider's other machines
+    return sum(values) - idle - steal, sum(values) - steal
 
 
 def memory():

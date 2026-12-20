@@ -88,7 +88,8 @@ class Costs:
     def machine_busy(self):
         times = self.ps.cpu_times()
         idle = getattr(times, "idle", 0) + getattr(times, "iowait", 0)
-        return sum(times) - idle
+        guest = getattr(times, "guest", 0) + getattr(times, "guest_nice", 0)  # already in user
+        return sum(times) - idle - guest - getattr(times, "steal", 0)
 
     def read(self):
         with self.lock:

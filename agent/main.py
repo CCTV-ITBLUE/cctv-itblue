@@ -74,6 +74,7 @@ CAPABILITIES = (
 HEARTBEAT_S = 30
 SAMPLE_EVERY_S = 5  # what uses the probe, by kind of work (agent.cost)
 LIVE_EVERY_S = 2  # while somebody watches the load in the panel
+LOAD_BATCH = 24  # samples in one heartbeat: the limit of every central so far
 LIVE_WATCH_S = 10  # the central's last "watched" keeps the fast pace this long
 MAIN_STREAM_S = 1800  # a guarded camera's main stream is still read this often
 USAGE_REPORT_S = 600
@@ -170,6 +171,7 @@ class Probe:
         self.main_stream_at = {}
         self.picture = PictureWatch(on_change=self.on_picture)
         self.load = LoadMeter(self.picture.child_pid, self.picture.take_stats)
+        self.load_batch = []
         self.load_parts_wanted = False  # until the central (1.19.0) says it keeps the split
         self.load_live_until = 0.0
         self.last_load = None  # newest reading, for the probe's own screen
@@ -436,8 +438,7 @@ class Probe:
         if "usage" in body:
             self.state.usage_reported(body["usage"])
         if "load" in body:
-            # The oldest ones were sent (new samples are only added at the end).
-            self.load.sent(self.load.pending()[: len(body["load"])])
+            self.load.sent(self.load_batch)  # exactly those sent, never a later one
         for item in data["commands"]:
             self.command(item)
         if self.refresh_due(data):
@@ -489,8 +490,11 @@ class Probe:
             self.picture.ensure()  # starts the picture child again after a crash
         except Exception as exc:  # Counting must never cost a heartbeat.
             log.warning("Pomiar obciążenia pominięty (%s).", type(exc).__name__)
-        if self.load_wanted and (samples := self.load.pending()):
-            # An older central refuses fields it does not know; sent() matches by identity.
+        self.load_batch = []
+        if self.load_wanted and (samples := self.load.pending()[:LOAD_BATCH]):
+            # The oldest first and at most what every central takes; the rest go next time.
+            # An older central refuses fields it does not know.
+            self.load_batch = samples
             body["load"] = (
                 samples
                 if self.load_parts_wanted
@@ -712,10 +716,10 @@ class Probe:
                         watched = response.status_code == 200 and response.json().get("watched")
                     except Exception as exc:
                         log.debug("Obciążenie niewysłane (%s).", type(exc).__name__)
-                        watched = True  # a lost answer: keep going until the time is up
+                        watched = None  # no answer: let the time run out, do not extend it
                     if watched:
                         self.show_load()
-                    else:
+                    elif watched is False:
                         self.load_live_until = 0.0
                 elif sending is not None:
                     sending.close()

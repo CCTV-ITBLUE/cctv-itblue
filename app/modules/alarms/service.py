@@ -764,9 +764,20 @@ def sweep(context, now=None):
             }
             issues = health_issues(probe.system_health, cfg.min_disk_mb, cfg.max_queue)
             if probe.status == "online":  # 1.19.0: a lasting overload, from the minute samples
-                window = probe_load.ALARM_WINDOW + timedelta(minutes=1)
+                window = probe_load.ALARM_WINDOW + probe_load.LATE + timedelta(minutes=5)
                 rows = probe_load.recent(db, probe.id, now, window)
-                issues += [x for x in probe_load.load_issues(rows, now) if x not in issues]
+                held = set()
+                for detail in db.scalars(
+                    select(Incident.detail).where(
+                        Incident.probe_id == probe.id,
+                        Incident.device_id.is_(None),
+                        Incident.cause == IncidentCause.PROBE_HEALTH,
+                        Incident.closed_at.is_(None),
+                    )
+                ):
+                    held |= set((detail or "").split(","))
+                found = probe_load.load_issues(rows, now, held)
+                issues += [x for x in found if x not in issues]
             conditions[IncidentCause.PROBE_HEALTH] = bool(issues) and probe.status == "online"
             for cause, active in conditions.items():
                 if active:

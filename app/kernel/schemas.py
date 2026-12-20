@@ -307,6 +307,8 @@ class LiveLoad(ApiModel):
     tx_kbps: float = Field(ge=0, le=100_000_000)
     live_streams: int = Field(ge=0, le=1000)
     _utc = field_validator("at")(require_aware_utc)
+    _share = field_validator("parts")(LoadSample.share.__func__)
+    _megabytes = field_validator("ram_parts_mb")(LoadSample.megabytes.__func__)
 
 
 class HeartbeatRequest(ApiModel):

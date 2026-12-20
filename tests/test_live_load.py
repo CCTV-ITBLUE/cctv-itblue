@@ -19,6 +19,7 @@ from app.modules.alarms.models import Incident, IncidentCause
 from app.modules.alarms.service import sweep
 from app.modules.notifications.service import describe_load
 from tests.test_picture_alarms import heartbeat, load_sample
+from tests.test_usage import probe  # noqa: F401
 
 # The probe's side.
 
@@ -156,14 +157,14 @@ def test_minute_samples_keep_the_split_and_the_central_says_so(fleet):
 def test_live_readings_come_only_while_somebody_watches():
     waits = ProbeWaits()
     loads = ProbeLoads(waits)
-    probe = uuid.uuid4()
-    assert not loads.put(probe, {"cpu": 1})  # nobody looks: the probe stops
-    assert loads.look(probe) == []
-    assert waits.answer(probe, None)["load"] is True  # rang once
-    assert waits.answer(probe, None)["load"] is False
-    assert loads.put(probe, {"cpu": 2})
-    assert [r["cpu"] for r in loads.look(probe)] == [2]
-    assert waits.answer(probe, None)["load"] is False  # a reading came: no second ring
+    who = uuid.uuid4()
+    assert not loads.put(who, {"cpu": 1})  # nobody looks: the probe stops
+    assert loads.look(who) == []
+    assert waits.answer(who, None)["load"] is True  # rang once
+    assert waits.answer(who, None)["load"] is False
+    assert loads.put(who, {"cpu": 2})
+    assert [r["cpu"] for r in loads.look(who)] == [2]
+    assert waits.answer(who, None)["load"] is False  # a reading came: no second ring
 
 
 def test_panel_live_route_knows_older_probes(fleet):
@@ -266,20 +267,65 @@ def test_lasting_probe_overload_raises_its_health_alarm(fleet):
         assert alarm is not None and "cpu_busy" in (alarm.detail or "")
 
 
+def row(now, minutes_ago, cpu, temp=50.0, drops=0, period=60, ram=500):
+    return ProbeLoad(
+        **load_sample(now, cpu=cpu, temp=temp)
+        | {
+            "started_at": now - timedelta(minutes=minutes_ago),
+            "period_s": period,
+            "stream_drops": drops,
+            "ram_used_mb": ram,
+        }
+    )
+
+
 def test_short_spikes_raise_nothing():
     now = utc_now()
-
-    def row(minutes_ago, cpu, temp=50.0, drops=0):
-        return ProbeLoad(
-            **load_sample(now, cpu=cpu, temp=temp)
-            | {
-                "started_at": now - timedelta(minutes=minutes_ago),
-                "period_s": 60,
-                "stream_drops": drops,
-            }
-        )
-
-    assert probe_load.load_issues([row(n, 95.0 if n == 3 else 20.0) for n in range(10)], now) == []
-    hot = [row(n, 20.0, temp=77.0) for n in range(10)]
+    spike = [row(now, n, 95.0 if n == 3 else 20.0) for n in range(12, 0, -1)]
+    assert probe_load.load_issues(spike, now) == []
+    hot = [row(now, n, 20.0, temp=77.0) for n in range(12, 0, -1)]
     assert probe_load.load_issues(hot, now) == ["cpu_warm"]
-    assert probe_load.load_issues([row(1, 20.0, drops=6)], now) == ["streams_dropping"]
+    assert probe_load.load_issues([row(now, 1, 20.0, drops=6)], now) == ["streams_dropping"]
+    assert probe_load.load_issues([row(now, 1, 20.0, ram=3700)], now) == ["ram_full"]
+    old = [row(now, n, 95.0) for n in range(30, 18, -1)]
+    assert probe_load.load_issues(old, now) == []  # nothing new: no judgement
+
+
+def test_an_open_load_alarm_ends_only_after_calm_minutes():
+    now = utc_now()
+    border = [row(now, n, 95.0) for n in range(12, 1, -1)] + [row(now, 1, 84.0)]
+    assert probe_load.load_issues(border, now, held={"cpu_busy"}) == ["cpu_busy"]
+    calm = [row(now, n, 95.0) for n in range(12, 5, -1)] + [
+        row(now, n, 40.0) for n in range(5, 0, -1)
+    ]
+    assert probe_load.load_issues(calm, now, held={"cpu_busy"}) == []
+    ram = [row(now, n, 20.0, ram=3500) for n in range(6, 0, -1)]  # 87 %: not yet calm
+    assert probe_load.load_issues(ram, now, held={"ram_full"}) == ["ram_full"]
+
+
+def test_five_minute_samples_of_older_probes_do_not_flap():
+    start = utc_now()
+    samples = [row(start, -5 * k, 95.0, period=300) for k in range(8)]  # 0, 5, 10 ... 35 min
+    held, seen = set(), []
+    for minute in range(10, 41):  # each sample lands five minutes after it started
+        now = start + timedelta(minutes=minute)
+        arrived = [r for r in samples if r.started_at + timedelta(minutes=5) <= now]
+        held = set(probe_load.load_issues(arrived, now, held))
+        seen.append("cpu_busy" in held)
+    first = seen.index(True)
+    assert first <= 6 and all(seen[first:])  # raised once and held while it lasts
+
+
+def test_a_long_outage_sends_the_samples_a_day_at_a_time(probe):  # noqa: F811
+    probe.answer["accepts_load"] = True
+    probe.heartbeat_once()
+    for n in range(40):
+        probe.load.samples.append({"started_at": f"s{n}", "period_s": 60, "cpu_avg": 1.0})
+    probe.heartbeat_once()
+    assert len(probe.bodies[-1]["load"]) == 24 and probe.bodies[-1]["load"][0]["started_at"] == "s0"
+    probe.load.samples.append({"started_at": "late", "period_s": 60, "cpu_avg": 1.0})
+    probe.heartbeat_once()
+    assert [s["started_at"] for s in probe.bodies[-1]["load"]][-1] == "late"
+    assert len(probe.bodies[-1]["load"]) == 17
+    probe.heartbeat_once()
+    assert "load" not in probe.bodies[-1]
