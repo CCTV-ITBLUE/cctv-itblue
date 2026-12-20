@@ -54,6 +54,10 @@ class IncidentCause(enum.StrEnum):
     DISK_SMART = "disk_smart"
     RETENTION_SHORT = "retention_short"
     DRILL = "drill"  # a test alarm sent from the panel (migration 0018)
+    IMAGE_COVERED = "image_covered"  # covered, painted or blinded: seconds (migration 0019)
+    IMAGE_MOVED = "image_moved"  # turned or moved: the whole scene changed and stayed so
+    IMAGE_FROZEN = "image_frozen"  # the same frame again and again
+    IMAGE_BLURRY = "image_blurry"  # clearly less sharp than normal for this camera
 
 
 class Incident(Base):

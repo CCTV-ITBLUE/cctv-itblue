@@ -24,6 +24,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     false,
@@ -372,6 +373,49 @@ class ProbeOutage(Base):
     )
 
 
+class ProbeLoad(Base):
+    """What one probe used over a few minutes, with how many cameras it watched (0019).
+
+    Kept so the probe's capacity is judged from what it really did, not from a guess."""
+
+    __tablename__ = "probe_load"
+
+    probe_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("probes.id", ondelete="RESTRICT"), primary_key=True
+    )
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), primary_key=True)
+    period_s: Mapped[int] = mapped_column(Integer)
+    cpu_avg: Mapped[float] = mapped_column(Float)
+    cpu_max: Mapped[float] = mapped_column(Float)
+    cores: Mapped[int] = mapped_column(SmallInteger)
+    ram_used_mb: Mapped[int] = mapped_column(Integer)
+    ram_total_mb: Mapped[int] = mapped_column(Integer)
+    own_ram_mb: Mapped[int] = mapped_column(Integer)  # the probe program itself
+    temp_max_c: Mapped[float | None] = mapped_column(Float)
+    guarded: Mapped[int] = mapped_column(Integer)  # lasting connections
+    patrolled: Mapped[int] = mapped_column(Integer)
+    frames: Mapped[int] = mapped_column(Integer)  # frames looked at in the period
+    frame_ms: Mapped[float | None] = mapped_column(Float)  # average work per frame
+    lan_rx_kbps: Mapped[float | None] = mapped_column(Float)  # all cameras into the probe
+    stream_drops: Mapped[int] = mapped_column(Integer)
+
+    __table_args__ = (
+        CheckConstraint("period_s >= 30 AND period_s <= 3600", name="ck_probe_load_period"),
+        CheckConstraint(
+            "cpu_avg >= 0 AND cpu_avg <= 100 AND cpu_max >= 0 AND cpu_max <= 100",
+            name="ck_probe_load_cpu",
+        ),
+        CheckConstraint(
+            "cores >= 1 AND ram_used_mb >= 0 AND ram_total_mb >= 1 AND own_ram_mb >= 0"
+            " AND guarded >= 0 AND patrolled >= 0 AND frames >= 0 AND stream_drops >= 0"
+            " AND (frame_ms IS NULL OR frame_ms >= 0)"
+            " AND (lan_rx_kbps IS NULL OR lan_rx_kbps >= 0)",
+            name="ck_probe_load_counts",
+        ),
+        Index("ix_probe_load_started_at", "started_at"),
+    )
+
+
 class ProbeUsage(Base):
     """Data exchanged between a probe and the central per day, as counted by the probe."""
 
@@ -503,6 +547,10 @@ class Device(Base):
         Integer, default=0, server_default="0", nullable=False
     )
     auth_suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Picture watching (migration 0019): off, patrol (a frame every 30-60 s) or guard (lasting).
+    image_mode: Mapped[str] = mapped_column(String(10), default="patrol", server_default="patrol")
+    # The normal picture is learned from results after this moment ("learn again").
+    image_learn_from: Mapped[datetime | None] = mapped_column(UTCDateTime())
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
     )
@@ -531,6 +579,7 @@ class Device(Base):
             "consecutive_auth_failures >= 0",
             name="ck_devices_auth_failure_count",
         ),
+        CheckConstraint("image_mode IN ('off', 'patrol', 'guard')", name="ck_devices_image_mode"),
         Index(
             "uq_devices_active_endpoint",
             "location_id",
@@ -573,11 +622,24 @@ class TestLog(Base):
         db_enum(TestOutcome, "test_outcome"), nullable=False
     )
     detail: Mapped[str | None] = mapped_column(Text)
+    # Numbers read from the decoded frame by the probe (migration 0019); never a picture.
+    image_brightness: Mapped[float | None] = mapped_column(Float)
+    image_contrast: Mapped[float | None] = mapped_column(Float)
+    image_sharpness: Mapped[float | None] = mapped_column(Float)
+    image_change: Mapped[float | None] = mapped_column(Float)  # between two frames
+    image_night: Mapped[bool | None] = mapped_column(Boolean)
 
     device: Mapped[Device] = relationship(back_populates="logs")
 
     __table_args__ = (
         CheckConstraint("latency_ms IS NULL OR latency_ms >= 0", name="ck_test_logs_latency"),
+        CheckConstraint(
+            "(image_brightness IS NULL OR (image_brightness >= 0 AND image_brightness <= 255))"
+            " AND (image_contrast IS NULL OR image_contrast >= 0)"
+            " AND (image_sharpness IS NULL OR image_sharpness >= 0)"
+            " AND (image_change IS NULL OR image_change >= 0)",
+            name="ck_test_logs_image",
+        ),
         Index("ix_test_logs_device_time", "device_id", "tested_at"),
         Index("ix_test_logs_tested_at", "tested_at"),
     )
