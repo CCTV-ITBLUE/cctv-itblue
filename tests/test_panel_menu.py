@@ -97,6 +97,7 @@ def test_workspace_parts_are_wired():
         for block in re.findall(r"Object\.assign\(W,\{([^}]*)\}\)", body):
             given |= {x.strip() for x in block.split(",") if x.strip()}
         taken |= set(re.findall(r"(\w+)=\(\.\.\.a\)=>W\.\1\(\.\.\.a\)", body))
+        taken |= set(re.findall(r"\bW\.(\w+)\(", body))
         for block in re.findall(r"const \{([^}]*)\}=W;", body):
             taken |= {x.strip() for x in block.split(",") if x.strip()}
     assert taken - given == set()
@@ -127,10 +128,12 @@ def test_every_page_says_what_it_is_for():
         *Path("app/modules").glob("*/static/index.js"),
     ]:
         for match in re.finditer(r"sdk\.page\(\{id:'([a-z-]+)'(.*?)\}\);", text(path), re.S):
-            if match.group(1) == "location":
-                continue  # The location page shows the client name under its own title.
-            described = "description:" in match.group(2)
-            assert described or "description:{" in text(path), match.group(1)
+            assert "description:'" in match.group(2), match.group(1)
+    # Workspace pages take their description from one map; each of them must be in it.
+    workspace = text("app/modules/workspace/static/index.js")
+    described = re.search(r"description:\{(.*?)\}\[id\]", workspace).group(1)
+    for page in ["dashboard", "organizations", "events", "locations", "devices", "probes"]:
+        assert re.search(rf"\b{page}:'[^']+'", described), page
 
 
 def test_text_under_12px_only_in_labels():

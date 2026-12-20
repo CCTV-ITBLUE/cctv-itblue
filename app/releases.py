@@ -33,7 +33,7 @@ RELEASES = (
             "końcu zamknięte. Jedno pole wyszukiwania zamiast dwóch.",
             "Klienci: Archiwizuj schowane pod „Więcej”, z wpisaniem nazwy. Wyłączenie odbiorcy "
             "powiadomień wymaga potwierdzenia.",
-            "Każda strona ma jednozdaniowy opis, a drobny tekst jest większy (co najmniej 13 px).",
+            "Każda strona ma jednozdaniowy opis, a drobny tekst jest większy.",
             "Dane techniczne sondy (IP, MAC, kolejka) w zakładce lokalizacji są pod rozwijanym "
             "„Dane techniczne”.",
             "Kod panelu podzielony na mniejsze pliki; działanie bez zmian.",
