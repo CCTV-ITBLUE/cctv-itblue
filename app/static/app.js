@@ -133,7 +133,7 @@ $('#refresh').addEventListener('click',()=>refresh(true));
 // A report is never filtered: its print-out must hold every camera, as the CSV does.
 const listItems=()=>route[0]==='reports'?[]:[...document.querySelectorAll('#page-body .card-list:not(.enrollment)>*, #page-body .device-grid>*, #page-body .place-list>*, #page-body tbody tr:not(.fixed-table *)')];
 function listTools(){
- const items=listItems(),own=Boolean($('#overview-search'));
+ const items=listItems(),own=Boolean($('#page-body [data-own-search]'));
  const worthIt=items.length>=8||Boolean(listQuery&&items.length);
  $('#page-tools').hidden=!worthIt||own;if(!worthIt||own)return;
  const q=listQuery.trim().toLowerCase();let shown=0;

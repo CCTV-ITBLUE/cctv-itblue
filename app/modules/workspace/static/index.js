@@ -40,7 +40,7 @@ const action=(...a)=>W.action(...a),
 async function render(){
  let html='';
  if(S.page==='dashboard') html=dashboard();
- if(S.page==='organizations') html=state.organizations.length?'<div class="card-list">'+state.organizations.map(o=>`<article class="row-card"><div><h3>${esc(o.name)}</h3><p>${esc(o.contact_email||'')} · ${esc(o.contact_phone||'')}</p><p>Cel SLA: ${pct(o.sla_uptime_target)}</p></div><div class="actions">${button('Edytuj','edit-organization',o.id)}${button('Archiwizuj','archive-organization',o.id,'quiet')}</div></article>`).join('')+'</div>':empty('Dodaj pierwszego klienta','Zacznij od firmy, którą obsługujesz.','Dodaj klienta','new-organization');
+ if(S.page==='organizations') html=state.organizations.length?'<div class="card-list">'+state.organizations.map(o=>`<article class="row-card"><div><h3>${esc(o.name)}</h3><p>${esc(o.contact_email||'')} · ${esc(o.contact_phone||'')}</p><p>Cel SLA: ${pct(o.sla_uptime_target)}</p></div><div class="actions">${button('Edytuj','edit-organization',o.id)}</div>${W.fold('org-more:'+o.id,'Więcej',`<div class="actions place-risky">${button('Archiwizuj klienta','archive-organization',o.id,'danger')}</div>`)}</article>`).join('')+'</div>':empty('Dodaj pierwszego klienta','Zacznij od firmy, którą obsługujesz.','Dodaj klienta','new-organization');
  if(S.page==='locations') html=state.locations.length?`<div class="overview-list place-list">${overviewHealth().map(overviewRow).join('')}</div>`:empty('Dodaj lokalizację','Każdy obiekt ma własną sondę.','Dodaj lokalizację','new-location');
  if(S.page==='devices') {
     const where=id=>state.locations.find(l=>l.id===id)?.name||'—';
@@ -61,7 +61,7 @@ async function render(){
  if($('#dashboard-widgets'))await sdk.renderWidgets($('#dashboard-widgets'));
 }
 for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,location:21,organizations:10,locations:20,devices:30,probes:40,events:90}[id],
- description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Klienci i ich lokalizacje.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Wszystkie kamery i rejestratory. Nazwa otwiera lokalizację.',probes:'Sondy, ich przypisanie i program.'}[id]||'',
+ description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Firmy, które obsługujesz, i ich cel SLA.',events:'Kto, co i kiedy zmienił w systemie.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Wszystkie kamery i rejestratory. Nazwa otwiera lokalizację.',probes:'Dodawanie sond, przypisanie do miejsc i aktualizacje programu.'}[id]||'',
  create:id==='probes'?()=>action('add-probe'):
     ['organizations','locations','devices'].includes(id)?()=>edit(id):null,
  createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],

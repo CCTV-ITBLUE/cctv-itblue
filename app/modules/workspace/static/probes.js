@@ -22,7 +22,7 @@ function countdown(lastIso,intervalS){
     return `<span data-countdown-from="${esc(lastIso)}" data-countdown-interval="${esc(intervalS)}">${esc(text)}</span>`;
 }
 function tickCountdowns(){
-    if(!['dashboard','probes','devices'].includes(S.page))return;
+    if(!['dashboard','probes','devices','location'].includes(S.page))return;
     for(const el of document.querySelectorAll('#page-body [data-countdown-from]')){
         const text=countdownText(el.dataset.countdownFrom,Number(el.dataset.countdownInterval));
         if(el.textContent!==text)el.textContent=text;
@@ -51,10 +51,8 @@ function locationConnection(id){
     // A Użytkownik sees only whether the probe works; addresses and counters are for administrators.
     if(!sdk.isAdmin())return `<p>Sonda: <strong>${esc(p.name)}</strong> ${badge(p.status)} ${esc(deployment)}</p><div class="facts"><p><span>Ostatni kontakt</span>${ago(p.last_seen_at)}</p></div>`;
     return `<p>Sonda: <strong>${esc(p.name)}</strong>${p.location_id===id?'':' (stoi w: '+esc(locationName(p.location_id))+')'} ${badge(p.status,p.token_revoked?'Dostęp unieważniony':undefined)} ${esc(deployment)}</p>
-        <p>IP: ${esc(p.lan_ip||'—')} · MAC: ${esc((p.mac_addresses||[]).join(', ')||'—')} · Wersja ${esc(p.software_version||'—')}</p>
         ${probeContact(p)}
-        <p>Wyniki do wysłania: ${esc(p.system_health?.queue_pending??'—')}</p>
-        ${usageLine(p.id)}`;
+        ${fold('place-technical:'+p.id,'Dane techniczne',`<div class="facts"><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja programu</span>${esc(p.software_version||'—')}</p><p><span>Wyniki do wysłania</span>${esc(p.system_health?.queue_pending??'—')}</p></div>${usageLine(p.id)}`)}`;
 }
 const decimal=(value,digits)=>value.toLocaleString('pl-PL',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 function bytesText(n){

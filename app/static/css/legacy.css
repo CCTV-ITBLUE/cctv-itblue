@@ -22,7 +22,7 @@ h3{font-size:17px;margin-bottom:5px}
 .form-mark{width:46px;height:46px;border:1px solid #3a5364;background:#23333e;color:var(--accent);border-radius:14px;display:grid;place-items:center;font-size:26px;margin-bottom:32px}
 .login-card h2{font-size:27px}
 .login-card>.muted{margin-bottom:30px}
-.login-help{font-size:12px;line-height:1.7;color:var(--muted);margin:24px 0 0}
+.login-help{font-size:13px;line-height:1.7;color:var(--muted);margin:24px 0 0}
 .login-help strong{font-weight:500}
 .wide{width:100%;display:flex;justify-content:space-between}
 .green{color:var(--green)}
@@ -31,7 +31,7 @@ h3{font-size:17px;margin-bottom:5px}
 .blue{color:var(--accent)}
 input,select,textarea{display:block;width:100%;border:1px solid #3a4655;border-radius:6px;padding:11px 12px;background:#171e26;color:var(--text);margin-top:7px;font-size:14px;min-height:44px}
 select:focus,textarea:focus{border-color:var(--accent)}
-.field-hint{font-size:11px;display:block;margin-top:6px;color:var(--muted)}
+.field-hint{font-size:12.5px;display:block;margin-top:6px;color:var(--muted)}
 .field-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 17px}
 .check-label{display:flex;gap:10px;align-items:center}
 .check-label input{width:17px;min-height:17px;margin:0;accent-color:var(--accent)}

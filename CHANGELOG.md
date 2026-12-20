@@ -1,5 +1,15 @@
 # Zmiany
 
+## 1.15.0 — nowy panel, etap D
+
+- Incydenty: grupy po lokalizacji (nagłówek z klientem i liczbą), w grupie najpierw nieprzyjęte, potem przyjęte, na końcu zamknięte; otwarte od najstarszego, zamknięte od najnowszego. Grupa z najpilniejszym incydentem jest pierwsza. Formularz strony ma `data-own-search`, więc powłoka nie dokłada drugiego pola wyszukiwania.
+- Klienci: Archiwizuj pod „Więcej” (wymaga wpisania nazwy, jak dotąd). Kanały powiadomień: Wyłącz / Cofnij zaproszenie odbiorcy w oknie potwierdzenia.
+- Opis jednym zdaniem na każdej stronie (m.in. Klienci, Sondy, Dziennik działań, Raporty, Kanały).
+- Tekst treści co najmniej 13 px (przyciski w kartach, opisy, podpowiedzi pól, liczniki); etykiety odznak 12 px. Długa odznaka w „Sprawdzenie sondy” zawija się zamiast nachodzić na nazwę.
+- Zakładka Sonda lokalizacji: IP, MAC, wersja i kolejka wyników pod „Dane techniczne”. Odliczanie do testu działa też na stronie lokalizacji.
+- `app/modules/workspace/static/index.js` podzielony na 9 części (`base`, `probes`, `live`, `now`, `location`, `devices`, `forms`, `actions`, `index`); usunięty martwy kod dawnego Przeglądu, zmienny stan strony w jednym obiekcie `S`. Treść wszystkich stron w obu rolach porównana przed i po: bez różnic. Test pilnuje, że każda funkcja brana przez część z `W` jest gdzieś udostępniona.
+- Bez migracji, bez zmian w API i w sondzie.
+
 ## 1.14.0 — nowy panel, etap C
 
 - Strona lokalizacji `#/location/<id>/<zakładka>` (strona `location`, rodzic: Lokalizacje): nagłówek ze stanem (Przyjmuję, Podgląd wszystkich kamer) i zakładki Kamery, Sonda, Rejestrator (gdy jest), Historia i SLA (incydenty miejsca i średnia dostępność za 30 dni z `/reports`, liczona najwyżej co 5 minut), Ustawienia (tylko Administrator; Archiwizuj pod „Więcej”). „Otwórz” w całym panelu prowadzi tutaj.

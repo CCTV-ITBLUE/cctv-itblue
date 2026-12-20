@@ -82,7 +82,7 @@ function buildForm(locations){
     form.addEventListener('submit',e=>{e.preventDefault();calculate(form);});
 }
 
-sdk.page({id:'reports',group:'Monitoring',title:'Raporty SLA',order:70,description:'Dostępność i pokrycie pomiarami, z zachowaniem historii.',
+sdk.page({id:'reports',group:'Monitoring',title:'Raporty SLA',order:70,description:'Dostępność kamer w wybranym okresie, do wydruku i do pliku CSV.',
 async render(){
     if($('#report-form'))return;
     const locations=await api('/locations?include_archived=true');

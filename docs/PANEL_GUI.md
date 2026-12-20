@@ -33,6 +33,39 @@ sdk.widget({id:'moj-modul', title:'Tytuł', order:30,
 
 Błąd jednego okna nie psuje reszty. Okno pokazuj tylko wtedy, gdy jest coś do zrobienia.
 
+## Gdzie jest kod strony
+
+| Strona | Plik |
+| --- | --- |
+| Powłoka: menu, nagłówek, ścieżka, wyszukiwanie list | `app/static/app.js` |
+| Teraz, stan lokalizacji | `app/modules/workspace/static/now.js` |
+| Strona lokalizacji (zakładki) | `app/modules/workspace/static/location.js` |
+| Lokalizacje, Urządzenia, karty kamer i rejestratorów | `app/modules/workspace/static/devices.js` |
+| Sondy, stan sondy, ekran sondy, zużycie internetu | `app/modules/workspace/static/probes.js` |
+| Podgląd na żywo | `app/modules/workspace/static/live.js` |
+| Formularze (dodawanie, edycja, potwierdzenia) | `app/modules/workspace/static/forms.js` |
+| Przyciski (`data-action`) modułu workspace | `app/modules/workspace/static/actions.js` |
+| Wspólny stan i dane modułu workspace | `app/modules/workspace/static/base.js` |
+| Rejestracja stron workspace, Klienci, tytuły, opisy | `app/modules/workspace/static/index.js` |
+| Incydenty | `app/modules/alarms/static/index.js` |
+| Raporty SLA | `app/modules/reports/static/index.js` |
+| Kanały powiadomień | `app/modules/notifications/static/index.js` |
+| Stan centrali | `app/modules/operations/static/index.js` |
+| Użytkownicy | `app/static/users.js` |
+| Moje powiadomienia | `app/static/mine.js` |
+
+Części modułu workspace to moduły ES. `index.js` wywołuje ich `install(W, sdk)` po kolei;
+każda część kładzie swoje funkcje na wspólnym obiekcie `W` i woła funkcje innych części
+przez `W` w chwili użycia, więc kolejność instalacji nie ma znaczenia dla wywołań. Zmienny
+stan strony jest w `S` (`base.js`). Nowa funkcja potrzebna w innej części trafia do
+`Object.assign(W, {...})` na końcu swojej części; test `test_workspace_parts_are_wired`
+wykryje brak.
+
+Strona z własnym polem wyszukiwania oznacza formularz `data-own-search`; powłoka nie
+dodaje wtedy swojego. Każda strona ma opis jednym zdaniem (`description`). Działania
+nieodwracalne (archiwizacja, usunięcie) są pod „Więcej” albo w oknie potwierdzenia, nigdy
+obok „Edytuj” jako zwykły przycisk.
+
 ## Wygląd
 
 - Kolory, odstępy, promienie i rozmiary są w `app/static/css/tokens.css`. Nowe style
@@ -41,6 +74,8 @@ Błąd jednego okna nie psuje reszty. Okno pokazuj tylko wtedy, gdy jest coś do
   Późniejsza warstwa wygrywa bez względu na szczegółowość selektora. Nowy kod idzie do
   `components` lub `pages`; `legacy` tylko się kurczy.
 - Stan nigdy nie jest wyrażony samym kolorem: zawsze towarzyszy mu słowo lub kształt.
+- Tekst treści ma co najmniej 13 px; mniejsze (12 px) są tylko krótkie etykiety: odznaki,
+  nagłówki tabel, stopka.
 - Dozwolone filtry i widoki powinny mieć adres (`#/strona/wartość`), aby dało się je zapisać.
 
 ## Dostarczanie plików

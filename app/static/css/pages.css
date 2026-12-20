@@ -18,7 +18,7 @@
 .overview-row:focus-visible { outline-offset: -2px; }
 .overview-row > span { min-width: 0; overflow-wrap: anywhere; }
 .overview-state { font-size: 13px; white-space: nowrap; }
-.overview-name small { display: block; color: var(--muted); font-size: 12px; }
+.overview-name small { display: block; color: var(--muted); font-size: 13px; }
 .overview-cameras { text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .location-connection { margin-bottom: var(--s4); }
 
@@ -92,14 +92,14 @@
 
 .recorder-answers { list-style: none; margin: var(--s3) 0; padding: 0; display: grid; gap: var(--s2); }
 .recorder-answers li { display: flex; gap: var(--s2); font-size: 13px; overflow-wrap: anywhere; }
-.recorder-answers strong { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+.recorder-answers strong { display: block; font-size: 13px; color: var(--muted); font-weight: 600; }
 .recorder-card .device-card-body p.yellow { color: var(--yellow); }
 
 .import-list { list-style: none; margin: var(--s3) 0; padding: 0; display: grid; gap: var(--s2); }
 .import-list li { display: flex; gap: var(--s3); align-items: flex-start; border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); }
 .import-list li > div { flex: 1; min-width: 0; }
 .import-list input:not([type="checkbox"]) { width: 100%; }
-.import-list p, .import-list summary { font-size: 12.5px; margin: 6px 0 0; color: var(--muted); }
+.import-list p, .import-list summary { font-size: 13.5px; margin: 6px 0 0; color: var(--muted); }
 .import-list summary { cursor: pointer; }
 .import-list details .field-grid { margin-top: var(--s2); }
 .import-list .import-state:empty { display: none; }
@@ -214,3 +214,10 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 }
 
 .hidden-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+
+/* Incydenty (etap D): jedna grupa na lokalizację. */
+.incident-group { margin-bottom: var(--s5); }
+.incident-group h2 { font-size: 16px; margin: 0 0 var(--s2); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s3); }
+.incident-group h2 small { color: var(--muted); font-size: 13px; font-weight: 500; }
+.row-card .probe-fold { flex-basis: 100%; }
+.row-card:has(.probe-fold) { flex-wrap: wrap; }

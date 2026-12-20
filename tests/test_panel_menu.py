@@ -100,3 +100,48 @@ def test_workspace_parts_are_wired():
         for block in re.findall(r"const \{([^}]*)\}=W;", body):
             taken |= {x.strip() for x in block.split(",") if x.strip()}
     assert taken - given == set()
+
+
+def test_incidents_are_grouped_by_place_and_urgency():
+    page = text("app/modules/alarms/static/index.js")
+    assert "const rank=i=>i.closed_at?2:i.acknowledged_at?1:0;" in page
+    assert "grouped(items.slice(0,50))" in page and 'class="incident-group"' in page
+    # One search field: the page's own form tells the shell not to add another.
+    assert 'id="alarm-filter" class="toolbar" data-own-search' in page
+    assert "$('#page-body [data-own-search]')" in text(STATIC / "app.js")
+
+
+def test_irreversible_actions_are_not_next_to_edit():
+    workspace = workspace_text()
+    clients = re.search(r"S\.page==='organizations'\) html=(.*)", workspace).group(1)
+    assert "W.fold('org-more:'" in clients
+    assert clients.index("archive-organization") > clients.index("'Więcej'")
+    notify = text("app/modules/notifications/static/index.js")
+    assert "if(name==='notify-disable')return formDialog('Wyłącz odbiorcę'" in notify
+
+
+def test_every_page_says_what_it_is_for():
+    for path in [
+        STATIC / "app.js",
+        STATIC / "users.js",
+        *Path("app/modules").glob("*/static/index.js"),
+    ]:
+        for match in re.finditer(r"sdk\.page\(\{id:'([a-z-]+)'(.*?)\}\);", text(path), re.S):
+            if match.group(1) == "location":
+                continue  # The location page shows the client name under its own title.
+            described = "description:" in match.group(2)
+            assert described or "description:{" in text(path), match.group(1)
+
+
+def test_text_under_12px_only_in_labels():
+    small = []
+    for css in Path("app/static/css").glob("*.css"):
+        for line in text(css).splitlines():
+            size = re.search(r"font-size: ?(\d+(?:\.\d+)?)px", line)
+            if size and float(size.group(1)) < 12:
+                small.append(line.split("{")[0].strip())
+    # Only short labels (brand, menu, footer, table headers), the print-out and the probe's
+    # own terminal screen may be smaller than 12 px.
+    labels = {".eyebrow", "th", ".page-footer", ".probe-screen", ".nav-item small", ".brand small"}
+    labels |= {".nav-group-label", ".sidebar-bottom small", ".operator::before", "@media print"}
+    assert set(small) <= labels, small

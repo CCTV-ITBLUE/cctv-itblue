@@ -11,9 +11,9 @@
 .widget-list { list-style: none; margin: 0; padding: 0; }
 .widget-list li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); padding: var(--s2) 0; }
 .widget-list li + li { border-top: 1px solid var(--line); }
-.widget-list small { display: block; color: var(--muted); font-size: 12px; }
+.widget-list small { display: block; color: var(--muted); font-size: 13px; }
 .widget-item { min-width: 0; overflow-wrap: anywhere; }
-.widget-meta { color: var(--muted); font-size: 12px; white-space: nowrap; text-align: right; }
+.widget-meta { color: var(--muted); font-size: 13px; white-space: nowrap; text-align: right; }
 
 /* Buttons: one height, three weights (primary, secondary, quiet) plus danger. */
 .primary, .secondary, .quiet, .danger, .icon-button { border: 1px solid transparent; border-radius: var(--r-sm); padding: 8px 14px; min-height: 36px; font-weight: 550; font-size: 13px; white-space: nowrap; }
@@ -27,10 +27,10 @@
 .danger:hover { background: #57323a; }
 .icon-button { padding: 0 10px; background: transparent; color: var(--muted); font-size: 25px; }
 .actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.actions button { padding: 6px 11px; font-size: 12px; min-height: 32px; }
+.actions button { padding: 6px 11px; font-size: 13px; min-height: 32px; }
 
 /* Status chip: dot + word, colour is only reinforcement. */
-.badge { font-size: 11px; font-weight: 650; padding: 4px 9px; border-radius: 999px; display: inline-flex; align-items: center; white-space: nowrap; background: #303844; color: #b8c3d0; }
+.badge { font-size: 12px; font-weight: 650; padding: 4px 9px; border-radius: 999px; display: inline-flex; align-items: center; white-space: nowrap; background: #303844; color: #b8c3d0; }
 .badge::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; }
 .badge.ok { background: #203b2d; color: #87dfa3; }
 .badge.warn { background: #413922; color: #f0ca7d; }
@@ -42,10 +42,10 @@
 .stat { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); padding: var(--s4) var(--s4); min-height: 96px; }
 .stat-top { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
 .stat-number { font-size: 30px; font-weight: 650; letter-spacing: -.03em; line-height: 1.25; margin-top: var(--s2); font-variant-numeric: tabular-nums; }
-.stat-foot { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.stat-foot { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .section-title { display: flex; align-items: center; justify-content: space-between; margin: var(--s5) 0 var(--s3); gap: var(--s3); }
 .section-title h2 { font-size: 17px; margin: 0; }
-.section-title span { font-size: 12px; color: var(--muted); }
+.section-title span { font-size: 13px; color: var(--muted); }
 
 /* Lists: one bordered surface, one hairline per row (clients, locations, probes, incidents). */
 .card-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); overflow: hidden; }
@@ -58,7 +58,7 @@
 .row-title p { margin: 3px 0 0; }
 .row-icon { width: 40px; height: 40px; display: grid; place-items: center; background: #283540; color: var(--accent); border: 1px solid #344855; border-radius: var(--r-md); font-size: 21px; flex: none; }
 .row-meta { display: flex; align-items: center; gap: var(--s5); flex-wrap: wrap; justify-content: flex-end; }
-.row-meta p { margin: 0; font-size: 12px; color: var(--muted); }
+.row-meta p { margin: 0; font-size: 13px; color: var(--muted); }
 .row-meta strong { display: block; color: var(--text); font-size: 15px; font-weight: 550; }
 
 /* Device tiles: status stripe on the left edge. */
@@ -69,9 +69,9 @@
 .device-card:has(.badge.bad) { border-left-color: var(--bad); }
 .device-card-header { padding: var(--s4) var(--s4) var(--s2); display: flex; justify-content: space-between; gap: var(--s3); align-items: flex-start; }
 .device-card h3 { margin: 0; font-size: 16px; }
-.device-card .address { font-family: ui-monospace, monospace; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.device-card .address { font-family: ui-monospace, monospace; color: var(--muted); font-size: 13px; margin-top: 4px; }
 .device-card-body { padding: 0 var(--s4) var(--s3); flex: 1; }
-.device-card-body p { font-size: 12.5px; color: var(--muted); margin: 4px 0; }
+.device-card-body p { font-size: 13.5px; color: var(--muted); margin: 4px 0; }
 .device-card-body .advice { color: #c3ccd7; margin: var(--s3) 0 0; }
 .device-card .actions { border-top: 1px solid var(--line); padding: var(--s3) var(--s4); }
 
@@ -131,8 +131,8 @@ tbody tr:hover { background: #242e39; }
 /* Labelled facts under a row title: "Etykieta  wartość" pairs that wrap on narrow screens. */
 .facts { display: flex; flex-wrap: wrap; gap: 2px var(--s5); margin: var(--s2) 0 0; }
 .facts p { margin: 0; font-size: 13px; color: var(--text); }
-.facts p span { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.facts-line { font-size: 12px; color: var(--muted); margin-top: var(--s2); }
+.facts p span { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.facts-line { font-size: 13px; color: var(--muted); margin-top: var(--s2); }
 .enrollment { margin-bottom: var(--s4); }
 .row-card > .actions { max-width: 48%; justify-content: flex-end; }
 @media (max-width: 1100px) { .row-card > .actions { max-width: none; justify-content: flex-start; width: 100%; } }
@@ -140,10 +140,10 @@ tbody tr:hover { background: #242e39; }
 .checks { list-style: none; margin: var(--s3) 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); }
 .checks li { display: grid; grid-template-columns: 120px 140px 1fr; gap: var(--s3); align-items: start; padding: var(--s2) var(--s3); font-size: 13px; }
 .checks li + li { border-top: 1px solid var(--line); }
-.checks .badge { justify-self: start; }
+.checks .badge { justify-self: start; max-width: 100%; white-space: normal; }
 .checks em { display: block; font-style: normal; margin-top: 2px; }
-.checks em { color: #f0ca7d; font-size: 12px; }
-.checks small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.checks em { color: #f0ca7d; font-size: 13px; }
+.checks small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
 @media (max-width: 600px) { .checks li { grid-template-columns: 120px 1fr; } .checks li > span:last-child { grid-column: 1 / -1; } }
 
 dialog.live-wide { width: min(1240px, calc(100% - 32px)); }

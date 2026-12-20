@@ -50,10 +50,10 @@ export function register(sdk){
  if(name==='notify-add')return add();if(name==='notify-telegram')return addTelegram();if(name==='notify-set-bot')return setBot();if(name==='notify-set-email')return setEmail();if(name==='notify-remove-channel')return removeChannel(id);if(name==='notify-push')return push();
  if(name==='notify-copy'){await navigator.clipboard.writeText(id);return toast('Link skopiowany');}
  if(name==='notify-test'){await api(`/notifications/targets/${id}/test`,'POST');return saved('Test dodany do kolejki wysyłki.');}
- if(name==='notify-disable'){await api(`/notifications/targets/${id}`,'DELETE');return saved('Odbiorca wyłączony');}
+ if(name==='notify-disable')return formDialog('Wyłącz odbiorcę','<p>Ten odbiorca przestanie dostawać alarmy. Żeby go przywrócić, trzeba go dodać od nowa.</p>',async()=>{await api(`/notifications/targets/${id}`,'DELETE');await saved('Odbiorca wyłączony');},'Wyłącz');
  if(name==='notify-retry'){await api(`/notifications/deliveries/${id}/retry`,'POST');return saved('Zaplanowano ponowienie');}
  if(name==='notify-cancel'){await api(`/notifications/deliveries/${id}/cancel`,'POST');return saved('Wysyłka anulowana; historia prób zachowana.');}
  if(name==='notify-history'){const rows=await api(`/notifications/deliveries/${id}/attempts`);sdk.modal('Historia prób',rows.length?table(['Próba','Początek','Koniec','Stan','Kod'],rows.map(r=>[r.number,esc(fmt(r.started_at)),esc(fmt(r.finished_at)),esc(status[r.status]||r.status),esc(r.error_code||'—')])):empty('Brak prób','Wysyłka oczekuje na wykonanie.'));}
  }
- sdk.page({id:'notifications',group:'System',title:'Kanały powiadomień',order:60,description:'Kanały alarmowe i kontrola doręczeń.',render,action});
+ sdk.page({id:'notifications',group:'System',title:'Kanały powiadomień',order:60,description:'Telegram, e-mail i push: połączenie kanałów i stan wysyłek.',render,action});
 }

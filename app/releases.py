@@ -27,6 +27,19 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.15.0",
+        changes=(
+            "Incydenty pogrupowane po lokalizacjach: najpierw nieprzyjęte, potem przyjęte, na "
+            "końcu zamknięte. Jedno pole wyszukiwania zamiast dwóch.",
+            "Klienci: Archiwizuj schowane pod „Więcej”, z wpisaniem nazwy. Wyłączenie odbiorcy "
+            "powiadomień wymaga potwierdzenia.",
+            "Każda strona ma jednozdaniowy opis, a drobny tekst jest większy (co najmniej 13 px).",
+            "Dane techniczne sondy (IP, MAC, kolejka) w zakładce lokalizacji są pod rozwijanym "
+            "„Dane techniczne”.",
+            "Kod panelu podzielony na mniejsze pliki; działanie bez zmian.",
+        ),
+    ),
+    Release(
         version="1.14.0",
         changes=(
             "Strona lokalizacji: wszystko o jednym miejscu w zakładkach Kamery, Sonda, "
