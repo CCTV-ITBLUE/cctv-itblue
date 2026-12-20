@@ -2,13 +2,16 @@
 
 Started by the probe program. Reads the cameras to watch from stdin (with credentials, never in
 argv or the environment) and writes short JSON lines to stdout: picture states, numbers and its
-own work counters. No frame and no address is ever written out or saved.
+own work counters. No address is ever written out, and no frame is saved: once a minute a small
+thumbnail (480×270, JPEG) of each camera goes to the probe program, which keeps only the newest
+in memory for the panel's tiles.
 
 guard: a lasting connection to the camera's lighter stream, a frame looked at every second.
 patrol: short visits, two frames about two seconds apart, every PATROL_EVERY_S, sooner when a
 look suggested trouble.
 """
 
+import base64
 import json
 import os
 import random
@@ -18,6 +21,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from agent.diagnostics import light_path, rtsp_url
+from agent.frame import encode_jpeg
+from agent.image_limits import THUMB_MAX_BYTES, THUMB_QUALITIES, THUMB_SIZE
 from agent.picture import Judge, look
 
 PATROL_EVERY_S = 45
@@ -26,6 +31,7 @@ PATROL_WORKERS = 4  # visits at once
 VISIT_GAP_S = 2
 GUARD_EVERY_S = 1.0
 SAMPLE_EVERY_S = 30  # numbers for the probe's results
+THUMB_EVERY_S = 60  # a thumbnail for the panel
 STATS_EVERY_S = 60
 TIMEOUT_MS = 5000
 RETRY_S = (2, 5, 10, 30, 60)  # after a stream that worked broke
@@ -111,6 +117,7 @@ class Camera:
         self.lock = threading.Lock()
         self.judge = Judge(time.monotonic())
         self.sampled = 0.0
+        self.thumbed = -THUMB_EVERY_S
         self.live = None
         self.due = time.monotonic() + random.uniform(1, PATROL_EVERY_S)
         self.visiting = False
@@ -148,6 +155,22 @@ class Camera:
                 state=judge.state,
                 change=None if judge.change is None else round(judge.change, 2),
                 **seen.numbers(),
+            )
+        if started - self.thumbed >= THUMB_EVERY_S:
+            self.thumbed = started
+            self.thumb(image)
+
+    def thumb(self, image):
+        try:
+            jpeg = encode_jpeg(self.cv2, image, THUMB_QUALITIES, THUMB_SIZE, THUMB_MAX_BYTES)
+        except Exception:
+            return  # The tiles keep the previous picture; watching goes on.
+        if jpeg and len(jpeg) <= THUMB_MAX_BYTES:
+            emit(
+                t="thumb",
+                id=self.id,
+                at=round(time.time(), 3),
+                jpeg=base64.b64encode(jpeg).decode(),
             )
 
     def relearn(self):

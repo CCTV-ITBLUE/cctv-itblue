@@ -102,7 +102,7 @@ function placeCamera(d,[level,word]){
         <div class="actions">${button('Historia pomiarów','history',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}</div>
         ${sdk.isAdmin()?`<div class="actions place-risky">${button('Usuń kamerę','remove-device',d.id,'danger')}</div>`:''}`;
     return `<article class="cam-tile ${level}">
-        <div class="cam-media">${blind?W.blindIcon:W.cameraIcon}${live?`<button type="button" class="secondary" data-action="live" data-id="${esc(d.id)}">Podgląd</button>`:''}</div>
+        <div class="cam-media" ${live?W.thumbMedia(d.id,d.location_id):''}>${live?W.thumbImage(d.id):''}${blind?W.blindIcon:W.cameraIcon}${live?`<div class="cam-media-actions"><button type="button" class="secondary" data-action="live" data-id="${esc(d.id)}">Podgląd</button>${W.thumbSupported(d.location_id)?`<button type="button" class="quiet" data-action="thumb-again" data-id="${esc(d.id)}" aria-label="Odśwież obraz: ${esc(d.name)}">Odśwież obraz</button>`:''}</div>`:''}</div>
         <div class="cam-body"><div class="cam-head"><h3>${esc(d.name)}</h3><span class="now-pill ${level}">${esc(word)}</span></div>
         <p class="cam-meta">${esc(meta)}</p>
         ${advice?`<p class="advice">${esc(advice)}</p>`:''}

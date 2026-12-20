@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.kernel import agent_packages, camera_preview, probes, recorders
+from app.kernel import agent_packages, camera_preview, probes, recorders, thumbnails
 from app.kernel.database import get_db
 from app.kernel.models import Probe, ProbeInvitation, ProbeStatus, utc_now
 from app.kernel.probe_enrollment import PEM, issue_certificate
@@ -217,6 +217,13 @@ def frame_probe(probe=Depends(require_certificate), db=Depends(get_db)):
 @router.post("/camera-previews/{preview_id}/frame")
 async def upload_frame(preview_id: uuid.UUID, request: Request, probe=Depends(frame_probe)):
     return await camera_preview.upload_frame(preview_id, request, probe)
+
+
+@router.post("/camera-previews/{job_id}/thumbnails/{device_id}")
+async def upload_thumbnail(
+    job_id: uuid.UUID, device_id: uuid.UUID, request: Request, probe=Depends(frame_probe)
+):
+    return await thumbnails.upload(job_id, device_id, request, probe)
 
 
 @router.post("/camera-previews/{preview_id}/result")

@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agent.image_limits import MAX_JPEG_BASE64, MAX_JPEG_BYTES
+from app.kernel import thumbnails
 from app.kernel.database import get_db
 from app.kernel.models import Device, Location, Operator, Probe, ProbeStatus
 from app.kernel.probe_wait import PREVIEW, ProbeWaits
@@ -670,7 +671,7 @@ def claim_preview(
             return {"test": None}
         supported = frozenset(
             name
-            for name in ("Snapshot", "Live", "Parameters", "Discovery", "Recorder")
+            for name in ("Snapshot", "Live", "Parameters", "Discovery", "Recorder", "Thumbnails")
             if request.headers.get("X-Probe-" + name) == "1"
         )
         # Added in agent 0.8.0; an older one shows a single camera at a time.
@@ -715,7 +716,8 @@ def claim_preview(
                     "inspect_recorder": job.inspect_recorder,
                 }
             }
-    return {"test": None}
+    # Thumbnails after any work a person waits for in a window.
+    return {"test": thumbnails.claim(request, probe, db, supported)}
 
 
 def finish_preview(

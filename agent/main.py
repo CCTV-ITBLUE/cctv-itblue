@@ -150,6 +150,7 @@ class Probe:
         self.known_recorders = {}  # as the central last told; empty with a central before 1.6.0
         self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
+        self.thumb_lock = threading.Lock()
         self.quick = QuickChecks(self)
         self.image_wanted = False  # until the central says it reads picture numbers
         self.load_wanted = False  # until the central says it keeps load samples
@@ -589,10 +590,15 @@ class Probe:
                 "X-Probe-Parameters": "1",
                 "X-Probe-Discovery": "1",
                 "X-Probe-Recorder": "1",
+                "X-Probe-Thumbnails": "1",
             },
         )["test"]
         if test is None:
             return False
+        if test.get("thumbnails") is not None:
+            # Its own thread: a dozen cameras take a while, other work must not wait for them.
+            threading.Thread(target=self.thumbs_once, args=(test,), daemon=True).start()
+            return True
         if test.get("inspect_recorder"):
             with self.recorder_lock:
                 inspection = inspect_recorder(test["task"])
@@ -646,6 +652,59 @@ class Probe:
             feedback["image"] = base64.b64encode(result["image"]).decode("ascii")
         self.request("POST", f"camera-previews/{test['id']}/result", json=feedback)
         return True
+
+    def take_thumb(self, task):
+        """A small picture of one camera for the panel's tile, or None."""
+        jpeg = self.picture.thumb(task["id"])
+        if jpeg or task["id"] in self.login_refused:
+            return jpeg  # A refused login is not tried again: the camera could lock out.
+        light = (
+            {**task, "light": True}
+            if task.get("camera_profile") == "onvif"
+            else {**task, "rtsp_path": light_path(task.get("rtsp_path") or "/")}
+            if light_path(task.get("rtsp_path") or "/")
+            else None
+        )
+        for variant in (light, task):
+            if variant is None or self.closing():
+                continue
+            with self.diagnostic_lock:  # One decoder at a time; tests keep their place.
+                result = diagnose({**variant, "thumb": True}, explain=True, snapshot=True)
+            if result.get("outcome") == "online" and result.get("image"):
+                return result["image"]
+            if result.get("outcome") == "auth_error":
+                return None
+        return None
+
+    def thumbs_once(self, test):
+        with self.thumb_lock:  # One job at a time, also for a probe of several locations.
+            client = None
+            try:
+                client = self.stream_client()
+                for item in test["thumbnails"]:
+                    if self.closing():
+                        break
+                    try:
+                        jpeg = self.take_thumb(item["task"])
+                    except Exception as exc:
+                        log.warning("Miniatura nieudana (%s).", type(exc).__name__)
+                        jpeg = None
+                    try:
+                        response = client.post(
+                            f"camera-previews/{test['id']}/thumbnails/{item['device_id']}",
+                            content=jpeg or b"",
+                            headers={"Content-Type": "image/jpeg"},
+                            timeout=8,
+                        )
+                    finally:
+                        usage.settle(client, usage.PREVIEW)
+                    if response.status_code >= 400 or not response.json().get("active"):
+                        break  # Nobody waits any more, or the job ended.
+            except Exception as exc:
+                log.warning("Miniatury przerwane (%s).", type(exc).__name__)
+            finally:
+                if client is not None:
+                    client.close()
 
     def stream_client(self):
         """A connection of its own for one live view, so pictures never delay alarms or tests."""

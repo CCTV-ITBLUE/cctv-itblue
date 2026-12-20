@@ -107,7 +107,7 @@
 .import-list .import-state.green { color: var(--green); }
 
 /* Użytkownik: only viewing, testing and handling alarms; the central refuses the rest anyway. */
-body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-take"]):not([data-action="place-filter"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
+body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-take"]):not([data-action="place-filter"]):not([data-action="thumb-again"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
 fieldset{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin:0 0 var(--s4);display:grid;gap:var(--s2)}
 fieldset[hidden]{display:none}
 fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
@@ -306,6 +306,15 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .cam-tile.warning { border: 2px solid var(--yellow); }
 .cam-media { aspect-ratio: 16 / 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); background: #0c1016; color: var(--muted); }
 .cam-tile.fault .cam-media { color: var(--red); }
+/* Miniatury: zdjęcie wypełnia pole, ikona chowa się pod nim, przyciski i czas leżą na zdjęciu. */
+.cam-media, .now-media { position: relative; overflow: hidden; }
+.cam-media .thumb, .now-media .thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+[data-has-thumb] > svg { visibility: hidden; }
+.cam-media-actions { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); }
+[data-has-thumb] > .cam-media-actions, [data-has-thumb] > button { position: absolute; left: var(--s3); bottom: var(--s3); justify-content: flex-start; }
+[data-has-thumb] .cam-media-actions .quiet { background: rgba(12, 16, 22, .8); color: #e6edf5; }
+.thumb-at { position: absolute; right: var(--s2); top: var(--s2); padding: 2px 6px; border-radius: 4px; background: rgba(12, 16, 22, .8); color: #e6edf5; font-size: .75rem; }
+.cam-tile.fault [data-has-thumb]::after, .now-alarm.fault [data-has-thumb]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--red); pointer-events: none; }
 .cam-body { padding: var(--s3) var(--s4) var(--s4); display: flex; flex-direction: column; gap: var(--s2); }
 .cam-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
 .cam-head h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
@@ -315,4 +324,7 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 @media (max-width: 760px) {
   .cam-media { aspect-ratio: auto; flex-direction: row; padding: var(--s3); }
   .cam-media svg { width: 30px; height: 30px; }
+}
+@media (max-width: 760px) {
+  .cam-media[data-has-thumb], .now-media[data-has-thumb] { aspect-ratio: 16 / 9; flex-basis: auto; }
 }

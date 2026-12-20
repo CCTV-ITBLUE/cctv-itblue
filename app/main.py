@@ -18,6 +18,7 @@ from app.kernel import (
     probe_usage,
     probe_v2_api,
     recorders,
+    thumbnails,
     users,
 )
 from app.kernel.assets import PanelAssets
@@ -52,6 +53,7 @@ def create_app(settings=None, engine=None):
     app.state.dummy_hash = hash_password("dummy-password-never-used-for-login")
     app.state.modules = Registry(settings.enabled_modules)
     app.state.camera_previews = camera_preview.CameraPreviews()
+    app.state.thumbnails = thumbnails.Thumbnails()
     app.include_router(recorders.router)
     app.include_router(admin.router)
     app.include_router(users.router)
@@ -60,6 +62,7 @@ def create_app(settings=None, engine=None):
     app.include_router(probe_enrollment.router)
     app.include_router(probe_v2_api.router)
     app.include_router(camera_preview.router)
+    app.include_router(thumbnails.router)
     app.state.modules.mount(app)
     static = Path(__file__).parent / "static"
     assets = PanelAssets(

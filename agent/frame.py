@@ -7,14 +7,14 @@ import sys
 import time
 
 from agent.diagnostics import rtsp_url
-from agent.image_limits import MAX_JPEG_BYTES
+from agent.image_limits import MAX_JPEG_BYTES, THUMB_MAX_BYTES, THUMB_QUALITIES, THUMB_SIZE
 
 LIVE_QUALITIES = (50, 40, 30)  # moving pictures need less than a still at 80
 
 
-def encode_jpeg(cv2, image, qualities=(80, 60, 40)):
+def encode_jpeg(cv2, image, qualities=(80, 60, 40), size=(960, 540), limit=MAX_JPEG_BYTES):
     height, width = image.shape[:2]
-    scale = min(960 / width, 540 / height, 1)
+    scale = min(size[0] / width, size[1] / height, 1)
     if scale < 1:
         image = cv2.resize(
             image,
@@ -24,7 +24,7 @@ def encode_jpeg(cv2, image, qualities=(80, 60, 40)):
     for quality in qualities:
         options = [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_OPTIMIZE, 1]
         encoded, jpeg = cv2.imencode(".jpg", image, options)
-        if encoded and jpeg.size <= MAX_JPEG_BYTES:
+        if encoded and jpeg.size <= limit:
             return jpeg.tobytes()
     return None
 
@@ -63,7 +63,11 @@ def main():
         ok, image = cap.read()
         if ok and image is not None and image.size > 0:
             if task.get("snapshot"):
-                jpeg = encode_jpeg(cv2, image)
+                jpeg = (
+                    encode_jpeg(cv2, image, THUMB_QUALITIES, THUMB_SIZE, THUMB_MAX_BYTES)
+                    if task.get("thumb")
+                    else encode_jpeg(cv2, image)
+                )
                 if jpeg is None:
                     return 1
                 sys.stdout.buffer.write(jpeg)

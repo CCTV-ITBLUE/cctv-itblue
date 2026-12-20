@@ -3,6 +3,7 @@ import {install as probes} from './probes.js';
 import {install as live} from './live.js';
 import {install as now} from './now.js';
 import {install as location} from './location.js';
+import {install as thumbs} from './thumbs.js';
 import {install as devices} from './devices.js';
 import {install as forms} from './forms.js';
 import {install as actions} from './actions.js';
@@ -15,6 +16,7 @@ probes(W,sdk);
 live(W,sdk);
 now(W,sdk);
 location(W,sdk);
+thumbs(W,sdk);
 devices(W,sdk);
 forms(W,sdk);
 actions(W,sdk);
@@ -58,6 +60,7 @@ async function render(){
  $('#page-body').innerHTML=html;
  if(S.page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
  $('#probe-search')?.addEventListener('input',e=>filterFoundProbes(e.target.value));
+ W.thumbsAfterRender();
  if($('#dashboard-widgets'))await Promise.all([sdk.renderWidgets($('#dashboard-top'),true),sdk.renderWidgets($('#dashboard-widgets'))]);
 }
 for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,location:21,organizations:10,locations:20,devices:30,probes:40,events:90}[id],

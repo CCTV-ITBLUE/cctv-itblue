@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.18.0 — etap 7: miniatury z kamer (sonda 1.8.0)
+
+- Kafle kamer na ekranie lokalizacji i karty alarmów na ekranie Teraz pokazują małe zdjęcie z kamery (480×270) z godziną jego zrobienia. Panel pyta co 3 minuty, tylko gdy strona jest widoczna; „Odśwież obraz” prosi o nowe zdjęcie jednej kamery (nie częściej niż co 15 s).
+- Centrala: `POST /api/v1/locations/{id}/thumbnails` (jedno zlecenie na lokalizację, wspólne dla wszystkich patrzących), `GET /api/v1/devices/{id}/thumbnail`. Zdjęcia tylko w pamięci procesu (najwyżej 5 min, razem do 10 MB), bez bazy, kopii i dzienników; tylko dla osób widzących lokalizację. Kamery wyłączone i z zablokowanym logowaniem są pomijane. Bez migracji.
+- Sonda 1.8.0: zgłasza `X-Probe-Thumbnails`; kamery w trybie ochrony i patrolu dają ostatnią klatkę z pilnowania obrazu (do 90 s), pozostałe — jedno zdjęcie przez lżejszy strumień, po kolei, z pominięciem kamer z odrzuconym hasłem. Wysyłka: `POST /api/v2/probes/camera-previews/{zlecenie}/thumbnails/{kamera}`.
+- Ze starszą sondą panel zostawia ikonę i przycisk „Podgląd”.
+
 ## 1.17.2 — etap 7: ekran Lokalizacja
 
 - Ekran lokalizacji: otwarte alarmy tej lokalizacji na górze, w tych samych kartach co na ekranie Teraz (zwarte wiersze, z „Przyjmuję”); problem bez alarmu w karcie „do sprawdzenia”. Kamery jako kafle z miejscem na obraz i przyciskiem „Podgląd”: nazwa, stan zwykłymi słowami (otwarty alarm obrazu ma pierwszeństwo, np. „Zakrycie kamery”), tryb pilnowania obrazu, czas ostatniego testu, rada i przyciski Testuj i Obraz; adres i ustawienia w „Szczegóły”. Filtr „Wszystkie / Z problemem”. Zakładki w jednym rzędzie (wcześniej układały się w kolumnie), na telefonie zawijane. Po niezależnym przeglądzie: powód stanu lokalizacji widać zawsze (także przy otwartych alarmach kamer), bez drugiego „Przyjmuję” dla całej lokalizacji nad kartami alarmów; jeden przycisk „Podgląd wszystkich kamer”; filtr kamer działa jak dotąd z polem „Filtruj”; filtr „Z problemem” nie włącza się sam po zniknięciu problemów.

@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.18.0",
+        changes=(
+            "Zdjęcia z kamer w kaflach lokalizacji i na kartach alarmów na ekranie Teraz, "
+            "odświeżane co 3 minuty, gdy ktoś patrzy, i przyciskiem „Odśwież obraz”.",
+            "Zdjęcia są tylko w pamięci centrali przez kilka minut, bez zapisu w bazie i kopiach; "
+            "widzą je tylko osoby z dostępem do lokalizacji. Wymaga sondy 1.8.0.",
+        ),
+    ),
+    Release(
         version="1.17.2",
         changes=(
             "Nowy ekran lokalizacji: alarmy tej lokalizacji na górze z przyciskiem „Przyjmuję”, "

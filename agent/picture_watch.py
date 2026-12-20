@@ -2,6 +2,8 @@
 what it reports, and restarts it after a crash. Without a working child the probe tests cameras
 exactly as before."""
 
+import base64
+import binascii
 import json
 import logging
 import subprocess
@@ -10,9 +12,12 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from agent.image_limits import THUMB_MAX_BYTES
+
 log = logging.getLogger("cctv.agent")
 
 SAMPLE_FRESH_S = 600
+THUMB_FRESH_S = 90  # older: the probe takes a new picture for the panel
 RESTART_S = (5, 15, 60, 300)
 STATES = {"learning", "ok", "covered", "moved", "frozen"}
 
@@ -39,6 +44,16 @@ def camera_of(task):
     return {k: task.get(k) for k in keys}
 
 
+def thumb_bytes(text):
+    try:
+        jpeg = base64.b64decode(text or "", validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if len(jpeg) > THUMB_MAX_BYTES or not jpeg.startswith(b"\xff\xd8"):
+        return None
+    return jpeg
+
+
 class PictureWatch:
     def __init__(self, on_change=None, command=None):
         self.on_change = on_change or (lambda id, what: None)
@@ -51,6 +66,7 @@ class PictureWatch:
         self.samples = {}  # id -> numbers with "at"
         self.frames_at = {}  # id -> monotonic time of the latest "live" report
         self.live = {}
+        self.thumbs = {}  # id -> (epoch, JPEG): only the newest, only in memory
         self.stats = []  # what the child counted, one entry a minute
         self.failures = 0
         self.retry_at = 0.0
@@ -67,7 +83,7 @@ class PictureWatch:
         with self.lock:
             self.cameras = cameras
             known = {c["id"] for c in cameras}
-            for memory in (self.states, self.samples, self.live, self.frames_at):
+            for memory in (self.states, self.samples, self.live, self.frames_at, self.thumbs):
                 for id in set(memory) - known:
                     memory.pop(id, None)
         self.ensure()
@@ -143,6 +159,14 @@ class PictureWatch:
             report["watched_since"] = moment(state["started"])
         return report
 
+    def thumb(self, id):
+        """The newest thumbnail of a watched camera, when it is fresh."""
+        with self.lock:
+            taken = self.thumbs.get(id)
+        if not taken or time.time() - taken[0] > THUMB_FRESH_S:
+            return None
+        return taken[1]
+
     def take_stats(self):
         with self.lock:
             taken, self.stats = self.stats, []
@@ -193,6 +217,10 @@ class PictureWatch:
                 if self.live[id]:
                     self.frames_at[id] = time.monotonic()
                 changed = "stream"
+            elif kind == "thumb":
+                jpeg = thumb_bytes(message.get("jpeg"))
+                if jpeg:
+                    self.thumbs[id] = (float(message["at"]), jpeg)
             elif kind == "stats":
                 self.stats.append(message)
                 del self.stats[:-30]

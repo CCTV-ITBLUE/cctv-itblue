@@ -763,6 +763,7 @@ def extra_locations(
     refuse_shared_address(db, probe.location_id)
     db.commit()
     request.app.state.camera_previews.drop(id, current - wanted)
+    request.app.state.thumbnails.drop(id, current - wanted)
     return {"id": id}
 
 

@@ -111,7 +111,7 @@ function alarmCard(i,index,here=null){
         :`<button type="button" class="primary now-take" data-action="now-take" data-id="${esc(i.id)}">Przyjmuję, zajmę się tym</button>`;
     const watch=live?`<button type="button" class="secondary" data-action="live" data-id="${esc(device.id)}">Obraz na żywo</button>`:'';
     return `<article class="now-alarm ${slow?'warning':'fault'}${i.acknowledged_at?' taken':''}${compact?' compact':''}">
-        ${compact?'':`<div class="now-media">${symbol}${watch}</div>`}
+        ${compact?'':`<div class="now-media" ${live?W.thumbMedia(device.id,device.location_id):''}>${live?W.thumbImage(device.id):''}${symbol}${watch}</div>`}
         <div class="now-alarm-body">
             <span class="now-chip">${esc(name)}</span>
             <h3>${esc(i.subject||i.device||i.location||'Alarm')}</h3>

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from agent import usage
 from agent.main import KEEPALIVE
 from agent.main import Probe as Worker
-from app.kernel import camera_preview, probes, recorders
+from app.kernel import camera_preview, probes, recorders, thumbnails
 from app.kernel.admin import active_item
 from app.kernel.database import get_db
 from app.kernel.models import Location, Probe, ProbeStatus
@@ -109,6 +109,13 @@ def claim_preview(request: Request, probe=Depends(require_probe), db=Depends(get
 @router.post("/camera-previews/{preview_id}/frame")
 async def upload_frame(preview_id: uuid.UUID, request: Request, probe=Depends(require_probe)):
     return await camera_preview.upload_frame(preview_id, request, probe)
+
+
+@router.post("/camera-previews/{job_id}/thumbnails/{device_id}")
+async def upload_thumbnail(
+    job_id: uuid.UUID, device_id: uuid.UUID, request: Request, probe=Depends(require_probe)
+):
+    return await thumbnails.upload(job_id, device_id, request, probe)
 
 
 @router.post("/camera-previews/{preview_id}/result")
