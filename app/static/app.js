@@ -132,7 +132,7 @@ $('#mine').addEventListener('click',()=>navigate('my-notifications'));
 $('#refresh').addEventListener('click',()=>refresh(true));
 // Generic list tools: a text filter and a count for any page that renders cards, tiles or table rows.
 // A report is never filtered: its print-out must hold every camera, as the CSV does.
-const listItems=()=>route[0]==='reports'?[]:[...document.querySelectorAll('#page-body .card-list:not(.enrollment)>*, #page-body .device-grid>*, #page-body .place-list>*, #page-body tbody tr:not(.fixed-table *)')];
+const listItems=()=>route[0]==='reports'?[]:[...document.querySelectorAll('#page-body .card-list:not(.enrollment)>*, #page-body .device-grid>*, #page-body .place-list>*, #page-body .cam-grid>*, #page-body tbody tr:not(.fixed-table *)')];
 function listTools(){
  const items=listItems(),own=Boolean($('#page-body [data-own-search]'));
  const worthIt=items.length>=8||Boolean(listQuery&&items.length);

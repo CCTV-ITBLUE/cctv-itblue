@@ -27,6 +27,14 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.17.2",
+        changes=(
+            "Nowy ekran lokalizacji: alarmy tej lokalizacji na górze z przyciskiem „Przyjmuję”, "
+            "kamery jako kafle ze stanem zwykłymi słowami i filtrem „Z problemem”.",
+            "Zakładki lokalizacji w jednym rzędzie zamiast w kolumnie.",
+        ),
+    ),
+    Release(
         version="1.17.1",
         changes=(
             "Nowy ekran Teraz: na górze jedno zdanie o stanie, a każdy alarm ma własną kartę "

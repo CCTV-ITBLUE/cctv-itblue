@@ -41,13 +41,14 @@ function locationPage(){
     sdk.heading?.(loc.name,[orgName(loc.organization_id),loc.address].filter(Boolean).join(' · '));
     // Etap 7: alarmy tej lokalizacji jak na ekranie Teraz (w zwartych wierszach, bo niżej są kafle kamer), każdy z przyciskiem Przyjmuję.
     const open=placeAlarms(loc.id).sort(W.alarmOrder);
-    const real=open.filter(i=>!i.drill);
-    const covered=health.level==='fault'?real.some(i=>i.severity!=='warning'):real.length>0;
-    const problem=(health.level==='fault'||health.level==='warning')&&!covered;
-    const card=(open.length?`<section class="now-alarms" aria-label="Alarmy">${open.map(i=>W.alarmCard(i,Infinity)).join('')}</section>`:'')
-        +(problem?`<div class="now-list place-problem">${nowCard(health,true)}</div>`
+    // Powód stanu lokalizacji jest tu zawsze widoczny (np. sonda bez dostępu przy otwartym alarmie kamery).
+    // Przyjmowanie całej lokalizacji tylko bez kart alarmów; podgląd wszystkich kamer jest w zakładce Kamery.
+    const problem=health.level==='fault'||health.level==='warning';
+    const grid=place.tab!=='kamery'&&liveCameras(loc.id).length>1;
+    const card=(open.length?`<section class="now-alarms" aria-label="Alarmy">${open.map(i=>W.alarmCard(i,Infinity,loc.id)).join('')}</section>`:'')
+        +(problem?`<div class="now-list place-problem">${nowCard(health,true,{ack:!open.length,grid})}</div>`
         :open.length?'':`<section class="place-state ${health.level}"><h2><span class="hidden-title">Stan lokalizacji: </span>${stateMark(health.level)}</h2><p>${esc(health.reason||(health.total?`Działa ${health.working} z ${plural(health.total,'kamery','kamer','kamer')}`:''))}</p>
-            ${liveCameras(loc.id).length>1?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',loc.id)}</div>`:''}</section>`);
+            ${grid?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',loc.id)}</div>`:''}</section>`);
     const tabList=`<nav class="place-tabs" aria-label="Części lokalizacji">${tabs.map(([id,label,count])=>
         `<button type="button" class="place-tab" aria-current="${place.tab===id?'page':'false'}" data-action="place-tab" data-id="${id}">${esc(label)}${count?` <span class="place-count">${count}</span>`:''}</button>`).join('')}</nav>`;
     const title=tabs.find(([id])=>id===place.tab)[1];
@@ -78,6 +79,7 @@ function placeCameras(loc){
         .sort((a,b)=>order[a[0][0]]-order[b[0][0]]||a[1].name.localeCompare(b[1].name,'pl',{numeric:true}));
     if(!all.length)return empty('Brak kamer','Dodaj kamerę albo zaimportuj ją z rejestratora.',sdk.isAdmin()?'Dodaj kamerę':'',sdk.isAdmin()?'new-device':'');
     const trouble=all.filter(([[level]])=>level==='fault'||level==='warning');
+    if(!trouble.length)place.problems=false;  // nowy problem później nie zawęża listy sam
     const only=place.problems&&trouble.length;
     const shown=only?trouble:all;
     const pick=(on,label,id)=>`<button type="button" class="place-filter" aria-pressed="${on}" data-action="place-filter" data-id="${id}">${esc(label)}</button>`;

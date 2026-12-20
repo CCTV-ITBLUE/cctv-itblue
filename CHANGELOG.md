@@ -1,8 +1,8 @@
 # Zmiany
 
-## Niewydane — etap 7: ekran Lokalizacja
+## 1.17.2 — etap 7: ekran Lokalizacja
 
-- Ekran lokalizacji: otwarte alarmy tej lokalizacji na górze, w tych samych kartach co na ekranie Teraz (zwarte wiersze, z „Przyjmuję”); problem bez alarmu w karcie „do sprawdzenia”. Kamery jako kafle z miejscem na obraz i przyciskiem „Podgląd”: nazwa, stan zwykłymi słowami (otwarty alarm obrazu ma pierwszeństwo, np. „Zakrycie kamery”), tryb pilnowania obrazu, czas ostatniego testu, rada i przyciski Testuj i Obraz; adres i ustawienia w „Szczegóły”. Filtr „Wszystkie / Z problemem”. Zakładki w jednym rzędzie (wcześniej układały się w kolumnie), na telefonie zawijane.
+- Ekran lokalizacji: otwarte alarmy tej lokalizacji na górze, w tych samych kartach co na ekranie Teraz (zwarte wiersze, z „Przyjmuję”); problem bez alarmu w karcie „do sprawdzenia”. Kamery jako kafle z miejscem na obraz i przyciskiem „Podgląd”: nazwa, stan zwykłymi słowami (otwarty alarm obrazu ma pierwszeństwo, np. „Zakrycie kamery”), tryb pilnowania obrazu, czas ostatniego testu, rada i przyciski Testuj i Obraz; adres i ustawienia w „Szczegóły”. Filtr „Wszystkie / Z problemem”. Zakładki w jednym rzędzie (wcześniej układały się w kolumnie), na telefonie zawijane. Po niezależnym przeglądzie: powód stanu lokalizacji widać zawsze (także przy otwartych alarmach kamer), bez drugiego „Przyjmuję” dla całej lokalizacji nad kartami alarmów; jeden przycisk „Podgląd wszystkich kamer”; filtr kamer działa jak dotąd z polem „Filtruj”; filtr „Z problemem” nie włącza się sam po zniknięciu problemów.
 
 ## 1.17.1 — etap 7: nowy ekran Teraz
 

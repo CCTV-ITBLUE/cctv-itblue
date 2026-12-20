@@ -91,7 +91,7 @@ function alarmOrder(a,b){
     // Najpierw te, których nikt nie przyjął, potem najstarsze.
     return (!!a.acknowledged_at-!!b.acknowledged_at)||String(a.opened_at).localeCompare(String(b.opened_at));
 }
-function alarmCard(i,index){
+function alarmCard(i,index,here=null){
     const compact=index>=bigAlarms;
     const device=i.device_id?state.devices.find(d=>d.id===i.device_id):null;
     const live=device&&device.is_active&&!device.auth_suspended_at;
@@ -118,7 +118,7 @@ function alarmCard(i,index){
             <p class="now-meta">${esc(meta)}</p>
             ${text&&!compact?`<p class="now-advice">${esc(text)}</p>`:''}
             <div class="now-actions">${taken}${compact?watch:''}
-                ${i.location_id?button(go,'place-open',i.location_id+'/'+tab):''}
+                ${i.location_id&&!(here===i.location_id&&tab==='kamery')?button(go,'place-open',i.location_id+'/'+tab):''}
                 ${sdk.hasPage('incidents')?button('Szczegóły','incident-open',i.id,'quiet'):''}
                 ${i.acknowledged_at?'':'<span class="now-nobody">Nikt jeszcze nie przyjął</span>'}</div>
         </div></article>`;
@@ -169,7 +169,7 @@ function dashboard(){
     return `<section class="now-head ${color}"><h2>${esc(title)}</h2>
         <p><i aria-hidden="true"></i>Działa ${working} z ${plural(total,'kamery','kamer','kamer')} w ${plural(health.length,'lokalizacji','lokalizacjach','lokalizacjach')}</p></section>
         <div id="dashboard-top" class="now-widgets" role="region" aria-label="Ostrzeżenia"></div>
-        ${shown.length?`<section class="now-alarms" aria-label="Alarmy">${shown.map(alarmCard).join('')}</section>`:''}
+        ${shown.length?`<section class="now-alarms" aria-label="Alarmy">${shown.map((i,n)=>alarmCard(i,n)).join('')}</section>`:''}
         ${open.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${open.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
         ${rest.length?`<section class="now-section" aria-labelledby="now-check"><h2 id="now-check">Do sprawdzenia</h2><div class="now-list">${rest.map(item=>nowCard(item)).join('')}</div>
             ${problems.length>rest.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-rest.length} kolejnych · pokaż wszystkie</button>`:''}</section>`:''}
@@ -178,7 +178,7 @@ function dashboard(){
         <div id="dashboard-widgets" class="now-widgets" role="region" aria-label="Centrala"></div>
         ${sdk.hasPage('incidents')?`<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty i historia →</button></p>`:''}`;
 }
-function nowCard(item,here=false){
+function nowCard(item,here=false,{ack=true,grid=true}={}){
     here=here===true;
     const open=(state.openIncidents||[]).filter(i=>(i.location_ids||[i.location_id]).includes(item.location.id));
     const since=open.reduce((a,i)=>!a||i.opened_at<a?i.opened_at:a,'');
@@ -188,7 +188,7 @@ function nowCard(item,here=false){
     const meta=[here?'':orgName(item.location.organization_id),since&&'od '+elapsedText(secondsAgo(since)),who].filter(Boolean).join(' · ');
     return `<article class="now-card ${item.level}"><div class="now-text"><h3>${stateMark(item.level)}${here?'':`<span>${esc(item.location.name)}</span>`}</h3>
         <p class="now-reason">${esc(item.reason)}</p><p class="now-meta">${esc(meta)}${item.total?` · ${item.working} z ${item.total} kamer działa`:''}</p></div>
-        <div class="now-actions">${waiting.length?button('Przyjmuję','now-ack',item.location.id,'primary'):''}${here?(liveCameras(item.location.id).length>1?button('Podgląd wszystkich kamer','live-grid',item.location.id):''):button('Otwórz','location-open',item.location.id)}</div></article>`;
+        <div class="now-actions">${ack&&waiting.length?button('Przyjmuję','now-ack',item.location.id,'primary'):''}${here?(grid&&liveCameras(item.location.id).length>1?button('Podgląd wszystkich kamer','live-grid',item.location.id):''):button('Otwórz','location-open',item.location.id)}</div></article>`;
 }
 function stateMark(level,word){const meta=overviewLevels.find(x=>x.id===level);return `<span class="state-mark ${level}"><i aria-hidden="true"></i>${esc(word||meta.one)}</span>`;}
 Object.assign(W,{alarmCard, alarmNames, alarmOrder, blindIcon, cameraIcon, dashboard, locationHealth, nameList, nowCard, overviewHealth, overviewRow, plural, stateMark});
