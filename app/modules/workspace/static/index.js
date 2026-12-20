@@ -67,7 +67,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
  createLabel:{organizations:'+ Dodaj klienta',locations:'+ Dodaj lokalizację',devices:'+ Dodaj urządzenie',probes:'+ Dodaj sondę'}[id],
  async render(args=[]){
     S.page=id;
-    if(id==='location'){if(place.id!==args[0])place.history=null;place.id=args[0]||'';place.tab=args[1]||'kamery';S.locationFilter=place.id;}
+    if(id==='location'){if(place.id!==args[0]){place.history=null;place.problems=false;}place.id=args[0]||'';place.tab=args[1]||'kamery';S.locationFilter=place.id;}
     // A Użytkownik gets only whether the probes work, not their addresses or controls.
     const keys=['dashboard','organizations','locations','devices',sdk.isAdmin()?'probes':'probes/brief','recorders'];
     if(id==='events')keys.push('events');

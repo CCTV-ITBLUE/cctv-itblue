@@ -1,5 +1,9 @@
 # Zmiany
 
+## Niewydane — etap 7: ekran Lokalizacja
+
+- Ekran lokalizacji: otwarte alarmy tej lokalizacji na górze, w tych samych kartach co na ekranie Teraz (zwarte wiersze, z „Przyjmuję”); problem bez alarmu w karcie „do sprawdzenia”. Kamery jako kafle z miejscem na obraz i przyciskiem „Podgląd”: nazwa, stan zwykłymi słowami (otwarty alarm obrazu ma pierwszeństwo, np. „Zakrycie kamery”), tryb pilnowania obrazu, czas ostatniego testu, rada i przyciski Testuj i Obraz; adres i ustawienia w „Szczegóły”. Filtr „Wszystkie / Z problemem”. Zakładki w jednym rzędzie (wcześniej układały się w kolumnie), na telefonie zawijane.
+
 ## 1.17.1 — etap 7: nowy ekran Teraz
 
 - Ekran Teraz od nowa (te same kolory panelu): na górze jedno zdanie o stanie („Jeden alarm czeka na Ciebie”, „Wszystko działa”). Każdy otwarty alarm ma własną kartę: krótka nazwa przyczyny, kamera, miejsce, od kiedy, rada zwykłymi słowami i przycisk „Przyjmuję, zajmę się tym” dla tego jednego alarmu; przyjęty pokazuje, kto i o której. Trzy pierwsze alarmy w dużych kartach z przyciskiem „Obraz na żywo”, kolejne w zwartych wierszach. Problemy bez alarmu w części „Do sprawdzenia”. Wszystkie lokalizacje jako kafle z paskiem stanu każdej kamery.

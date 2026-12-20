@@ -107,7 +107,7 @@
 .import-list .import-state.green { color: var(--green); }
 
 /* Użytkownik: only viewing, testing and handling alarms; the central refuses the rest anyway. */
-body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-take"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
+body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-take"]):not([data-action="place-filter"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
 fieldset{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin:0 0 var(--s4);display:grid;gap:var(--s2)}
 fieldset[hidden]{display:none}
 fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
@@ -186,7 +186,7 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .place-state h2 { margin: 0; font-size: 16px; }
 .place-state p { margin: 0; color: var(--muted); flex: 1 1 200px; }
 .place-state.setup { border-left-style: dashed; }
-.place-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: var(--s4) 0 var(--s4); overflow-x: auto; scrollbar-width: none; }
+.place-tabs { display: flex; flex-direction: row; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: var(--s4) 0 var(--s4); overflow-x: auto; scrollbar-width: none; }
 .place-tabs .place-tab { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: var(--s3) var(--s4); min-height: 44px; font-size: 15px; white-space: nowrap; }
 .place-tabs .place-tab:hover { color: var(--text); }
 .place-tabs .place-tab[aria-current=page] { color: var(--text); border-bottom-color: var(--accent); font-weight: 700; }
@@ -292,4 +292,27 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
   .now-media svg { width: 32px; height: 32px; }
   .now-alarm-body { padding: var(--s4); }
   .now-take { width: 100%; }
+}
+
+/* Etap 7 · Lokalizacja: kafle kamer z miejscem na obraz, filtr „Z problemem”. */
+.place-problem { margin-bottom: var(--s3); }
+.place-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s3); margin-bottom: var(--s4); }
+.place-filters { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.place-filter { min-height: 44px; padding: 0 var(--s4); border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--text); font-weight: 600; }
+.place-filter[aria-pressed=true] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-text); }
+.cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--s4); align-items: start; margin-bottom: var(--s4); }
+.cam-tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; min-width: 0; }
+.cam-tile.fault { border: 2px solid var(--red); }
+.cam-tile.warning { border: 2px solid var(--yellow); }
+.cam-media { aspect-ratio: 16 / 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); background: #0c1016; color: var(--muted); }
+.cam-tile.fault .cam-media { color: var(--red); }
+.cam-body { padding: var(--s3) var(--s4) var(--s4); display: flex; flex-direction: column; gap: var(--s2); }
+.cam-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
+.cam-head h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.cam-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.cam-body .advice { margin: 0; font-size: 14px; }
+.cam-body .probe-fold { margin: 0; }
+@media (max-width: 760px) {
+  .cam-media { aspect-ratio: auto; flex-direction: row; padding: var(--s3); }
+  .cam-media svg { width: 30px; height: 30px; }
 }

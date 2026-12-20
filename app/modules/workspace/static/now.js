@@ -191,5 +191,5 @@ function nowCard(item,here=false){
         <div class="now-actions">${waiting.length?button('Przyjmuję','now-ack',item.location.id,'primary'):''}${here?(liveCameras(item.location.id).length>1?button('Podgląd wszystkich kamer','live-grid',item.location.id):''):button('Otwórz','location-open',item.location.id)}</div></article>`;
 }
 function stateMark(level,word){const meta=overviewLevels.find(x=>x.id===level);return `<span class="state-mark ${level}"><i aria-hidden="true"></i>${esc(word||meta.one)}</span>`;}
-Object.assign(W,{dashboard, locationHealth, nameList, nowCard, overviewHealth, overviewRow, plural, stateMark});
+Object.assign(W,{alarmCard, alarmNames, alarmOrder, blindIcon, cameraIcon, dashboard, locationHealth, nameList, nowCard, overviewHealth, overviewRow, plural, stateMark});
 }

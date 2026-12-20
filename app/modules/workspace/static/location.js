@@ -39,9 +39,15 @@ function locationPage(){
     const tabs=placeTabs(loc.id);
     if(!tabs.some(([id])=>id===place.tab))place.tab='kamery';
     sdk.heading?.(loc.name,[orgName(loc.organization_id),loc.address].filter(Boolean).join(' · '));
-    const card=health.level==='fault'||health.level==='warning'?nowCard(health,true)
-        :`<section class="place-state ${health.level}"><h2><span class="hidden-title">Stan lokalizacji: </span>${stateMark(health.level)}</h2><p>${esc(health.reason||(health.total?`Działa ${health.working} z ${plural(health.total,'kamery','kamer','kamer')}`:''))}</p>
-            ${liveCameras(loc.id).length>1?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',loc.id)}</div>`:''}</section>`;
+    // Etap 7: alarmy tej lokalizacji jak na ekranie Teraz (w zwartych wierszach, bo niżej są kafle kamer), każdy z przyciskiem Przyjmuję.
+    const open=placeAlarms(loc.id).sort(W.alarmOrder);
+    const real=open.filter(i=>!i.drill);
+    const covered=health.level==='fault'?real.some(i=>i.severity!=='warning'):real.length>0;
+    const problem=(health.level==='fault'||health.level==='warning')&&!covered;
+    const card=(open.length?`<section class="now-alarms" aria-label="Alarmy">${open.map(i=>W.alarmCard(i,Infinity)).join('')}</section>`:'')
+        +(problem?`<div class="now-list place-problem">${nowCard(health,true)}</div>`
+        :open.length?'':`<section class="place-state ${health.level}"><h2><span class="hidden-title">Stan lokalizacji: </span>${stateMark(health.level)}</h2><p>${esc(health.reason||(health.total?`Działa ${health.working} z ${plural(health.total,'kamery','kamer','kamer')}`:''))}</p>
+            ${liveCameras(loc.id).length>1?`<div class="actions">${button('Podgląd wszystkich kamer','live-grid',loc.id)}</div>`:''}</section>`);
     const tabList=`<nav class="place-tabs" aria-label="Części lokalizacji">${tabs.map(([id,label,count])=>
         `<button type="button" class="place-tab" aria-current="${place.tab===id?'page':'false'}" data-action="place-tab" data-id="${id}">${esc(label)}${count?` <span class="place-count">${count}</span>`:''}</button>`).join('')}</nav>`;
     const title=tabs.find(([id])=>id===place.tab)[1];
@@ -55,29 +61,51 @@ function cameraWord(d){
     if(cameraFaults[d.status])return ['fault',cameraFaults[d.status][0].toUpperCase()+cameraFaults[d.status].slice(1)];
     return d.status==='online'?['ok','Działa']:['warning','Nieustalony'];
 }
+function placeAlarms(id){
+    return (state.openIncidents||[]).filter(i=>(i.location_ids||[i.location_id]).includes(id));
+}
+// Stan kamery na kaflu: otwarty alarm obrazu lub połączenia ma pierwszeństwo przed ostatnim testem.
+function tileWord(d){
+    const alarm=placeAlarms(d.location_id).filter(i=>i.device_id===d.id&&!i.drill)
+        .sort((a,b)=>(a.severity==='warning')-(b.severity==='warning'))[0];
+    if(alarm&&d.is_active)return [alarm.severity==='warning'?'warning':'fault',W.alarmNames[alarm.cause]||'Alarm'];
+    return cameraWord(d);
+}
+const watchWords={off:'bez pilnowania obrazu',patrol:'obchód obrazu',guard:'ochrona obrazu'};
 function placeCameras(loc){
     const order={fault:0,warning:1,setup:3,ok:2};
-    const cameras=state.devices.filter(d=>d.location_id===loc.id).map(d=>[cameraWord(d),d])
+    const all=state.devices.filter(d=>d.location_id===loc.id).map(d=>[tileWord(d),d])
         .sort((a,b)=>order[a[0][0]]-order[b[0][0]]||a[1].name.localeCompare(b[1].name,'pl',{numeric:true}));
-    const add=sdk.isAdmin()?`<div class="actions">${button('+ Dodaj kamerę','new-device','','secondary')}</div>`:'';
-    if(!cameras.length)return empty('Brak kamer','Dodaj kamerę albo zaimportuj ją z rejestratora.',sdk.isAdmin()?'Dodaj kamerę':'',sdk.isAdmin()?'new-device':'');
-    return `<div class="place-list">${cameras.map(([word,d])=>placeCamera(d,word)).join('')}</div>${add}`;
+    if(!all.length)return empty('Brak kamer','Dodaj kamerę albo zaimportuj ją z rejestratora.',sdk.isAdmin()?'Dodaj kamerę':'',sdk.isAdmin()?'new-device':'');
+    const trouble=all.filter(([[level]])=>level==='fault'||level==='warning');
+    const only=place.problems&&trouble.length;
+    const shown=only?trouble:all;
+    const pick=(on,label,id)=>`<button type="button" class="place-filter" aria-pressed="${on}" data-action="place-filter" data-id="${id}">${esc(label)}</button>`;
+    const filters=trouble.length&&trouble.length<all.length?`<div class="place-filters" role="group" aria-label="Pokaż kamery">${pick(!only,`Wszystkie (${all.length})`,'')}${pick(!!only,`Z problemem (${trouble.length})`,'1')}</div>`:'';
+    const many=liveCameras(loc.id).length>1?button('Podgląd wszystkich kamer','live-grid',loc.id):'';
+    return `<div class="place-tools">${filters}<div class="actions">${many}${sdk.isAdmin()?button('+ Dodaj kamerę','new-device','','secondary'):''}</div></div>
+        <div class="cam-grid">${shown.map(([word,d])=>placeCamera(d,word)).join('')}</div>`;
 }
 function placeCamera(d,[level,word]){
     const profile=cameraProfiles.find(p=>p.id===d.camera_profile)?.name||'RTSP';
     const port=d.camera_profile==='onvif'?d.onvif_port:d.rtsp_port;
     const advice=level==='fault'||level==='warning'?(d.auth_suspended_at?'Testy wstrzymane po błędnym logowaniu. Popraw hasło i odblokuj.'
-        :d.stale?'Czekamy na aktualny pomiar z sondy.':previewMessages[d.status]||''):'';
+        :d.stale?'Czekamy na aktualny pomiar z sondy.':previewMessages[d.status]&&d.status!=='online'?previewMessages[d.status]:''):'';
     const interval=cameraInterval(d);
+    const live=d.is_active&&!d.auth_suspended_at;
+    const blind=level==='fault';
+    const meta=[d.is_active?watchWords[d.image_mode]||'':'wyłączona',d.last_tested_at?'test '+agoText(d.last_tested_at):'bez pomiaru'].filter(Boolean).join(' · ');
     const details=`<div class="facts"><p><span>Adres</span>${esc(d.ip_address)}:${esc(port)}</p><p><span>Sposób połączenia</span>${esc(profile)}</p>
         <p><span>Ostatni test</span>${esc(fmt(d.last_tested_at))}</p><p><span>Pilnowanie obrazu</span>${esc(W.imageModes[d.image_mode]||'—')}</p>${d.is_active?`<p><span>Kolejny test</span>${countdown(d.last_tested_at,interval)}</p>`:''}</div>${recordingLine(d)}
-        <div class="actions">${button('Historia pomiarów','history',d.id)}${button('Obraz','picture',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}${sdk.isAdmin()&&d.auth_suspended_at?button('Odblokuj','unfreeze',d.id):''}</div>
+        <div class="actions">${button('Historia pomiarów','history',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}</div>
         ${sdk.isAdmin()?`<div class="actions place-risky">${button('Usuń kamerę','remove-device',d.id,'danger')}</div>`:''}`;
-    return `<article class="place-item ${level}"><div class="place-item-head"><div><h3>${esc(d.name)}</h3>
-        <p>${stateMark(level,word)} · ${d.last_tested_at?'test '+esc(agoText(d.last_tested_at)):'bez pomiaru'}</p>
-        ${advice?`<p class="advice">${esc(advice)}</p>`:''}</div>
-        <div class="actions">${d.is_active&&!d.auth_suspended_at?button('Podgląd','live',d.id):''}${d.is_active?button('Testuj','test-device',d.id):''}</div></div>
-        ${fold('cam:'+d.id,'Szczegóły',details)}</article>`;
+    return `<article class="cam-tile ${level}">
+        <div class="cam-media">${blind?W.blindIcon:W.cameraIcon}${live?`<button type="button" class="secondary" data-action="live" data-id="${esc(d.id)}">Podgląd</button>`:''}</div>
+        <div class="cam-body"><div class="cam-head"><h3>${esc(d.name)}</h3><span class="now-pill ${level}">${esc(word)}</span></div>
+        <p class="cam-meta">${esc(meta)}</p>
+        ${advice?`<p class="advice">${esc(advice)}</p>`:''}
+        <div class="actions">${d.is_active?button('Testuj','test-device',d.id):''}${button('Obraz','picture',d.id)}${sdk.isAdmin()&&d.auth_suspended_at?button('Odblokuj','unfreeze',d.id,'primary'):''}</div>
+        ${fold('cam:'+d.id,'Szczegóły',details)}</div></article>`;
 }
 function placeProbe(loc){
     const p=probeAt(loc.id);
@@ -135,5 +163,5 @@ async function loadPlaceHistory(id){
         fresh?Promise.resolve(old.sla):sdk.hasPage('reports')?api(`/reports?location_id=${encodeURIComponent(id)}&start=${day(start)}&end=${day(end)}`).catch(e=>({error:e.message})):null]);
     place.history={id,at:fresh?old.at:Date.now(),incidents:incidents?.error?null:incidents,incidentsError:incidents?.error||'',sla:sla?.error?null:sla,slaError:sla?.error||''};
 }
-Object.assign(W,{cameraWord, loadPlaceHistory, locationPage, placeCamera, placeCameras, placeHistory, placeProbe, placeRecorders, placeSettings, placeTabs, recorderTitle});
+Object.assign(W,{cameraWord, placeAlarms, tileWord, loadPlaceHistory, locationPage, placeCamera, placeCameras, placeHistory, placeProbe, placeRecorders, placeSettings, placeTabs, recorderTitle});
 }
