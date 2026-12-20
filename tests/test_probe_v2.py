@@ -136,6 +136,12 @@ def test_onboard_probe_and_measure_with_existing_camera_pipeline(station, tmp_pa
 
     monkeypatch.setattr("agent.main.diagnose", diagnose)
     probe = probe_v2.CertificateProbe({"state_dir": str(tmp_path)}, identity)
+    watched = []  # 1.7.0 never told the picture watch its cameras on this kind of probe
+    monkeypatch.setattr(
+        probe.picture,
+        "update",
+        lambda tasks, frozen: watched.append([t["id"] for t in tasks if not frozen(t)]),
+    )
     try:
         probe.register()
         probe.refresh()
@@ -149,6 +155,8 @@ def test_onboard_probe_and_measure_with_existing_camera_pipeline(station, tmp_pa
         assert client.post(control + "/archive").status_code == 409
         probe.heartbeat_once()
         assert probe.tasks[0]["password"] == "test-camera-password"
+        assert probe.image_wanted and watched[-1] == [device]
+        assert probe.tasks[0]["image_mode"] == "patrol"
         probe.cycle()
         assert diagnostics == [device]
         original = probe.state.pending()[0]

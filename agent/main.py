@@ -274,6 +274,11 @@ class Probe:
             self.tasks = data["devices"]
             self.note_quick_interval(data)
             self.last_tasks = time.monotonic()
+        self.watch_pictures(data)
+
+    def watch_pictures(self, data):
+        """After every task list (both probe kinds): which cameras the picture watch looks at."""
+        with self.lock:
             self.image_wanted = bool(data.get("accepts_image"))
             tasks = list(self.tasks) if self.image_wanted else []
         try:

@@ -650,6 +650,7 @@ class CertificateProbe(Probe):
             self.tasks = tasks if assignment and state == "active" else []
             self.last_tasks = time.monotonic()
             self.tasks_version = self.next_version
+        self.watch_pictures(data)  # 1.7.1: 1.7.0 left this out, so nothing was watched
 
     def may_test(self, task):
         with self.lock:
