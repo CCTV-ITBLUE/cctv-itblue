@@ -28,7 +28,10 @@ GUARD_EVERY_S = 1.0
 SAMPLE_EVERY_S = 30  # numbers for the probe's results
 STATS_EVERY_S = 60
 TIMEOUT_MS = 5000
-RETRY_S = (2, 5, 10, 30, 60)
+RETRY_S = (2, 5, 10, 30, 60)  # after a stream that worked broke
+# After a stream that would not open (each try is a login): a camera may lock out repeated
+# logins, and a camera off the network is reported by the regular tests anyway.
+OPEN_RETRY_S = (30, 60, 120, 300)
 
 out_lock = threading.Lock()
 
@@ -111,6 +114,7 @@ class Camera:
         self.live = None
         self.due = time.monotonic() + random.uniform(1, PATROL_EVERY_S)
         self.visiting = False
+        self.refused = 0  # visits in a row whose stream would not open
         self.thread = None
 
     @property
@@ -158,14 +162,15 @@ class Camera:
                 self.counters.drop()
 
     def guard(self):
-        failures = 0
+        failures = refused = 0
         while not self.halted():
             capture = open_stream(self.cv2, self.task)
             if capture is None:
                 self.set_live(False)
-                self.stop.wait(RETRY_S[min(failures, len(RETRY_S) - 1)])
-                failures += 1
+                self.stop.wait(OPEN_RETRY_S[min(refused, len(OPEN_RETRY_S) - 1)])
+                refused += 1
                 continue
+            refused = 0
             next_look = 0.0
             try:
                 while not self.halted():
@@ -190,7 +195,9 @@ class Camera:
         try:
             capture = open_stream(self.cv2, self.task)
             if capture is None:
+                self.refused += 1
                 return
+            self.refused = 0
             try:
                 ok, image = capture.read()
                 if not ok or image is None or not image.size:
@@ -209,7 +216,10 @@ class Camera:
             pass  # One visit lost; the next one comes on time.
         finally:
             soon = bool(self.judge.suspect) or self.judge.state in {"covered", "frozen", "moved"}
-            self.due = time.monotonic() + (PATROL_AGAIN_S if soon else PATROL_EVERY_S)
+            wait = PATROL_AGAIN_S if soon else PATROL_EVERY_S
+            if self.refused:
+                wait = OPEN_RETRY_S[min(self.refused - 1, len(OPEN_RETRY_S) - 1)]
+            self.due = time.monotonic() + wait
             self.visiting = False
 
     def start(self):

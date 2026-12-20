@@ -196,8 +196,8 @@ class PictureWatch:
             elif kind == "stats":
                 self.stats.append(message)
                 del self.stats[:-30]
-        if kind == "stream" and message.get("live"):
-            self.failures = 0
+        if kind == "sample" or (kind == "stream" and message.get("live")):
+            self.failures = 0  # the child works (patrol cameras report no streams)
         if changed:
             try:
                 self.on_change(id, changed)

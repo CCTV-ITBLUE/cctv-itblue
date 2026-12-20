@@ -2,7 +2,9 @@
 blurred one (judged here against the camera's own normal sharpness of the last week).
 
 A covered picture at an hour when this camera was dark on earlier days is a light switched off,
-not sabotage, and opens nothing.
+not sabotage, and opens nothing. Neither does a dark "covered" picture of a camera watched for
+less than two days (no history yet to tell a night from a cover), nor an old result replayed
+after a probe outage.
 """
 
 import statistics
@@ -11,7 +13,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from app.kernel.models import TestLog
+from app.kernel.models import TestLog, utc_now
 from app.modules.alarms.models import Incident, IncidentCause
 
 TOLD = {
@@ -30,6 +32,9 @@ DARK = 10  # contrast of a dark picture, as the probe counts it
 FLAT = 5
 SAME_HOUR = timedelta(minutes=60)
 DARK_DAYS = 2  # earlier days dark at this hour make a dark picture normal
+HISTORY = timedelta(days=2)
+DIM = 40  # brightness of a dark picture (0-255)
+FRESH = timedelta(minutes=10)  # an older "covered" or "moved" is history, not an alarm
 
 
 def service():
@@ -54,9 +59,26 @@ def open_picture(db, device):
     )
 
 
+def covered_spans(db, device, since):
+    return [
+        (opened, closed)
+        for opened, closed in db.execute(
+            select(Incident.opened_at, Incident.closed_at).where(
+                Incident.device_id == device.id,
+                Incident.cause == IncidentCause.IMAGE_COVERED,
+                (Incident.closed_at.is_(None)) | (Incident.closed_at >= since),
+            )
+        )
+    ]
+
+
 def usually_dark(db, device, at):
-    """This camera's picture was dark around this hour on earlier days (lights off at night)."""
+    """This camera's picture was dark around this hour on earlier days (lights off at night).
+
+    Pictures taken while the camera was reported covered do not count: a long cover must not
+    teach the system that darkness is normal."""
     days = set()
+    spans = covered_spans(db, device, at - timedelta(days=8))
     for tested_at, contrast in db.execute(
         select(TestLog.tested_at, TestLog.image_contrast).where(
             TestLog.device_id == device.id,
@@ -67,10 +89,31 @@ def usually_dark(db, device, at):
     ):
         if contrast >= DARK:
             continue
+        if any(
+            opened <= tested_at and (closed is None or tested_at <= closed)
+            for opened, closed in spans
+        ):
+            continue
         shift = (at - tested_at) % timedelta(days=1)
         if min(shift, timedelta(days=1) - shift) <= SAME_HOUR:
             days.add(tested_at.date())
     return len(days) >= DARK_DAYS
+
+
+def normal_darkness(db, device, image, at):
+    if image.get("state") != "covered":
+        return False
+    young = not db.scalar(
+        select(TestLog.tested_at)
+        .where(
+            TestLog.device_id == device.id,
+            TestLog.image_contrast.is_not(None),
+            TestLog.tested_at <= at - HISTORY,
+        )
+        .limit(1)
+    )
+    dim = (image.get("brightness") or 0) < DIM
+    return (young and dim) or usually_dark(db, device, at)
 
 
 def observed(db, device, data, at, probe_id):
@@ -86,14 +129,18 @@ def observed(db, device, data, at, probe_id):
         return  # A probe before 1.7.0 or no fresh picture: nothing is known, nothing changes.
     state = image.get("state")
     watched = moment(image.get("watched_since"))
-    if state in TOLD and not (state == "covered" and usually_dark(db, device, at)):
+    if state in TOLD and normal_darkness(db, device, image, at):
+        return  # lights off: nothing opens, and a cover already reported stays open
+    if state in TOLD:
+        if utc_now() - at > FRESH and not any(x.cause == TOLD[state] for x in standing):
+            return  # replayed after an outage: the camera's later results tell the present
         cause = TOLD[state]
         since = min(moment(image.get("since")) or at, at)
         for incident in standing:
             if incident.cause in TOLD.values() and incident.cause != cause:
                 svc.close(db, incident, at, "changed")
         svc.open_alarm(db, device.location_id, cause, since, device.id, probe_id)
-    elif state in {"ok", "covered"}:  # covered here: a dark hour that is normal for it
+    elif state == "ok":
         for incident in standing:
             if incident.cause == IncidentCause.IMAGE_MOVED:
                 # Back in place only when the probe remembers the place from before the move.

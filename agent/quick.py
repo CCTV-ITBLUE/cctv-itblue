@@ -58,6 +58,7 @@ class QuickChecks:
         self.probe = probe
         self.lock = threading.Lock()
         self.running = set()
+        self.waking = set()  # cameras with a wake waiting to be tried again
         self.testing = set()
         self.tested_at = {}
         self.ready_since = {}
@@ -104,12 +105,21 @@ class QuickChecks:
                 raise
 
     def wake(self, task):
-        """Something the picture watch saw: test this camera now, not at the next look."""
+        """Something the picture watch saw: test this camera now, not at the next look.
+
+        When it cannot run now (a test of it just ran or still runs) it is tried again
+        shortly, so the change reaches the central in seconds, not at the next test."""
         id = task["id"]
-        if time.monotonic() - self.tested_at.get(id, -WAKE_GAP_S) < WAKE_GAP_S:
-            return
         with self.lock:
-            if id in self.running:
+            busy = id in self.running or (
+                time.monotonic() - self.tested_at.get(id, -WAKE_GAP_S) < WAKE_GAP_S
+            )
+            if busy:
+                if id not in self.waking:
+                    self.waking.add(id)
+                    timer = threading.Timer(WAKE_GAP_S, self.wake_again, [task])
+                    timer.daemon = True
+                    timer.start()
                 return
             self.running.add(id)
         try:
@@ -117,6 +127,14 @@ class QuickChecks:
         except Exception:
             self.done(task)
             raise
+
+    def wake_again(self, task):
+        with self.lock:
+            self.waking.discard(task["id"])
+        try:
+            self.wake(task)
+        except Exception as exc:
+            log.warning("Ponowny test po zmianie obrazu nieudany (%s).", type(exc).__name__)
 
     def done(self, task):
         with self.lock:

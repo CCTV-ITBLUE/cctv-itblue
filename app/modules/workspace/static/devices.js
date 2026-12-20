@@ -53,7 +53,7 @@ function spark(values,label){
 function pictureFacts(p){
     const l=p.latest;
     const state=p.mode==='off'?'Sprawdzanie obrazu jest wyłączone dla tej kamery.'
-        :p.learning?`Uczy się normalnego obrazu: ${p.learned_days} z ${p.learn_days} dni. Zakrycie, obrócenie i zamrożenie obrazu są wykrywane od razu, rozmazanie dopiero po nauce.`
+        :p.learning?`Uczy się normalnego obrazu: ${p.learned_days} z ${p.learn_days} dni. Obrócenie, zamrożenie i zakrycie jasną lub płaską zasłoną są wykrywane od razu. Zakrycie, które daje ciemny obraz, po 2 dniach (wtedy wiadomo już, kiedy kamera ma noc), rozmazanie po 7 dniach.`
         :'Obraz jest pilnowany: zakrycie, obrócenie, zamrożenie i rozmazanie.';
     const numbers=l?`<div class="facts"><p><span>Jasność</span>${Math.round(l.brightness)} z 255</p><p><span>Kontrast</span>${esc(String(Math.round(l.contrast)))}</p>
         <p><span>Ostrość</span>${esc(String(Math.round(l.sharpness)))}</p><p><span>Tryb kamery</span>${l.night?'nocny (podczerwień)':l.night===false?'dzienny':'—'}</p>

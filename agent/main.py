@@ -63,6 +63,7 @@ def lan_address(url):
 PROTOCOL = 3
 CAPABILITIES = ("results.sent_at", "link.metrics", "wait", "quick", "usage", "image", "load")
 HEARTBEAT_S = 30
+MAIN_STREAM_S = 1800  # a guarded camera's main stream is still read this often
 USAGE_REPORT_S = 600
 # Longer than any planned pause between requests, shorter than the gateway's own 75 s, so one
 # TLS session is reused instead of a new handshake for almost every request.
@@ -152,6 +153,8 @@ class Probe:
         self.quick = QuickChecks(self)
         self.image_wanted = False  # until the central says it reads picture numbers
         self.load_wanted = False  # until the central says it keeps load samples
+        self.login_refused = set()
+        self.main_stream_at = {}
         self.picture = PictureWatch(on_change=self.on_picture)
         self.load = LoadMeter(self.picture.child_pid, self.picture.take_stats)
         self.quick_interval_s = 0  # off until the central says otherwise
@@ -274,9 +277,13 @@ class Probe:
             self.image_wanted = bool(data.get("accepts_image"))
             tasks = list(self.tasks) if self.image_wanted else []
         try:
-            self.picture.update(tasks, frozen=self.state.frozen)
+            self.picture.update(tasks, frozen=self.not_watched)
         except Exception as exc:  # Picture watching must never stop camera tests.
             log.warning("Pilnowanie obrazu nieustawione (%s).", type(exc).__name__)
+
+    def not_watched(self, task):
+        """Refused credentials: the watch must not repeat a refused login (camera lockouts)."""
+        return self.state.frozen(task) or task["id"] in self.login_refused
 
     def on_picture(self, id, what):
         """The picture or a guarded stream changed: a full test reports it now."""
@@ -307,17 +314,31 @@ class Probe:
         }
         self.batches.appendleft(entry)
         started = time.monotonic()
-        try:
-            data = self.request(
+
+        def send(items):
+            return self.request(
                 "POST",
                 "results",
                 json={
                     "batch_id": batch,
                     "instance_id": self.instance,
                     "sent_at": utcnow().isoformat(),
-                    "results": results,
+                    "results": items,
                 },
             )
+
+        try:
+            try:
+                data = send(results)
+            except httpx.HTTPStatusError as exc:
+                newer = ("image", "detail")
+                if exc.response.status_code != 422 or not any(
+                    key in r for r in results for key in newer
+                ):
+                    raise
+                # A central from before these fields (e.g. after going back a version) refuses
+                # the whole batch; without them the results still count and the queue moves.
+                data = send([{k: v for k, v in r.items() if k not in newer} for r in results])
             if data.get("batch_id") != batch or not isinstance(data.get("decisions"), list):
                 raise ValueError("Invalid acknowledgement")
             self.state.acknowledge(data["decisions"], results)
@@ -729,10 +750,13 @@ class Probe:
                 self.active_tests = 1
             # A guarded stream that gives frames right now already proves the picture:
             # only the network and the login are checked, with no second video connection.
+            # The watch uses the lighter stream; the main one is still read every half hour.
             live = (
                 self.image_wanted
                 and task.get("image_mode") == "guard"
                 and self.picture.is_live(task["id"])
+                and time.monotonic() - self.main_stream_at.get(task["id"], -MAIN_STREAM_S)
+                < MAIN_STREAM_S
             )
             try:
                 with gate or self.diagnostic_lock:
@@ -744,6 +768,9 @@ class Probe:
                 if gate is None:
                     self.active_tests = 0
             self.state.record_auth(task, result["outcome"])
+            if result["outcome"] == "online" and not live:
+                self.main_stream_at[task["id"]] = time.monotonic()
+            self.note_login(task, result["outcome"])
             if self.image_wanted and result["outcome"] == "online":
                 image = self.picture.image(task["id"])
                 if image:
@@ -757,6 +784,22 @@ class Probe:
         }
         self.send_ready.set()
         return result["outcome"]
+
+    def note_login(self, task, outcome):
+        id = task["id"]
+        if outcome == "auth_error" and id not in self.login_refused:
+            self.login_refused.add(id)
+        elif outcome == "online" and id in self.login_refused:
+            self.login_refused.discard(id)
+        else:
+            return
+        if self.image_wanted:
+            with self.lock:
+                tasks = list(self.tasks)
+            try:
+                self.picture.update(tasks, frozen=self.not_watched)
+            except Exception as exc:
+                log.warning("Pilnowanie obrazu nieustawione (%s).", type(exc).__name__)
 
     def test_with_confirmation(self, task, cycle, scheduled=None):
         if not self.may_test(task):

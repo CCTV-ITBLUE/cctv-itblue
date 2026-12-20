@@ -121,9 +121,9 @@ class Judge:
         contrast, sharpness = reference
         if contrast < DARK:
             return False  # a dark scene: covering cannot be told apart, so no claim
-        return now.contrast < UNIFORM or (
-            now.contrast < max(8.0, 0.35 * contrast) and now.sharpness < 0.25 * sharpness
-        )
+        # Only a nearly flat picture: fog, condensation and rain lower contrast and sharpness
+        # too, but far less; the central reports them as a blurry picture.
+        return now.contrast < UNIFORM or (now.contrast < 8.0 and now.sharpness < 0.25 * sharpness)
 
     def see(self, now):
         """Take one look. Returns the new state when it changed, otherwise None."""
@@ -135,8 +135,8 @@ class Judge:
         elif anchor is not None and same_place(now, anchor) < SAME_PLACE:
             signs.add("moved")
         if self.previous is not None:
-            if identical(now, self.previous):
-                signs.add("frozen")
+            if identical(now, self.previous) and now.contrast >= DARK:
+                signs.add("frozen")  # black or nearly black frames are alike by nature
             else:
                 self.last_change = now.at
             self.change = change(now, self.previous)
@@ -149,10 +149,13 @@ class Judge:
         for state in signs:
             self.suspect.setdefault(state, now.at)
         found = self.decide(now, anchor)
-        if found in {"ok", "learning"} and not signs:
-            self.recent.append(now)
-        while self.recent and now.at - self.recent[0].at > RECENT_S:
-            self.recent.popleft()
+        if found in {"ok", "learning"}:
+            if not signs:
+                self.recent.append(now)
+            while self.recent and now.at - self.recent[0].at > RECENT_S:
+                self.recent.popleft()
+        # In trouble the looks from before it are kept, however old: they are the only measure
+        # of the camera's right picture and place, so the trouble cannot age out into "ok".
         if found != self.state:
             self.state = found
             self.since = self.suspect.get(found, now.at)

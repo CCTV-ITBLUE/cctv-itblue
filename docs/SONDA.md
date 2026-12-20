@@ -212,10 +212,13 @@ zakryta lub oślepiona, obrócona albo wysyła ciągle tę samą klatkę. Każda
 
 Do centrali idą tylko liczby (jasność, kontrast, ostrość, zmiana między klatkami, tryb nocny)
 i stan obrazu; żadna klatka nie jest zapisywana ani wysyłana. Dane kamery (z hasłem) proces
-dostaje przez stdin. Ciemna scena (kontrast poniżej 10) nigdy nie jest uznawana za zakrycie;
+dostaje przez stdin. Strumień, który się nie otwiera, jest próbowany ponownie po 30 s, 1, 2,
+potem co 5 minut (każda próba to logowanie), a kamera z odrzuconym hasłem nie jest pilnowana
+aż do udanego logowania. Ciemna scena (kontrast poniżej 10) nigdy nie jest uznawana za zakrycie;
 zgaszone światło o zwykłej porze rozpoznaje centrala po historii kamery. Gdy stan obrazu się
 zmienia albo strumień w ochronie się zrywa, sonda od razu robi pełny test tej kamery. Test co
-5 minut kamery w ochronie sprawdza wtedy tylko sieć i logowanie, bez drugiego strumienia.
+5 minut kamery w ochronie sprawdza wtedy tylko sieć i logowanie, bez drugiego strumienia;
+co pół godziny czyta jednak główny strumień, bo pilnowanie patrzy na lżejszy.
 Proces, który się zatrzymał, startuje ponownie po 5 s, 15 s, 1 min, potem co 5 min; bez niego
 kamery są testowane jak wcześniej.
 

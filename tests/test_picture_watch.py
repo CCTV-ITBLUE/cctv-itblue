@@ -38,6 +38,7 @@ def task(id, mode, **extra):
         "username": "u",
         "password": "secret",
         "credential_version": 1,
+        "auth_suspended": False,
         "image_mode": mode,
         **extra,
     }
@@ -160,7 +161,7 @@ def test_a_guarded_camera_is_tested_without_a_second_stream_and_reports_covering
         def image(self, id):
             now = time.time()
             return {
-                "brightness": 2.0,
+                "brightness": 200.0,  # bright and flat: no history needed
                 "contrast": 1.0,
                 "sharpness": 0.5,
                 "change": 0.1,
@@ -184,7 +185,7 @@ def test_a_guarded_camera_is_tested_without_a_second_stream_and_reports_covering
             "ping_ok": True,
             "tcp_rtsp_ok": None,
             "auth_ok": True,
-            "frame_ok": None,
+            "frame_ok": None if connect_only else True,
             "latency_ms": 3.0,
             "outcome": "online",
             "stream_task": task,
@@ -198,7 +199,9 @@ def test_a_guarded_camera_is_tested_without_a_second_stream_and_reports_covering
     assert probe.image_wanted and calls[0] == ("update", [fleet.device])
     task = data["devices"][0]
     assert probe.run_test(task, str(__import__("uuid").uuid4())) == "online"
-    assert ("diagnose", True) in calls
+    assert calls[-1] == ("diagnose", False)  # the main stream first (review: it may break alone)
+    assert probe.run_test(task, str(__import__("uuid").uuid4())) == "online"
+    assert calls[-1] == ("diagnose", True)  # then no second stream for half an hour
     probe.flush()
     run_cycle(fleet.sessions, fleet.app.state.modules, fleet.settings, "alarms", force=True)
     with fleet.sessions() as db:
@@ -219,3 +222,51 @@ def test_the_queue_keeps_failure_codes_and_picture_numbers_but_no_secrets(tmp_pa
     with pytest.raises(ValueError):
         state.add({**base, "result_id": "r3", "password": "x"})
     state.close()
+
+
+def test_a_refused_login_stops_watching_until_the_camera_logs_in(tmp_path):
+    from tests.test_agent import make_probe
+
+    probe = make_probe(tmp_path)
+    probe.picture.close()
+    told = []
+
+    class Picture:
+        def update(self, tasks, frozen=None):
+            told.append([t["id"] for t in tasks if not frozen(t)])
+
+    probe.picture, probe.image_wanted = Picture(), True
+    probe.tasks = [task("a", "guard"), task("b", "guard")]
+    probe.note_login(probe.tasks[0], "auth_error")
+    probe.note_login(probe.tasks[0], "auth_error")  # nothing new: not told again
+    probe.note_login(probe.tasks[0], "online")
+    assert told == [["b"], ["a", "b"]]
+    probe.client.close()
+    probe.state.close()
+
+
+def test_an_older_central_gets_results_without_the_new_fields(tmp_path):
+    import httpx
+
+    from tests.test_agent import make_probe
+
+    probe = make_probe(tmp_path)
+    probe.picture.close()
+    base = {"result_id": str(__import__("uuid").uuid4()), "device_id": "d", "outcome": "online"}
+    probe.state.add({**base, "image": {"state": "ok"}})
+    seen = []
+
+    def answer(request):
+        body = json.loads(request.content)
+        seen.append(set(body["results"][0]))
+        if "image" in body["results"][0]:
+            return httpx.Response(422, json={"detail": "extra"})
+        decisions = [{"result_id": r["result_id"], "status": "accepted"} for r in body["results"]]
+        return httpx.Response(200, json={"batch_id": body["batch_id"], "decisions": decisions})
+
+    probe.client.close()
+    probe.client = httpx.Client(base_url="https://test/", transport=httpx.MockTransport(answer))
+    probe.flush()
+    assert probe.state.count() == 0 and "image" not in seen[-1]
+    probe.client.close()
+    probe.state.close()

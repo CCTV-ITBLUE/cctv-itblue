@@ -104,3 +104,37 @@ def test_numbers_of_a_look():
     assert numbers["sharpness"] > 0 and numbers["night"] is False
     grey = cv2.cvtColor(scene(), cv2.COLOR_BGR2GRAY)
     assert look(cv2, cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR), 0.0).night is True
+
+
+def test_trouble_does_not_age_out_into_ok():
+    """Review: a moved or covered camera must not be learned as normal after a few minutes."""
+    import numpy as np
+
+    from agent.picture import RECENT_S, Judge, Look
+
+    rng = np.random.default_rng(1)
+
+    def make(at, image):
+        small = image.astype(np.uint8)
+        shape = (small - small.mean()) / (small.std() or 1)
+        return Look(
+            at,
+            float(small.mean()),
+            float(small.std()),
+            300.0,
+            False,
+            small,
+            shape.astype(np.float32),
+        )
+
+    scene = rng.integers(0, 255, (90, 160))
+    other = np.flipud(np.fliplr(scene))
+    judge = Judge(0)
+    t = 0
+    while t < 120:
+        judge.see(make(t, scene + rng.integers(0, 3, scene.shape)))
+        t += 15
+    while t < 120 + 3 * RECENT_S:
+        judge.see(make(t, other + rng.integers(0, 3, scene.shape)))
+        t += 15
+    assert judge.state == "moved" and judge.started == 0

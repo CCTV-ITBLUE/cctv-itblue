@@ -121,6 +121,40 @@ def test_dark_at_this_hour_on_earlier_days_is_a_light_switched_off(fleet):
     assert picture_alarms(fleet) == []
 
 
+def test_a_dark_cover_of_a_new_camera_is_not_an_alarm_yet(fleet):
+    """Review: on rollout every camera is new; a light switched off must not wake anyone."""
+    seen(fleet, "covered", brightness=5.0, contrast=2.0)
+    assert picture_alarms(fleet) == []
+    seen(fleet, "covered", brightness=200.0, contrast=2.0)  # bright and flat: paint or cloth
+    assert picture_alarms(fleet) == [("image_covered", None)]
+
+
+def test_a_long_cover_does_not_teach_that_darkness_is_normal(fleet):
+    now = utc_now()
+    history(fleet, 4)
+    seen(fleet, "covered", brightness=200.0)
+    with fleet.sessions() as db:  # covered 3 days ago and still: dark results every hour since
+        incident = db.scalar(select(Incident).where(Incident.cause == IncidentCause.IMAGE_COVERED))
+        incident.opened_at = now - timedelta(days=3)
+        incident.closed_at, incident.closed_kind = now - timedelta(minutes=1), "recovered"
+        for row in db.scalars(select(TestLog).where(TestLog.tested_at >= now - timedelta(days=3))):
+            row.image_contrast = 2.0
+        db.commit()
+    seen(fleet, "covered")  # covered again: the dark days were the cover, not night
+    with fleet.sessions() as db:
+        assert db.scalar(
+            select(Incident).where(
+                Incident.cause == IncidentCause.IMAGE_COVERED, Incident.closed_at.is_(None)
+            )
+        )
+
+
+def test_an_old_cover_replayed_after_an_outage_opens_nothing(fleet):
+    old = utc_now() - timedelta(hours=1)
+    seen(fleet, "covered", at=old, since=old)
+    assert picture_alarms(fleet) == []
+
+
 def test_a_turned_camera_needs_the_old_place_or_learning_again(fleet):
     seen(fleet, "moved")
     # The probe restarted after the move: it does not know the old place, so nothing closes.
