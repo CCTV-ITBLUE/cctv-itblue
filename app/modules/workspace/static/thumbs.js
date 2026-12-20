@@ -90,5 +90,6 @@ async function again(id){
 function afterRender(){setTimeout(tick,0);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
 setInterval(tick,15000);
-Object.assign(W,{thumbImage,thumbMedia,thumbAgain:again,thumbsAfterRender:afterRender,thumbSupported:loc=>supported.has(loc)});
+const thumbAgain=again, thumbsAfterRender=afterRender, thumbSupported=loc=>supported.has(loc);
+Object.assign(W,{thumbImage,thumbMedia,thumbAgain,thumbsAfterRender,thumbSupported});
 }
