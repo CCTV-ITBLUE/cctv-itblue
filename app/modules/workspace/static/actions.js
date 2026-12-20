@@ -124,6 +124,10 @@ if(name.startsWith('new-')||name.startsWith('edit-'))return edit(mapping[name.sp
 if(name==='overview-incidents')return navigate('incidents');
 if(name==='now-all'){S.nowAll=true;return render();}
 if(name==='now-fold'){nowOpen.has(id)?nowOpen.delete(id):nowOpen.add(id);return render();}
+if(name==='now-take'){
+    try{await api(`/incidents/${id}/ack`,'POST');}catch(error){return toast(error.message||'Nie udało się przyjąć alarmu. Spróbuj ponownie.');}
+    return sdk.saved('Przyjęto alarm');
+}
 if(name==='now-ack'){
     const waiting=(state.openIncidents||[]).filter(i=>!i.acknowledged_at&&(i.location_ids||[i.location_id]).includes(id));
     const results=await Promise.allSettled(waiting.map(incident=>api(`/incidents/${incident.id}/ack`,'POST')));

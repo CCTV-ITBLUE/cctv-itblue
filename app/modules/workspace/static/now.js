@@ -66,29 +66,103 @@ function overviewRow(item){
         <span class="overview-reason">${esc(item.reason)}</span>
         <span class="overview-cameras">${item.total?`${item.working} / ${item.total} kamer`:'Brak kamer'}</span></button>`;
 }
+// Etap 7: krótkie nazwy przyczyn i rada w zwykłych słowach. Reszta przyczyn bierze opis z centrali.
+const alarmNames={image_covered:'Zakrycie kamery',image_moved:'Kamera obrócona',image_frozen:'Obraz zamrożony',image_blurry:'Obraz rozmazany',
+    device_offline:'Kamera nie odpowiada',stream_error:'Brak obrazu',auth_error:'Błędne hasło',unknown:'Brak diagnozy',data_stale:'Brak pomiarów',
+    probe_offline:'Sonda bez łączności',probe_conflict:'Konflikt sondy',probe_never_seen:'Sonda nie ruszyła',probe_health:'Problem sondy',drill:'Próbny alarm'};
+const alarmAdvice={
+    image_covered:'Ktoś mógł zasłonić, zamalować albo oślepić kamerę. Zobacz obraz na żywo i sprawdź miejsce przy kamerze.',
+    image_moved:'Kamera patrzy gdzie indziej niż zwykle. Jeśli przestawiono ją celowo, w karcie kamery ustaw pilnowanie obrazu od nowa.',
+    image_frozen:'Kamera wysyła ciągle tę samą klatkę. Zwykle pomaga ponowne uruchomienie kamery.',
+    image_blurry:'Obraz jest mniej ostry niż zwykle. Sprawdź, czy obiektyw nie jest brudny, zaparowany albo zasłonięty pajęczyną.',
+    device_offline:'Sprawdź zasilanie kamery i jej kabel sieciowy.',
+    stream_error:'Kamera odpowiada, ale nie wysyła obrazu. Uruchom ją ponownie albo sprawdź ustawienia strumienia.',
+    auth_error:'Kamera odrzuca hasło. Sprawdź dane logowania i odblokuj testy w karcie kamery.'};
+// Pierwsze alarmy w dużych kartach z miejscem na obraz, kolejne w zwartych wierszach.
+const bigAlarms=3;
+const cameraIcon='<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3Z"/></svg>';
+const blindIcon='<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6H14a2 2 0 0 1 2 2v3.4l5-3.4v10"/><path d="M16 16v0a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2"/></svg>';
+const probeIcon='<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-7 6 14 3-7h4"/></svg>';
+function clock(iso){
+    const at=new Date(iso),today=new Date().toDateString()===at.toDateString();
+    return today?at.toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}):fmt(iso);
+}
+function alarmOrder(a,b){
+    // Najpierw te, których nikt nie przyjął, potem najstarsze.
+    return (!!a.acknowledged_at-!!b.acknowledged_at)||String(a.opened_at).localeCompare(String(b.opened_at));
+}
+function alarmCard(i,index){
+    const compact=index>=bigAlarms;
+    const device=i.device_id?state.devices.find(d=>d.id===i.device_id):null;
+    const live=device&&device.is_active&&!device.auth_suspended_at;
+    const slow=['image_blurry','data_stale','unknown','probe_health'].includes(i.cause)||i.severity==='warning';
+    const picture=String(i.cause).startsWith('image_')||['device_offline','stream_error'].includes(i.cause);
+    const symbol=picture?blindIcon:i.cause.startsWith('probe')?probeIcon:cameraIcon;
+    const name=alarmNames[i.cause]||(i.recorder_id?'Rejestrator':'Alarm');
+    const text=alarmAdvice[i.cause]||i.description||'';
+    const since=secondsAgo(i.opened_at);
+    const meta=[i.location,i.organization,'od '+clock(i.opened_at)+(since<86400?', czyli '+elapsedText(since):'')].filter(Boolean).join(' · ');
+    const taken=i.acknowledged_at
+        ?`<span class="now-taken"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>Przyjął ${esc(i.acknowledged_by||'operator')} o ${esc(clock(i.acknowledged_at))}</span>`
+        :`<button type="button" class="primary now-take" data-action="now-take" data-id="${esc(i.id)}">Przyjmuję, zajmę się tym</button>`;
+    const watch=live?`<button type="button" class="secondary" data-action="live" data-id="${esc(device.id)}">Obraz na żywo</button>`:'';
+    return `<article class="now-alarm ${slow?'warning':'fault'}${i.acknowledged_at?' taken':''}${compact?' compact':''}">
+        ${compact?'':`<div class="now-media">${symbol}${watch}</div>`}
+        <div class="now-alarm-body">
+            <span class="now-chip">${esc(name)}</span>
+            <h3>${esc(i.subject||i.device||i.location||'Alarm')}</h3>
+            <p class="now-meta">${esc(meta)}</p>
+            ${text&&!compact?`<p class="now-advice">${esc(text)}</p>`:''}
+            <div class="now-actions">${taken}${compact?watch:''}
+                ${i.location_id?button(device?'Zobacz kamerę':'Zobacz lokalizację','place-open',i.location_id+'/kamery'):''}
+                ${sdk.hasPage('incidents')?button('Szczegóły','incident-open',i.id,'quiet'):''}
+                ${i.acknowledged_at?'':'<span class="now-nobody">Nikt jeszcze nie przyjął</span>'}</div>
+        </div></article>`;
+}
+function cameraBar(location,alarmed){
+    const cameras=state.devices.filter(d=>d.location_id===location.id&&d.is_active);
+    if(!cameras.length)return '';
+    const level=d=>alarmed.has(d.id)?'fault':W.cameraWord(d)[0];
+    const order={fault:0,warning:1,ok:2,setup:3};
+    return `<span class="now-bar" aria-hidden="true">${cameras.map(level).sort((a,b)=>order[a]-order[b]).map(l=>`<i class="${l}"></i>`).join('')}</span>`;
+}
+function placeCard(item,open,alarmed){
+    const alarms=open.filter(i=>(i.location_ids||[i.location_id]).includes(item.location.id)).length;
+    const level=alarms?'fault':item.level;
+    const word=alarms?plural(alarms,'alarm','alarmy','alarmów'):{fault:'Awaria',warning:'Do sprawdzenia',ok:'Działa',setup:'Do ustawienia'}[item.level];
+    const line=item.total?`${plural(item.total,'kamera','kamery','kamer')} · działa ${item.working}`:'Brak kamer';
+    return `<button type="button" class="now-place ${level}" data-action="location-open" data-id="${esc(item.location.id)}">
+        <span class="now-place-head"><span><strong>${esc(item.location.name)}</strong><small>${esc(orgName(item.location.organization_id))}</small></span><span class="now-pill ${level}">${esc(word)}</span></span>
+        ${cameraBar(item.location,alarmed)}
+        <span class="now-place-line">${esc(item.reason||line)}${item.reason&&item.total?` · ${esc(line)}`:''}</span></button>`;
+}
 function dashboard(){
     if(!state.organizations.length)return `<section class="welcome"><p class="eyebrow">ZACZNIJ TUTAJ</p><h2>Twoja pierwsza instalacja</h2><p>Dodaj klienta i lokalizację. Następnie połącz sondę i wpisz dane kamer. Pierwsze wyniki pojawią się automatycznie po uruchomieniu testów.</p>${button('Dodaj pierwszego klienta','new-organization','','primary')}<div class="steps"><div class="step"><b><span class="step-number">01</span>Klient</b>Dane firmy</div><div class="step"><b><span class="step-number">02</span>Lokalizacja</b>Obiekt i harmonogram</div><div class="step"><b><span class="step-number">03</span>Sonda</b>Połączenie z centralą</div><div class="step"><b><span class="step-number">04</span>Kamery</b>Adresy i profile połączenia</div></div></section>`;
     if(!state.locations.length)return empty('Tu pojawią się Twoje obiekty','Każda lokalizacja ma własną sondę i harmonogram testów.','Dodaj lokalizację','new-location');
-    // Teraz (etap B): only what needs attention, faults first, then the rest folded to one line.
+    // Etap 7: najpierw alarmy (każdy osobno, z przyciskiem Przyjmuję), potem reszta do sprawdzenia, na końcu wszystkie miejsca.
     const health=overviewHealth();
-    const count=id=>health.filter(x=>x.level===id).length;
-    const faults=count('fault'),warnings=count('warning');
+    const open=[...(state.openIncidents||[])].sort(alarmOrder);
+    const waiting=open.filter(i=>!i.acknowledged_at).length;
+    const alarmed=new Set(open.map(i=>i.device_id).filter(Boolean));
+    const covered=new Set(open.flatMap(i=>i.location_ids||[i.location_id]));
+    const rest=health.filter(x=>(x.level==='fault'||x.level==='warning')&&!covered.has(x.location.id));
     const total=health.reduce((n,x)=>n+x.total,0),working=health.reduce((n,x)=>n+x.working,0);
-    const title=faults||warnings?[faults&&plural(faults,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię'),
-        warnings&&plural(warnings,'lokalizacja wymaga','lokalizacje wymagają','lokalizacji wymaga')+' uwagi'].filter(Boolean).join(', ')
-        :count('ok')?'Wszystko działa':'Dokończ konfigurację';
-    const color=faults?'red':warnings?'yellow':count('ok')?'calm':'blue';
-    const problems=health.filter(x=>x.level==='fault'||x.level==='warning');
-    const shown=S.nowAll?problems:problems.slice(0,nowPage);
-    const quiet=level=>{const items=health.filter(x=>x.level===level);if(!items.length)return '';const open=nowOpen.has(level);
-        return `<button type="button" class="now-fold" data-action="now-fold" data-id="${level}" aria-expanded="${open}">${stateMark(level)} <span>${esc(plural(items.length,'lokalizacja','lokalizacje','lokalizacji'))} · ${open?'zwiń':'pokaż'}</span></button>`
-            +(open?`<div class="overview-list">${items.map(overviewRow).join('')}</div>`:'');};
-    return `<section class="overview-summary ${color}"><div><h2>${esc(title)}</h2>
-        <p>Działa ${count('ok')} z ${plural(health.length,'lokalizacji','lokalizacji','lokalizacji')} · ${working} z ${plural(total,'kamery','kamer','kamer')}</p></div></section>
+    const ok=health.filter(x=>x.level==='ok').length;
+    const title=waiting?(waiting===1?'Jeden alarm czeka na Ciebie':plural(waiting,'alarm czeka','alarmy czekają','alarmów czeka')+' na Ciebie')
+        :open.length?(open.length===1?'Alarm jest w obsłudze':plural(open.length,'alarm','alarmy','alarmów')+' w obsłudze')
+        :rest.some(x=>x.level==='fault')?plural(rest.filter(x=>x.level==='fault').length,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię')
+        :rest.length?'Wszystko działa, '+plural(rest.length,'rzecz','rzeczy','rzeczy')+' do sprawdzenia'
+        :ok?'Wszystko działa':'Dokończ konfigurację';
+    const color=waiting||rest.some(x=>x.level==='fault')?'red':open.length||rest.length?'yellow':ok?'calm':'blue';
+    const shown=S.nowAll?open:open.slice(0,nowPage);
+    return `<section class="now-head ${color}"><h2>${esc(title)}</h2>
+        <p><i aria-hidden="true"></i>Działa ${working} z ${plural(total,'kamery','kamer','kamer')} w ${plural(health.length,'lokalizacji','lokalizacjach','lokalizacjach')}</p></section>
         <div id="dashboard-top" class="now-widgets" role="region" aria-label="Ostrzeżenia"></div>
-        ${shown.length?`<div class="now-list">${shown.map(item=>nowCard(item)).join('')}</div>`:''}
-        ${problems.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
-        ${quiet('setup')}${quiet('ok')}
+        ${shown.length?`<section class="now-alarms" aria-label="Alarmy">${shown.map(alarmCard).join('')}</section>`:''}
+        ${open.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${open.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
+        ${rest.length?`<section class="now-section" aria-labelledby="now-check"><h2 id="now-check">Do sprawdzenia</h2><div class="now-list">${rest.map(item=>nowCard(item)).join('')}</div></section>`:''}
+        <section class="now-section" aria-labelledby="now-places"><h2 id="now-places">Twoje lokalizacje</h2>
+        <div class="now-places">${health.map(item=>placeCard(item,open,alarmed)).join('')}</div></section>
         <div id="dashboard-widgets" class="now-widgets" role="region" aria-label="Centrala"></div>
         ${sdk.hasPage('incidents')?`<p class="now-links"><button type="button" class="quiet" data-nav="incidents">Wszystkie incydenty i historia →</button></p>`:''}`;
 }

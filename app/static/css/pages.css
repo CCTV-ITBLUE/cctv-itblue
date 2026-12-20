@@ -107,7 +107,7 @@
 .import-list .import-state.green { color: var(--green); }
 
 /* Użytkownik: only viewing, testing and handling alarms; the central refuses the rest anyway. */
-body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
+body.role-user :is(#page-body,#modal-body) [data-action]:not([data-action="close"]):not([data-action="live-stream"]):not([data-action="location-open"]):not([data-action="overview-filter"]):not([data-action="now-ack"]):not([data-action="now-take"]):not([data-action="now-all"]):not([data-action="now-fold"]):not([data-action="place-tab"]):not([data-action="place-open"]):not([data-action="place-back"]):not([data-action="place-report"]):not([data-action="test-device"]):not([data-action="live"]):not([data-action="live-grid"]):not([data-action="history"]):not([data-action="incident-open"]):not([data-action="incident-list"]):not([data-action="incident-prev"]):not([data-action="incident-next"]):not([data-action="incident-ack"]):not([data-action="incident-mute"]):not([data-action="incident-note"]):not([data-action="incident-history"]):not([data-action="incident-test"]):not([data-action="print-report"]):not([data-action="csv"]):not([data-action^="mine-"]){display:none!important}
 fieldset{border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3) var(--s4);margin:0 0 var(--s4);display:grid;gap:var(--s2)}
 fieldset[hidden]{display:none}
 fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
@@ -235,3 +235,61 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .spark{margin:.5rem 0 1rem}
 .spark svg{display:block;width:100%;max-width:420px;height:48px;color:var(--accent,#2563eb)}
 .spark figcaption{font-size:.85rem;color:var(--muted,#64748b)}
+
+/* Etap 7 · Teraz: zdanie o stanie, duże karty alarmów, lista do sprawdzenia, kafle lokalizacji.
+   Kolory te same co w całym panelu; kolor zawsze idzie w parze ze słowem. */
+.now-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s2) var(--s5); margin-bottom: var(--s5); }
+.now-head h2 { margin: 0; font-size: clamp(24px, 3vw, 34px); line-height: 1.15; letter-spacing: -.02em; }
+.now-head.red h2 { color: var(--red); }
+.now-head p { margin: 0; display: flex; align-items: center; gap: var(--s2); color: var(--muted); font-size: 14px; }
+.now-head p i { width: 10px; height: 10px; border-radius: 50%; background: var(--green); }
+.now-alarms { display: flex; flex-direction: column; gap: var(--s4); margin-bottom: var(--s5); }
+.now-alarm { display: flex; flex-wrap: wrap; background: var(--panel); border: 2px solid var(--red); border-radius: var(--r-lg); overflow: hidden; }
+.now-alarm.warning { border-color: var(--yellow); }
+.now-alarm.taken { border-color: var(--line-strong); }
+.now-alarm.taken .now-media { flex-basis: 180px; min-height: 120px; }
+.now-media { flex: 1 1 260px; min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4); padding: var(--s4); background: #0c1016; color: var(--muted); }
+.now-alarm-body { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); padding: var(--s5); }
+.now-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; }
+.now-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.now-alarm.warning .now-chip { background: var(--yellow); color: #1f1606; }
+.now-alarm.taken .now-chip { background: var(--panel2); color: var(--text); }
+.now-alarm h3 { margin: 2px 0 0; font-size: clamp(22px, 2.4vw, 28px); line-height: 1.15; overflow-wrap: anywhere; }
+.now-alarm .now-meta { font-size: 14px; }
+.now-advice { margin: var(--s1) 0 0; max-width: 62ch; font-size: 16px; color: var(--text); }
+.now-alarm .now-actions { justify-content: flex-start; align-items: center; margin-top: var(--s2); }
+.now-take { min-height: 48px; padding: 0 var(--s5); font-size: 15px; font-weight: 700; }
+.now-taken { display: inline-flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0 var(--s4); border-radius: var(--r-sm); background: #203b2d; color: #87dfa3; font-weight: 650; }
+.now-nobody { color: var(--muted); font-size: 13px; }
+.now-alarm.compact { border-width: 1px; border-left-width: 4px; }
+.now-alarm.compact .now-alarm-body { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); padding: var(--s3) var(--s4); }
+.now-alarm.compact h3 { font-size: 18px; margin: 0; }
+.now-alarm.compact .now-meta { flex: 1 1 260px; margin: 0; }
+.now-alarm.compact .now-actions { margin: 0; }
+.now-alarm.compact .now-take { min-height: 44px; font-size: 14px; }
+.now-section { margin-bottom: var(--s5); }
+.now-section > h2 { font-size: 18px; margin: 0 0 var(--s3); }
+.now-places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--s3); }
+.now-place { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; padding: var(--s4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); color: var(--text); text-align: left; font-weight: 400; white-space: normal; }
+.now-place:hover { background: var(--panel2); border-color: var(--line-strong); }
+.now-place.fault { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+.now-place-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3); }
+.now-place-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.now-place strong { display: block; font-size: 17px; }
+.now-place small { display: block; color: var(--muted); font-size: 13px; }
+.now-pill { flex: none; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 650; background: var(--panel2); color: var(--muted); }
+.now-pill.fault { background: #432c31; color: #f5a0a0; }
+.now-pill.warning { background: #413922; color: #f0ca7d; }
+.now-pill.ok { background: #203b2d; color: #87dfa3; }
+.now-bar { display: flex; gap: 3px; }
+.now-bar i { flex: 1; height: 8px; border-radius: 3px; background: var(--line-strong); }
+.now-bar i.ok { background: var(--green); }
+.now-bar i.warning { background: var(--yellow); }
+.now-bar i.fault { background: var(--red); }
+.now-place-line { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .now-media, .now-alarm.taken .now-media { min-height: 0; flex-basis: 100%; flex-direction: row; gap: var(--s4); padding: var(--s3) var(--s4); }
+  .now-media svg { width: 32px; height: 32px; }
+  .now-alarm-body { padding: var(--s4); }
+  .now-take { width: 100%; }
+}
