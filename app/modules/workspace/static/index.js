@@ -95,6 +95,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
     sdk.navCount?.('dashboard',state.locations.length?overviewHealth().filter(x=>x.level==='fault').length:0);
     if(id==='probes')await loadProbeDetails();
     await render();
+    if(id==='probes'&&probeUi.scrollTo){probeUi.scrollTo=false;document.querySelector('[data-action="probe-open"][aria-expanded="true"]')?.closest('.probe-card')?.scrollIntoView({block:'start'});}
     if(id==='load')W.loadTick();
  }, action});
 setInterval(tickCountdowns,1000);

@@ -298,13 +298,14 @@ function probeState(p,view='state'){
     }
     if(view==='history'){
         const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
-        const outages=data?.outages||[];
+        if(!data)return notes+'<p class="muted">Wczytywanie…</p>';
+        const outages=data.outages||[];
         return notes+`<h3 class="probe-first">Przerwy w łączności (${outages.length})</h3>`
             +(outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p class="muted">Nie zapisano żadnej przerwy.</p>')
             +`<div class="actions probe-more">${button('Historia poleceń','commands',p.id)}</div>`;
     }
     const place=probeLocation(p);
-    const tile=(label,value,foot,level='')=>`<div class="stat ${level}"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
+    const tile=(label,value,foot)=>`<div class="stat"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
     const care=checks.filter(needsCare);
     const attention=care.length
         ?`<div class="probe-attention"><h3 class="probe-first">Wymaga uwagi (${care.length})</h3><ul class="checks">${care.map(checkRow).join('')}</ul></div>`
@@ -324,6 +325,7 @@ function probeState(p,view='state'){
             ${tile('Łącze',link.rtt_ms==null?'—':Math.round(link.rtt_ms)+' ms','opóźnienie do centrali')}
             ${tile('Internet dziś',u?.days.length?bytesText(internetBytes(u.today)||0):'—','dane wymienione z centralą')}
         </div>
+        <p class="facts-line">Następny test kamery: ${probeOnline(p)?nextCameraTest(p):'—'}${data?` · przerwy w łączności: ${(data.outages||[]).length}`:''}</p>
         <h3>Wszystkie sprawdzenia</h3>${groups}
         ${fold('technical:'+p.id,'Dane techniczne',`<div class="facts"><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja programu</span>${esc(p.software_version||'—')}</p><p><span>Odrzucone wyniki</span>${esc(h.queue_rejected??'—')}</p></div>${usageLine(p.id)}`)}`;
 }
@@ -367,8 +369,8 @@ function probeCard(p){
         :!p.activated_at?button('Uruchom monitoring','activate-probe',p.id,'primary')
         :p.draining_at?(drained?button('Przypisz','assign-probe-v2',p.id,'primary'):'')
         :probeOnline(p)?button('Testuj teraz','run-tests',p.id,'primary'):'';
-    const view=(id,label)=>`<button type="button" class="secondary" data-action="probe-view" data-id="${id}" aria-pressed="${probeUi.view===id}">${label}</button>`;
     const shown=['state','cameras','screen','history'].includes(probeUi.view)?probeUi.view:'state';
+    const view=(id,label)=>`<button type="button" class="secondary" data-action="probe-view" data-id="${id}" aria-pressed="${shown===id}">${label}</button>`;
     const body=opened?`<div class="probe-body"><div class="probe-views" role="group" aria-label="Widok sondy">${view('state','Stan')}${view('cameras','Kamery i rejestratory')}${view('screen','Ekran sondy')}${view('history','Historia')}</div>
         ${shown==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p,shown)}${probeMenu(p,drained)}</div>`:'';
     return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
@@ -379,7 +381,7 @@ function probeCard(p){
 // Start · Lokalizacje: każda sonda w jednym wierszu pod listą lokalizacji. Te same pola są w /probes/brief
 // Użytkownika, więc oboje widzą to samo; tylko Administrator otwiera kartę sondy.
 function probeBrief(p){
-    const contact=p.last_seen_at?'kontakt '+ago(p.last_seen_at):'jeszcze się nie zgłosiła';
+    const contact=p.last_seen_at?'kontakt '+agoText(p.last_seen_at):'jeszcze się nie zgłosiła';
     if(p.token_revoked)return ['fault','Certyfikat unieważniony'];
     if(p.status==='conflict')return ['fault','Tej tożsamości używa inne urządzenie'];
     if(p.status!=='online')return ['fault','Brak łączności, '+contact];
@@ -401,7 +403,7 @@ function probeRows(){
         return admin?`<button type="button" class="overview-row" data-action="probe-go" data-id="${esc(p.id)}">${inner}</button>`
             :`<div class="overview-row">${inner}</div>`;
     };
-    return `<div class="section-title"><h2>Sondy</h2></div><div class="overview-list place-list">${rows.map(row).join('')}</div>`;
+    return `<div class="section-title"><h2>Sondy</h2></div><div class="overview-list probe-list">${rows.map(row).join('')}</div>`;
 }
 function probesPage(){
     const info=state.probeEnrollment;

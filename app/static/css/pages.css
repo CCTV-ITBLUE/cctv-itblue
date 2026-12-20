@@ -15,6 +15,7 @@
 .overview-row { display: grid; grid-template-columns: 130px minmax(140px, 1fr) minmax(0, 1.4fr) 100px; align-items: center; gap: var(--s4); width: 100%; min-height: 54px; padding: 9px var(--s4); background: none; border: 0; border-radius: 0; color: var(--text); font-size: 14px; font-weight: 400; text-align: left; }
 .overview-row + .overview-row { border-top: 1px solid var(--line); }
 .overview-row:hover { background: var(--panel2); }
+div.overview-row:hover { background: none; }
 .overview-row:focus-visible { outline-offset: -2px; }
 .overview-row > span { min-width: 0; overflow-wrap: anywhere; }
 .overview-state { font-size: 13px; white-space: nowrap; }

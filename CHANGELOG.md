@@ -4,7 +4,7 @@
 
 - Pozycja menu „Teraz” nazywa się „Start” (adres `#/dashboard` bez zmian).
 - Strona Lokalizacje: pod listą miejsc część „Sondy” z jednym wierszem na sondę (stan, obsługiwane lokalizacje, ostatni kontakt). Dane z `/probes` (Administrator) albo `/probes/brief` (Użytkownik, bez adresów); tylko Administrator otwiera kartę sondy (`probe-go`). Strona Sondy podświetla w menu Lokalizacje; wejście w Ustawieniach zostaje.
-- Karta sondy: blok „Wymaga uwagi” albo „Wszystko w porządku”, kafle Kamery / Procesor (z temperaturą) / Łącze / Internet dziś, zakładki Stan · Kamery i rejestratory · Ekran sondy · Historia, sprawdzenia w zwiniętych grupach Łączność / Praca / Urządzenie, „Działania” w grupach Sprawdź / Zarządzaj / Nie do cofnięcia. Zakładka Sonda w lokalizacji pokazuje część Stan i ma przycisk „Karta sondy”.
+- Karta sondy: blok „Wymaga uwagi” albo „Wszystko w porządku”, kafle Kamery / Procesor (z temperaturą) / Łącze / Internet dziś, zakładki Stan · Kamery i rejestratory · Ekran sondy · Historia, sprawdzenia w zwiniętych grupach Łączność / Praca / Urządzenie, „Działania” w grupach Sprawdź / Zarządzaj / Nie do cofnięcia. Zakładka Sonda w lokalizacji pokazuje część Stan i ma przycisk „Karta sondy”. Strona Sondy jest pod Lokalizacjami także wtedy, gdy wejść z Ustawień (świadomie: jedno miejsce w menu).
 
 ## 1.19.0 — etap 8: obciążenie na żywo (sonda 1.9.0, migracja 0020)
 
