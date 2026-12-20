@@ -363,9 +363,19 @@ def start_trial(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db
     if probe is None:
         raise HTTPException(409, "Ta lokalizacja nie ma sondy")
     now = utc_now()
+    # One trial per probe: the probe's row is held, so two clicks cannot both start one.
+    db.scalar(select(Probe).where(Probe.id == probe.id).with_for_update())
     for other in cameras_of(db, probe):
         if other.id != device.id and tp.trial_running(other, now):
             raise HTTPException(409, f"Na tej sondzie trwa już próba kamery {other.name}")
+    if not continuous(tp.effective(probe.test_profile, device.test_profile)[0]):
+        found = room(db, probe, now)
+        if found and found["more_guard"] < 1:
+            raise HTTPException(
+                409,
+                f"Sonda {probe.name} nie udźwignie teraz kolejnej kamery oglądanej bez przerwy. "
+                "Spróbuj, gdy będzie mniej obciążona.",
+            )
     device.picture_trial = {
         "id": str(uuid.uuid4()),
         "by": user.username,

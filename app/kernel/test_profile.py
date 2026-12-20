@@ -13,7 +13,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 
-from app.kernel.models import Probe, ProbeExtraLocation
+from app.kernel.models import Device, Probe, ProbeExtraLocation
 
 GROUPS = {
     "basic": ("ping", "port", "quick"),
@@ -138,6 +138,82 @@ def probe_of(db, location_id):
     return probe
 
 
+def probe_cameras(db, probe):
+    places = [probe.location_id] if probe.location_id else []
+    places += list(
+        db.scalars(
+            select(ProbeExtraLocation.location_id).where(ProbeExtraLocation.probe_id == probe.id)
+        )
+    )
+    if not places:
+        return []
+    return list(
+        db.scalars(
+            select(Device).where(
+                Device.location_id.in_(places),
+                Device.archived_at.is_(None),
+                Device.is_active.is_(True),
+            )
+        )
+    )
+
+
+def fit(db, devices, probe, now):
+    """Cameras newly tested by a probe look without a break only while it has room.
+
+    The others get their own "every 45 s" (shown in the panel as the camera's own choice), so
+    adding a camera or a location never overloads a probe set to look without a break.
+    Returns how many were given it.
+    """
+    from app.kernel.picture_api import room
+
+    if probe is None:
+        return 0
+    new = [
+        d
+        for d in devices
+        if d.is_active
+        and d.archived_at is None
+        and image_mode(effective(probe.test_profile, d.test_profile)[0]) == "guard"
+    ]
+    found = room(db, probe, now) if new else None
+    if not found:
+        return 0  # nothing measured yet: as when saving the probe's settings
+    ids = {d.id for d in new}
+    others = sum(
+        1
+        for d in probe_cameras(db, probe)
+        if d.id not in ids
+        and image_mode(effective(probe.test_profile, d.test_profile)[0]) == "guard"
+    )
+    # Cameras set to look without a break but not measured yet take room too.
+    spare = found["more_guard"] - max(0, others - found.get("guarded", 0))
+    over = new[max(spare, 0) :]
+    for device in over:
+        device.test_profile = {**(device.test_profile or {}), "picture_every_s": DEFAULT_EVERY_S}
+    return len(over)
+
+
+def inherit_from_predecessor(db, probe, location_id):
+    """A probe replacing another one in a location takes over its choice of tests."""
+    from app.kernel.models import ProbeAssignmentPeriod
+
+    if probe.test_profile is not None or location_id is None:
+        return
+    for (earlier,) in db.execute(
+        select(ProbeAssignmentPeriod.probe_id)
+        .where(
+            ProbeAssignmentPeriod.location_id == location_id,
+            ProbeAssignmentPeriod.probe_id != probe.id,
+        )
+        .order_by(ProbeAssignmentPeriod.created_at.desc())
+    ):
+        before = db.get(Probe, earlier)
+        if before is not None and before.test_profile is not None:
+            probe.test_profile = dict(before.test_profile)
+            return
+
+
 def for_item(db, item, probe=None):
     """Values and sources of one camera or recorder, from its probe and its own profile."""
     probe = probe or probe_of(db, item.location_id)
@@ -145,9 +221,14 @@ def for_item(db, item, probe=None):
 
 
 def trial_running(device, now):
+    """A trial covers this moment: also a result taken during it and delivered later."""
     trial = device.picture_trial or {}
-    until = trial.get("until")
-    return bool(until) and datetime.fromisoformat(until) > now
+    until, started = trial.get("until"), trial.get("started_at")
+    if not until:
+        return False
+    return datetime.fromisoformat(until) > now and (
+        not started or datetime.fromisoformat(started) <= now
+    )
 
 
 def with_trial(values, device, now):

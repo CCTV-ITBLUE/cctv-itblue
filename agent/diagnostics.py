@@ -298,10 +298,15 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
     else:
         port_ok = None if ok or not parts["port"] else tcp(task["ip_address"], task["rtsp_port"])
         result["tcp_rtsp_ok"] = port_ok
+    later = parts["auth"] or parts["frame"]
     if (parts["ping"] or parts["port"]) and not ok and not port_ok:
-        result["outcome"] = "offline"
-        return result
-    if not parts["auth"] and not connect_only:
+        if parts["port"] or not later:
+            result["outcome"] = "offline"
+            return result
+        # Ping only, and it failed: many cameras block it. Login and picture decide.
+    if not parts["auth"] and connect_only:
+        return {**result, "outcome": "online", "stream_task": task}
+    if not parts["auth"]:
         # Login not checked: the picture alone, or only that the camera answers.
         if not parts["frame"]:
             result["outcome"] = "online"
@@ -309,6 +314,10 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
         why = []
         result["frame_ok"] = frame(task, why=why)
         result["outcome"] = "online" if result["frame_ok"] else "stream_error"
+        if not result["frame_ok"] and not (ok or port_ok):
+            if not tcp(task["ip_address"], task["rtsp_port"]):
+                result["outcome"] = "offline"  # no picture and nothing answers: unreachable
+                return result
         if explain and why:
             result["detail"] = why[0]
         return result
@@ -331,7 +340,7 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
         if explain and why:
             result["detail"] = why[0]
     else:
-        if not (parts["ping"] or parts["port"]) and not tcp(task["ip_address"], task["rtsp_port"]):
+        if not (parts["port"] or ok) and not tcp(task["ip_address"], task["rtsp_port"]):
             result["outcome"] = "offline"  # reachability not tested on its own: told here
             return result
         return unknown("rtsp_response")

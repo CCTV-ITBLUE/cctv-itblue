@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from agent.hints import STAGES, camera_hint
 from app.kernel import agent_packages, live_load
+from app.kernel import test_profile as tp
 from app.kernel.database import get_db
 from app.kernel.events import publish
 from app.kernel.login_watch import login_failed
@@ -108,6 +109,18 @@ USER_HIDDEN = (
     "credential_version",
     "password_configured",
 )
+
+
+def cameras_in(db, location_ids):
+    return list(
+        db.scalars(
+            select(Device).where(
+                Device.location_id.in_(location_ids),
+                Device.archived_at.is_(None),
+                Device.is_active.is_(True),
+            )
+        )
+    )
 
 
 def effective_image_mode(device):
@@ -457,6 +470,7 @@ def create_device(
             cipher(request).encrypt(body.password.get_secret_value().encode()).decode()
         )
     db.flush()
+    tp.fit(db, [item], tp.probe_of(db, location.id), now)  # within the probe's room
     revise_policy(db, item, location.scan_interval_s, now=now)
     location.config_version += 1
     refuse_shared_address(db, location.id)
@@ -510,6 +524,9 @@ def edit_device(
         )
     if credentials_changed:
         item.credential_version += 1
+    if "is_active" in changes:
+        db.flush()
+        tp.fit(db, [item], tp.probe_of(db, location.id), utc_now())  # switched on again
     revise_policy(db, item, location.scan_interval_s)
     location.config_version += 1
     refuse_shared_address(db, location.id)
@@ -771,6 +788,9 @@ def extra_locations(
             )
         )
         location.config_version += 1
+    if added:
+        db.flush()
+        tp.fit(db, cameras_in(db, [x.id for x in added]), probe, now)
     if added or current - wanted:
         db.get(Location, probe.location_id).config_version += 1
         audit(db, user.username, "probe.locations", id, {"locations": len(wanted)})
@@ -817,6 +837,10 @@ def assign_probe(
         release_locations(db, item)
         # A new location is never auto-activated: it must be confirmed on site again.
         item.activated_at = None
+        if body.location_id:
+            db.flush()
+            tp.inherit_from_predecessor(db, item, body.location_id)  # a replaced probe
+            tp.fit(db, cameras_in(db, [body.location_id]), item, utc_now())
     for loc_id in {old, body.location_id} - {None}:
         db.get(Location, loc_id).config_version += 1
     audit(db, user.username, "probe.assign", id)

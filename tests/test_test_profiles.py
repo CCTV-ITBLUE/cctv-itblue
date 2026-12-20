@@ -222,3 +222,111 @@ def test_a_camera_is_looked_at_as_often_as_chosen():
     assert cam.every == watch.PATROL_EVERY_S
     assert watch.same_stream({"picture_every_s": 45}, {"picture_every_s": 45})
     assert not watch.same_stream({"picture_every_s": 45}, {"picture_every_s": 60})
+
+
+# After the independent review.
+
+
+def full(monkeypatch, more_guard=0, guarded=0):
+    from app.kernel import picture_api, test_settings_api
+
+    found = {"more_guard": more_guard, "guarded": guarded}
+    monkeypatch.setattr(picture_api, "room", lambda db, probe, now: found)
+    monkeypatch.setattr(test_settings_api, "room", lambda db, probe, now: found)
+
+
+def test_a_new_camera_never_overloads_a_probe_watching_without_a_break(fleet, monkeypatch):
+    with fleet.sessions() as db:
+        db.get(Probe, uuid.UUID(fleet.probe)).test_profile = {"picture_every_s": 0}
+        db.commit()
+    full(monkeypatch, more_guard=1, guarded=0)
+    added = fleet.client.post(
+        f"{API}/devices",
+        json={"name": "Kasa", "location_id": fleet.location, "ip_address": "192.0.2.90"},
+    )
+    assert added.status_code == 201, added.text
+    with fleet.sessions() as db:
+        # Brama is set to look without a break but not measured yet: it takes the one place.
+        new = db.get(Device, uuid.UUID(added.json()["id"]))
+        assert new.test_profile == {"picture_every_s": tp.DEFAULT_EVERY_S}
+        assert db.get(Device, uuid.UUID(fleet.device)).test_profile is None
+
+
+def test_a_trial_needs_room_unless_the_camera_is_watched_already(fleet, monkeypatch):
+    full(monkeypatch, more_guard=0)
+    refused = fleet.client.post(f"{API}/devices/{fleet.device}/trial")
+    assert refused.status_code == 409
+    with fleet.sessions() as db:
+        db.get(Device, uuid.UUID(fleet.device)).test_profile = {"picture_every_s": 0}
+        db.commit()
+    assert fleet.client.post(f"{API}/devices/{fleet.device}/trial").status_code == 201
+
+
+def test_a_result_taken_during_a_trial_stays_a_trial(fleet):
+    from app.kernel.services import picture_settings
+
+    now = utc_now()
+    device = Device(
+        test_profile=None,
+        picture_trial={
+            "started_at": (now - timedelta(minutes=10)).isoformat(),
+            "until": (now - timedelta(seconds=5)).isoformat(),
+        },
+    )
+    assert picture_settings(device, None, now - timedelta(seconds=30))["trial"]
+    assert picture_settings(device, None, now)["trial"] is None
+    assert picture_settings(device, None, now - timedelta(minutes=11))["trial"] is None
+
+
+def test_a_good_picture_during_a_trial_ends_an_earlier_alarm(fleet):
+    seen(fleet, "frozen")
+    fleet.client.post(f"{API}/devices/{fleet.device}/trial")
+    seen(fleet, "ok")
+    assert picture_alarms(fleet) == [("image_frozen", "recovered")]
+
+
+def test_a_blocked_ping_alone_is_no_outage_when_login_is_checked(monkeypatch):
+    calls = []
+    monkeypatch.setattr(diagnostics, "ping", lambda host: calls.append("ping") or (False, None))
+    monkeypatch.setattr(diagnostics, "tcp", lambda host, port: calls.append("port") or True)
+    monkeypatch.setattr(diagnostics, "authenticate", lambda task: calls.append("auth") or True)
+    monkeypatch.setattr(diagnostics, "frame", lambda task, **k: calls.append("frame") or True)
+    task = {"ip_address": "192.0.2.1", "rtsp_port": 554, "rtsp_path": "/"}
+    ping_only = task | {"checks": {"port": False}}
+    assert diagnostics.diagnose(ping_only)["outcome"] == "online"
+    assert calls == ["ping", "auth", "frame"]
+    calls.clear()
+    monkeypatch.setattr(diagnostics, "frame", lambda task, **k: calls.append("frame") or False)
+    monkeypatch.setattr(diagnostics, "tcp", lambda host, port: calls.append("port") or False)
+    picture = task | {"checks": {"port": False, "auth": False}}
+    assert diagnostics.diagnose(picture)["outcome"] == "offline"  # nothing answers at all
+    calls.clear()
+    live = task | {"checks": {"auth": False}}
+    monkeypatch.setattr(diagnostics, "ping", lambda host: calls.append("ping") or (True, 3.0))
+    found = diagnostics.diagnose(live, connect_only=True)
+    assert found["outcome"] == "online" and "auth" not in calls
+
+
+def test_a_refused_password_stops_only_the_tests_that_use_it():
+    from agent.main import logs_in
+
+    assert logs_in({})
+    assert logs_in({"checks": {"auth": False}})
+    assert not logs_in({"checks": {"auth": False, "frame": False}})
+
+
+def test_a_replacing_probe_takes_over_the_choice_of_tests(fleet):
+    from app.kernel.models import ProbeAssignmentPeriod
+
+    with fleet.sessions() as db:
+        old = db.get(Probe, uuid.UUID(fleet.probe))
+        old.test_profile = {"basic.ping": False}
+        new = Probe(id=uuid.uuid4(), name="Nowa", is_primary=False)
+        db.add(
+            ProbeAssignmentPeriod(
+                id=uuid.uuid4(), probe_id=old.id, location_id=uuid.UUID(fleet.location)
+            )
+        )
+        db.flush()
+        tp.inherit_from_predecessor(db, new, uuid.UUID(fleet.location))
+        assert new.test_profile == {"basic.ping": False}

@@ -161,11 +161,14 @@ def check_stale_probes(db, timeout_s, now=None):
                 )
 
 
-def picture_settings(device, probe):
-    """What the picture alarms need: the mode, the kinds judged, and a running trial."""
+def picture_settings(device, probe, at=None):
+    """What the picture alarms need: the mode, the kinds judged, and a trial covering `at`.
+
+    at: when the result was taken, so a result of a trial delivered after it is still a trial.
+    """
     from app.kernel import test_profile
 
-    now = utc_now()
+    now = at or utc_now()
     values, _ = test_profile.effective(probe.test_profile if probe else None, device.test_profile)
     trial = test_profile.trial_running(device, now)
     values = test_profile.with_trial(values, device, now)
@@ -215,7 +218,7 @@ def update_device_status(db, device, result, probe):
                     "image": result.image.model_dump(mode="json")
                     if result.image is not None
                     else None,
-                    **picture_settings(device, probe),
+                    **picture_settings(device, probe, result.tested_at),
                 }
             ),
         },

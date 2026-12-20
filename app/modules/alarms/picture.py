@@ -171,7 +171,8 @@ def observed(db, device, data, at, probe_id):
         # A trial is a test, not an outage: no alarm for everybody and nothing in the SLA.
         if state in TOLD or state == "ok":
             trial_seen(db, device, state, at, trial)
-        return
+        if state != "ok" or not standing:
+            return  # a good picture still ends a real alarm opened before the trial
     if state in TOLD and kinds is not None and state not in kinds:
         return
     if state in TOLD and normal_darkness(db, device, image, at):

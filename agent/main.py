@@ -21,7 +21,7 @@ import httpx
 
 from agent import __version__, usage
 from agent.camera_discovery import discover_camera
-from agent.diagnostics import diagnose, light_path
+from agent.diagnostics import diagnose, light_path, wanted
 from agent.hints import STAGES
 from agent.live import relay
 from agent.load import BASIC, LoadMeter
@@ -130,6 +130,15 @@ def live_variants(task):
         return [{**task, "light": True}, task]
     path = light_path(task["rtsp_path"])
     return [{**task, "rtsp_path": path}, task] if path else [task]
+
+
+def logs_in(task):
+    """The test uses the camera's password (login or picture): a frozen password stops it.
+
+    A camera checked only by ping and port is tested even with a refused password (1.10.0).
+    """
+    parts = wanted(task)
+    return parts["auth"] or parts["frame"]
 
 
 class Probe:
@@ -892,7 +901,7 @@ class Probe:
             for w in task["maintenance"]
         ):
             result["outcome"] = "skipped_maintenance"
-        elif self.state.frozen(task):
+        elif logs_in(task) and self.state.frozen(task):
             result["outcome"] = "skipped_auth_frozen"
         else:
             if gate is None:
