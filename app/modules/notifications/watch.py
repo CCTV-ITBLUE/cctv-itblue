@@ -10,7 +10,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.kernel.events import publish
-from app.kernel.models import KernelEvent, Operator, utc_now
+from app.kernel.models import AuditEvent, KernelEvent, Operator, utc_now
 from app.modules.notifications.models import (
     NotificationDelivery,
     NotificationEvent,
@@ -30,7 +30,12 @@ CHANNELS = {"telegram": "Telegram", "webpush": "Push", "email": "E-mail"}
 # Shown in the panel this long after the failure; told again at most once a day.
 SHOWN_DAYS = 7
 TOLD_AGAIN_S = 86400
-ALARM_TOPICS = ("alarm.opened.v1", "alarm.reminder.v1", "alarm.closed.v1")
+ALARM_TOPICS = (
+    "alarm.opened.v1",
+    "alarm.reminder.v1",
+    "alarm.closed.v1",
+    "notification.replay.v1",  # somebody who connected while it lasted
+)
 
 
 def channel_down(db, target, code, now=None):
@@ -113,8 +118,20 @@ def broken(db, user, now=None):
         )
         if not last or last.status != "dead" or last.created_at < since:
             continue  # Its latest message arrived, or the failure is old news.
+        if last.created_at < target.created_at:
+            continue  # Connected again since (a Telegram chat starts anew).
+        if target.enabled and last.error_code in SWITCHED_OFF:
+            continue  # Switched off by the failure, then connected again by the person.
         if not target.enabled and last.error_code not in SWITCHED_OFF:
             continue  # Switched off by a person, not by the failure.
+        if not target.enabled and db.scalar(
+            select(AuditEvent.id).where(
+                AuditEvent.action == "notification.disable",
+                AuditEvent.target_id == str(target.id),
+                AuditEvent.occurred_at >= last.created_at,
+            )
+        ):
+            continue  # The person removed the channel after it stopped.
         found.append(
             {
                 "id": target.id,

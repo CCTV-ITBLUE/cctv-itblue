@@ -63,7 +63,7 @@ if(name==='remove-device'){
         ()=>api('/devices/'+id+'/archive','POST'),device.name);
 }
 if(name==='test-device'){await api(`/devices/${id}/test`,'POST');return toast('Zlecono test tej kamery. Sonda odbierze zadanie do 60 sekund.');}
-if(name==='location-drill')return formDialog('Próbny alarm · '+locationName(id),'<p>Wysłać próbny alarm? Dostaną go wszyscy, którzy dostają awarie tej lokalizacji, według swoich ustawień (cisza nocna i opóźnienie też działają). Po wysłaniu zobaczysz, komu i po ilu sekundach dotarł.</p>',async()=>{const r=await api(`/locations/${id}/drill`,'POST');$('#modal').close();toast('Próbny alarm wysłany.');navigate('incidents/'+r.id);},'Wyślij próbę');
+if(name==='location-drill')return formDialog('Próbny alarm · '+locationName(id),'<p>Wysłać próbny alarm? Dostaną go wszyscy, którzy dostają awarie tej lokalizacji, według swoich ustawień kanałów, tak jak awarię sondy (ta przychodzi także w ciszy nocnej). Po wysłaniu zobaczysz, komu i po ilu sekundach dotarł. Próba trwa 10 minut, także po przyjęciu.</p>',async()=>{const r=await api(`/locations/${id}/drill`,'POST');$('#modal').close();toast('Próbny alarm wysłany.');navigate('incidents/'+r.id);},'Wyślij próbę');
 if(name==='location-maintenance'){
     const rows = await api(`/locations/${id}/maintenance`);
     const history = rows.length ? table(['Od','Do','Zakres','Powód','Stan'],rows.map(w=>[

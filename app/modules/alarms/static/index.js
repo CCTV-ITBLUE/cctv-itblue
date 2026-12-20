@@ -32,13 +32,13 @@ export function register(sdk){
   if(d.status==='cancelled')return badge('unknown','Pominięte')+` <span class="muted">${esc(skipped[d.error_code]||d.error_code||'')}</span>`;
   if(d.status==='retry')return badge('unknown','Ponawianie')+` <span class="muted">${esc(d.error_code||'')}</span>`;
   const later=new Date(d.next_attempt_at)-Date.now()>60000;
-  return badge('unknown',d.status==='sending'?'Wysyłanie':'Czeka')+(later?` <span class="muted">do ${esc(fmt(d.next_attempt_at))} (cisza nocna, opóźnienie albo pauza)</span>`:'');
+  return badge('unknown',d.status==='sending'?'Wysyłanie':'Czeka')+(later?` <span class="muted">do ${esc(fmt(d.next_attempt_at))} (opóźnienie, pauza albo serwis)</span>`:'');
  }
  async function deliveries(i){
   const r=await api(`/notifications/incidents/${i.id}/deliveries`);
   const box=$('#incident-deliveries');if(!box||current?.id!==i.id)return;
   const accepted=r.acknowledged_at?`Przyjęte po ${Math.max(0,Math.round((new Date(r.acknowledged_at)-new Date(r.opened_at))/1000))} s przez ${esc(r.acknowledged_by||'—')}.`:r.closed_at?'Nikt nie przyjął.':'Czeka na przyjęcie (w panelu albo przyciskiem Przyjmuję w Telegramie).';
-  const head=r.drill?`<h2>Wynik próby</h2><p>${r.closed_kind==='drill_over'?'Próba skończyła się sama po 10 minutach. ':''}${accepted}</p>`:'<h2>Komu poszło powiadomienie</h2>';
+  const head=r.drill?`<h2>Wynik próby</h2><p>${r.closed_at?'Próba zakończona po 10 minutach. ':'Próba trwa 10 minut. '}${accepted}</p>`:'<h2>Komu poszło powiadomienie</h2>';
   box.innerHTML=head+(r.deliveries.length?table(['Osoba','Kanał','Wiadomość','Stan'],r.deliveries.map(d=>[esc(d.person),esc((channelName[d.channel]||d.channel)+' · '+d.label),esc(deliveryKind[d.kind]||d.kind),deliveryState(d)])):'<p class="muted">Jeszcze nikomu nie wysłano. Pierwsza wiadomość wychodzi po krótkim wstrzymaniu; strona odświeży się sama.</p>');
  }
  async function detail(id){

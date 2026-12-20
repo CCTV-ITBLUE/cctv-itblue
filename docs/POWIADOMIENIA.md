@@ -113,11 +113,11 @@ operator, który je dodał, jest aktywny. „Wyłącz” przy odbiorcy odbiera d
 
 W Ustawieniach lokalizacji Administrator wysyła próbny alarm. Dostają go ci sami ludzie
 i tymi samymi kanałami co prawdziwą awarię sondy tej lokalizacji, według swoich ustawień:
-cisza nocna, opóźnienie i pauza działają tak samo (awaria sondy przechodzi przez ciszę
-nocną administratora, więc próba też). Tytuł zaczyna się od „PRÓBA ALARMU”. Próba nie
-łączy się z prawdziwymi alarmami w jedną wiadomość i nie wysyła przypomnień. Przyjęcie
-(w panelu albo przyciskiem w Telegramie) kończy ją od razu; bez przyjęcia kończy się sama
-po 10 minutach. Nie wysyła wiadomości o powrocie, nie wchodzi do podsumowania dnia ani do
+opóźnienie, pauza i serwis działają tak samo, a cisza nocna nie wstrzymuje jej, tak jak nie
+wstrzymuje awarii sondy. Tytuł zaczyna się od „PRÓBA ALARMU”. Próba nie łączy się
+z prawdziwymi alarmami w jedną wiadomość i nie wysyła przypomnień. Przyjęcie (w panelu albo
+przyciskiem w Telegramie) zapisuje, kto i kiedy przyjął, ale nie przerywa wysyłki do
+pozostałych; próba kończy się po 10 minutach. Nie wysyła wiadomości o powrocie, nie wchodzi do podsumowania dnia ani do
 SLA (SLA liczy się z pomiarów kamer, nie z incydentów).
 
 Przy każdym incydencie Administrator widzi, komu poszło powiadomienie: kanał, stan, po ilu

@@ -49,12 +49,26 @@ def test_accepting_a_drill_ends_it_without_a_recovery_message(fleet):
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
     assert fleet.client.post(f"/api/v1/incidents/{incident}/ack").status_code == 200
     deliver(fleet, lambda cfg, t, m, id: messages.append(m))
-    assert len(messages) == 1  # no "DZIAŁANIE PRZYWRÓCONE" for a test
+    assert len(messages) == 1
     with fleet.sessions() as db:
         found = db.get(Incident, uuid.UUID(incident))
-        assert found.closed_kind == "drill_done" and found.acknowledged_by
+        assert found.closed_at is None and found.acknowledged_by  # keeps going to the others
+        found.opened_at -= timedelta(seconds=DRILL_S + 1)  # its 10 minutes have passed
+        db.commit()
+    sweep(alarms(fleet))
+    deliver(fleet, lambda cfg, t, m, id: messages.append(m))
+    assert len(messages) == 1  # no "DZIAŁANIE PRZYWRÓCONE" for a test
     result = fleet.client.get(f"/api/v1/notifications/incidents/{incident}/deliveries").json()
     assert result["acknowledged_at"] and result["closed_kind"] == "drill_done"
+
+
+def test_accepting_a_drill_at_once_does_not_cancel_held_messages(fleet):
+    recipient(fleet)
+    incident = drill(fleet)
+    assert fleet.client.post(f"/api/v1/incidents/{incident}/ack").status_code == 200
+    messages = []
+    deliver(fleet, lambda cfg, t, m, id: messages.append(m))
+    assert len(messages) == 1 and messages[0]["title"].startswith("PRÓBA ALARMU")
 
 
 def test_unaccepted_drill_ends_by_itself_and_never_reminds(fleet):
@@ -174,3 +188,16 @@ def test_panel_offers_the_drill_its_result_and_the_channel_warning():
     assert "new Set(['channels'])" in shell and "Boolean(w.top)===top" in shell
     teraz = text("app/modules/workspace/static/now.js")
     assert teraz.index('id="dashboard-top"') < teraz.index('id="dashboard-widgets"')
+
+
+def test_a_channel_connected_again_is_no_longer_shown(fleet):
+    recipient(fleet, "broken@example.test")
+    send(fleet, failure(fleet))
+    deliver(fleet, failing("telegram_blocked"))
+    with fleet.sessions() as db:
+        target = db.scalar(
+            select(NotificationTarget).where(NotificationTarget.label == "broken@example.test")
+        )
+        target.enabled = True  # the person connected the same chat or phone again
+        db.commit()
+    assert fleet.client.get("/api/v1/notifications/me/broken").json()["broken"] == []

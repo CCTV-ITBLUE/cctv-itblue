@@ -30,7 +30,7 @@ RELEASES = (
         version="1.16.0",
         changes=(
             "Próbny alarm: w Ustawieniach lokalizacji przycisk wysyła alarm „PRÓBA ALARMU” tą "
-            "samą drogą co prawdziwy. Kończy się po przyjęciu albo sam po 10 minutach.",
+            "samą drogą co prawdziwy i trwa 10 minut.",
             "Przy każdym incydencie tabela: komu poszło powiadomienie, którym kanałem, po ilu "
             "sekundach, a jeśli nie poszło, to dlaczego.",
             "Kanał, który przestał dostarczać alarmy (zablokowany bot, unieważniony push), jest "

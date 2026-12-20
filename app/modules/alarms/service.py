@@ -40,7 +40,7 @@ CAUSES = {
     **recorder_monitor.PROBLEMS,
     "drill": "Próbny alarm",
 }
-# A drill ends by itself after this long when nobody accepts it, and never sends reminders.
+# A drill ends after this long, accepted or not, and never sends reminders.
 DRILL_S = 600
 DRILL_TEXT = (
     "To tylko próba powiadomień, nic się nie zepsuło. "
@@ -242,8 +242,8 @@ def acknowledge(db, incident, actor):
     incident.acknowledged_at = utc_now()
     incident.acknowledged_by = actor
     audit(db, actor, "incident.ack", incident.id)
-    if incident.cause == IncidentCause.DRILL:
-        close(db, incident, incident.acknowledged_at, "drill_done")  # the drill did its job
+    # A drill stays open after it is accepted: messages still held (initial hold, delay,
+    # maintenance, a retry after a passing error) must still go, or the result would hide them.
 
 
 def start_drill(db, location, actor, now=None):
@@ -906,7 +906,12 @@ def sweep(context, now=None):
                 announced = now
             if incident.cause == IncidentCause.DRILL:
                 if (now - incident.opened_at).total_seconds() >= DRILL_S:
-                    close(db, incident, now, "drill_over")
+                    close(
+                        db,
+                        incident,
+                        now,
+                        "drill_done" if incident.acknowledged_at else "drill_over",
+                    )
                 continue  # A drill never reminds.
             if incident.acknowledged_at or (incident.muted_until and incident.muted_until > now):
                 continue
