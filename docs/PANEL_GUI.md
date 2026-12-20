@@ -40,8 +40,8 @@ Błąd jednego okna nie psuje reszty. Okno pokazuj tylko wtedy, gdy jest coś do
 | Powłoka: menu, nagłówek, ścieżka, wyszukiwanie list | `app/static/app.js` |
 | Teraz, stan lokalizacji | `app/modules/workspace/static/now.js` |
 | Strona lokalizacji (zakładki) | `app/modules/workspace/static/location.js` |
-| Lokalizacje, Urządzenia, karty kamer i rejestratorów | `app/modules/workspace/static/devices.js` |
-| Sondy, stan sondy, ekran sondy, zużycie internetu | `app/modules/workspace/static/probes.js` |
+| Lokalizacje, Urządzenia, karty kamer i rejestratorów, okno „Obraz” | `app/modules/workspace/static/devices.js` |
+| Sondy, stan sondy, ekran sondy, zużycie internetu, zasoby sondy | `app/modules/workspace/static/probes.js` |
 | Podgląd na żywo | `app/modules/workspace/static/live.js` |
 | Formularze (dodawanie, edycja, potwierdzenia) | `app/modules/workspace/static/forms.js` |
 | Przyciski (`data-action`) modułu workspace | `app/modules/workspace/static/actions.js` |

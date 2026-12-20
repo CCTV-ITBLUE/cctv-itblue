@@ -19,6 +19,7 @@ def test_schema_preserves_reporting_and_security_history() -> None:
         "probe_extra_locations",
         "probe_outages",
         "probe_usage",
+        "probe_load",
         "devices",
         "test_logs",
         "daily_stats",

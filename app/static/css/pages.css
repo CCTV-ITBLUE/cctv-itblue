@@ -230,3 +230,8 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 /* Etap 5: ostrzeżenie o kanale nad kartami ekranu Teraz. */
 #dashboard-top:has(.widget:not([hidden])) { margin-bottom: var(--s3); }
 #dashboard-top .widget { border-left: 3px solid var(--red); }
+
+/* Pilnowanie obrazu i zasoby sondy (1.17.0): małe wykresy w oknach. */
+.spark{margin:.5rem 0 1rem}
+.spark svg{display:block;width:100%;max-width:420px;height:48px;color:var(--accent,#2563eb)}
+.spark figcaption{font-size:.85rem;color:var(--muted,#64748b)}

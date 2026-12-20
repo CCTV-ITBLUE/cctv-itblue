@@ -70,8 +70,8 @@ function placeCamera(d,[level,word]){
         :d.stale?'Czekamy na aktualny pomiar z sondy.':previewMessages[d.status]||''):'';
     const interval=cameraInterval(d);
     const details=`<div class="facts"><p><span>Adres</span>${esc(d.ip_address)}:${esc(port)}</p><p><span>Sposób połączenia</span>${esc(profile)}</p>
-        <p><span>Ostatni test</span>${esc(fmt(d.last_tested_at))}</p>${d.is_active?`<p><span>Kolejny test</span>${countdown(d.last_tested_at,interval)}</p>`:''}</div>${recordingLine(d)}
-        <div class="actions">${button('Historia pomiarów','history',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}${sdk.isAdmin()&&d.auth_suspended_at?button('Odblokuj','unfreeze',d.id):''}</div>
+        <p><span>Ostatni test</span>${esc(fmt(d.last_tested_at))}</p><p><span>Pilnowanie obrazu</span>${esc(W.imageModes[d.image_mode]||'—')}</p>${d.is_active?`<p><span>Kolejny test</span>${countdown(d.last_tested_at,interval)}</p>`:''}</div>${recordingLine(d)}
+        <div class="actions">${button('Historia pomiarów','history',d.id)}${button('Obraz','picture',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}${sdk.isAdmin()&&d.auth_suspended_at?button('Odblokuj','unfreeze',d.id):''}</div>
         ${sdk.isAdmin()?`<div class="actions place-risky">${button('Usuń kamerę','remove-device',d.id,'danger')}</div>`:''}`;
     return `<article class="place-item ${level}"><div class="place-item-head"><div><h3>${esc(d.name)}</h3>
         <p>${stateMark(level,word)} · ${d.last_tested_at?'test '+esc(agoText(d.last_tested_at)):'bez pomiaru'}</p>

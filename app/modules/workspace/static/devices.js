@@ -41,6 +41,44 @@ function deviceCard(d){
         ${d.auth_suspended_at?button('Odblokuj','unfreeze',d.id):''}
         ${button('Usuń kamerę','remove-device',d.id,'quiet')}</div></article>`;
 }
+// Pilnowanie obrazu (centrala 1.17.0): tryb kamery, liczby obrazu i nauka normalnego obrazu.
+const imageModes={off:'wyłączone',patrol:'obchód (co około 45 s)',guard:'ochrona (stały podgląd, alarm po około 10 s)'};
+function spark(values,label){
+    const points=values.filter(v=>v!=null);
+    if(points.length<2)return '';
+    const top=Math.max(...points)||1,w=300,h=48;
+    const path=values.map((v,i)=>v==null?null:`${(i/(values.length-1)*w).toFixed(1)},${(h-2-(v/top)*(h-4)).toFixed(1)}`).filter(Boolean).join(' ');
+    return `<figure class="spark"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}"><polyline points="${path}" fill="none" stroke="currentColor" stroke-width="2"/></svg><figcaption>${esc(label)}</figcaption></figure>`;
+}
+function pictureFacts(p){
+    const l=p.latest;
+    const state=p.mode==='off'?'Sprawdzanie obrazu jest wyłączone dla tej kamery.'
+        :p.learning?`Uczy się normalnego obrazu: ${p.learned_days} z ${p.learn_days} dni. Zakrycie, obrócenie i zamrożenie obrazu są wykrywane od razu, rozmazanie dopiero po nauce.`
+        :'Obraz jest pilnowany: zakrycie, obrócenie, zamrożenie i rozmazanie.';
+    const numbers=l?`<div class="facts"><p><span>Jasność</span>${Math.round(l.brightness)} z 255</p><p><span>Kontrast</span>${esc(String(Math.round(l.contrast)))}</p>
+        <p><span>Ostrość</span>${esc(String(Math.round(l.sharpness)))}</p><p><span>Tryb kamery</span>${l.night?'nocny (podczerwień)':l.night===false?'dzienny':'—'}</p>
+        <p><span>Pomiar</span>${esc(fmt(l.at))}</p></div>${spark(p.day.map(x=>x.sharpness),'Ostrość w ostatniej dobie')}`
+        :'<p>Brak liczb obrazu. Pojawią się po aktualizacji programu sondy do wersji 1.7.0.</p>';
+    return `<p class="advice">${esc(state)}</p>${numbers}`;
+}
+async function showPicture(id){
+    const device=byId('devices',id);
+    if(!device)return;
+    const p=await api(`/devices/${id}/image`);
+    const title='Obraz · '+device.name;
+    if(!sdk.isAdmin())return modal(title,pictureFacts(p)+'<div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button></div>');
+    const room=p.more_guard==null?'':`<p class="field-hint">Sonda tej lokalizacji udźwignie jeszcze ${esc(plural(p.more_guard,'kamerę','kamery','kamer'))} w ochronie.</p>`;
+    formDialog(title,pictureFacts(p)
+        +selectField('Pilnowanie obrazu','mode',Object.entries(imageModes).map(([key,name])=>({id:key,name})),p.mode)
+        +room+'<p class="field-hint">Ochrona utrzymuje stałe połączenie z kamerą: wybieraj ją dla wejść, kas i miejsc narażonych na sabotaż. Po przestawieniu kamery użyj przycisku „Obraz zmienił się celowo”.</p>'
+        +`<div class="actions">${button('Obraz zmienił się celowo, ucz się od nowa','picture-learn',id,'quiet')}</div>`,
+        async values=>{
+            await api(`/devices/${id}/image`,'PUT',{mode:values.mode});
+            $('#modal').close();
+            toast('Zapisano. Sonda zmieni sposób pilnowania w ciągu minuty.');
+            await refresh();
+        });
+}
 const stateLabel = (codes,code)=>codes[code] || (code==null?'Brak danych':'Kod '+code);
 const diskCapacity = mb=>mb==null?'—':new Intl.NumberFormat('pl-PL').format(mb)+' MB';
 const problemTexts=(recorder,cause)=>recorder.problems.filter(x=>x.cause===cause).map(x=>x.text).join('; ');
@@ -418,5 +456,5 @@ async function showRecorderInspection(recorder){
         if(current()) content.textContent = error.message;
     }
 }
-Object.assign(W,{channelCamera, channelName, channelNames, clockText, daysBack, daysText, deviceCard, diskAnswer, diskCapacity, editChannel, editProbeLocations, editRecorder, importable, playbackAnswer, problemTexts, recorderBadge, recorderCard, recorderCheck, recorderWord, recordingAnswer, recordingLine, runImport, showChannels, showImport, showRecorderInspection, stateLabel});
+Object.assign(W,{showPicture, imageModes, spark, channelCamera, channelName, channelNames, clockText, daysBack, daysText, deviceCard, diskAnswer, diskCapacity, editChannel, editProbeLocations, editRecorder, importable, playbackAnswer, problemTexts, recorderBadge, recorderCard, recorderCheck, recorderWord, recordingAnswer, recordingLine, runImport, showChannels, showImport, showRecorderInspection, stateLabel});
 }

@@ -27,6 +27,18 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.17.0",
+        changes=(
+            "Pilnowanie obrazu (z sondą 1.7.0): alarm, gdy ktoś zakryje lub oślepi kamerę "
+            "(w trybie ochrony po około 10 sekundach), obróci ją, gdy obraz zamarznie "
+            "albo wyraźnie się rozmaże. Tryb każdej kamery w oknie „Obraz”.",
+            "Zasoby sondy: obciążenie procesora, pamięci i temperatura co 5 minut oraz ile "
+            "kamer można jeszcze dodać, żeby sonda pracowała stabilnie.",
+            "Naprawa w sondzie: wyniki „brak obrazu” i „niejasna odpowiedź” znów docierają do "
+            "centrali (od sondy 1.5 były gubione).",
+        ),
+    ),
+    Release(
         version="1.16.0",
         changes=(
             "Próbny alarm: w Ustawieniach lokalizacji przycisk wysyła alarm „PRÓBA ALARMU” tą "

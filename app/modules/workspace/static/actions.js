@@ -23,7 +23,9 @@ const byId=(...a)=>W.byId(...a),
     showLive=(...a)=>W.showLive(...a),
     showLiveGrid=(...a)=>W.showLiveGrid(...a),
     showRecorderInspection=(...a)=>W.showRecorderInspection(...a),
-    showUsage=(...a)=>W.showUsage(...a);
+    showUsage=(...a)=>W.showUsage(...a),
+    showPicture=(...a)=>W.showPicture(...a),
+    showLoad=(...a)=>W.showLoad(...a);
 async function action(name,id){
 if(name==='probe-archive-history'){
     const records=await api('/probes?archived=true');
@@ -155,6 +157,11 @@ if(name==='add-probe'){
     return $('#probe-search')?.focus();
 }
 if(name==='probe-usage')return showUsage(id);
+if(name==='probe-load')return showLoad(id);
+if(name==='picture')return showPicture(id);
+if(name==='picture-learn')return confirmAction('Ucz się obrazu od nowa',
+    'Zrób to po celowym przestawieniu kamery albo zmianie oświetlenia. Alarm o obróceniu i rozmazaniu tej kamery się zamknie, a nauka normalnego obrazu zacznie się od nowa.',
+    ()=>api(`/devices/${id}/image/learn`,'POST'));
 if(name==='probe-update'){
     const offer=await api(`/probes/${id}/update`);
     const s={pending:'czeka na sondę',delivered:'w toku',completed:'zakończona',failed:'nieudana'};

@@ -10,6 +10,7 @@ const ago=(...a)=>W.ago(...a),
     countdownText=(...a)=>W.countdownText(...a),
     locationHealth=(...a)=>W.locationHealth(...a),
     locationName=(...a)=>W.locationName(...a),
+    plural=(...a)=>W.plural(...a),
     probeAt=(...a)=>W.probeAt(...a),
     probeHeartbeatS=(...a)=>W.probeHeartbeatS(...a),
     probePlaces=(...a)=>W.probePlaces(...a),
@@ -118,6 +119,32 @@ async function showUsage(id){
     form.addEventListener('input',count);
     count();
 }
+// Monitor zasobów (centrala 1.17.0): obciążenie sondy i ile kamer jeszcze się zmieści.
+const limitNames={cpu:'procesor',ram:'pamięć',temp:'temperatura'};
+function roomText(c){
+    if(!c)return 'Brak pomiarów. Sonda zacznie je wysyłać po aktualizacji programu do wersji 1.7.0.';
+    if(c.limit==='temp'&&!c.more_guard)return `Sonda jest za gorąca (${Math.round(c.temp_max_c)} °C): nie dodawaj teraz kamer. Sprawdź chłodzenie i miejsce montażu.`;
+    const guard=plural(c.more_guard,'kamerę','kamery','kamer'),patrol=plural(c.more_patrol,'kamerę','kamery','kamer');
+    return `Można dodać jeszcze około ${guard} w ochronie albo ${patrol} w obchodzie. Ogranicza: ${limitNames[c.limit]||c.limit}.`
+        +(c.measured?'':' To szacunek: koszt jednej kamery zostanie zmierzony po pół godzinie pilnowania obrazu.');
+}
+async function showLoad(id){
+    const p=byId('probes',id);
+    const data=await api(`/probes/${id}/load?days=1`);
+    const c=data.capacity,s=data.series;
+    const close='<div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button></div>';
+    const facts=c?`<div class="facts"><p><span>Procesor (90% czasu poniżej)</span>${decimal(c.cpu,1)}% z ${c.cpu_limit}% dozwolonych</p>
+        <p><span>Pamięć</span>${esc(String(c.ram_used_mb))} MB z ${c.ram_limit_mb} MB dozwolonych (całość ${c.ram_total_mb} MB)</p>
+        <p><span>Najwyższa temperatura</span>${c.temp_max_c==null?'—':Math.round(c.temp_max_c)+' °C z '+c.temp_limit_c+' °C'}</p>
+        <p><span>Kamery w ochronie / w obchodzie</span>${c.guarded} / ${c.patrolled}</p>
+        <p><span>Koszt jednej kamery w ochronie</span>${decimal(c.per_guard.cpu,1)}% procesora, ${esc(String(c.per_guard.ram_mb))} MB${c.measured?'':' (szacunek)'}</p>
+        <p><span>Obraz z kamer do sondy</span>${c.lan_rx_kbps==null?'—':decimal(c.lan_rx_kbps/1000,1)+' Mb/s (sieć lokalna, nie internet)'}</p>
+        <p><span>Zerwane strumienie w dobie</span>${c.stream_drops}</p></div>`:'';
+    const charts=s.length>1?W.spark(s.map(x=>x.cpu_avg),'Procesor w ostatniej dobie (%)')+W.spark(s.map(x=>x.ram_pct),'Pamięć w ostatniej dobie (%)')
+        +W.spark(s.map(x=>x.temp_max_c),'Temperatura w ostatniej dobie (°C)')+W.spark(s.map(x=>x.guarded+x.patrolled),'Pilnowane kamery'):'';
+    modal('Zasoby sondy · '+(p?.name||''),`<p class="note${c&&(c.hot||!c.more_guard)?' warn':''}" role="status">${esc(roomText(c))}</p>${facts}${charts}
+        <p class="field-hint">Pomiar co 5 minut. Do limitów zostaje zapas: procesor do ${c?.cpu_limit??70}%, pamięć do 70%, temperatura do ${c?.temp_limit_c??75} °C, żeby testy, podgląd na żywo i aktualizacje zawsze miały miejsce.</p>${close}`);
+}
 function probeLoad(h){
     return [h.cpu_percent!=null&&'CPU '+Math.round(h.cpu_percent)+'%',h.ram_percent!=null&&'RAM '+Math.round(h.ram_percent)+'%',
         h.cpu_temp_c!=null&&'Temperatura '+Math.round(h.cpu_temp_c)+' °C',h.disk_free_mb!=null&&'Wolne miejsce '+(h.disk_free_mb/1024).toFixed(1)+' GB']
@@ -217,6 +244,7 @@ function probeMenu(p,drained){
         p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
         !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
         button('Zużycie internetu','probe-usage',p.id),
+        button('Zasoby sondy','probe-load',p.id),
         button('Historia poleceń','commands',p.id),
         button('Aktualizacja programu','probe-update',p.id),
         !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',
@@ -322,5 +350,5 @@ function probesPage(){
         +'<div class="section-title"><h2>Sondy w systemie</h2>'+button('Archiwum sond','probe-archive-history','','quiet')+'</div>'
         +(ranked.length?'<div class="card-list">'+ranked.map(probeCard).join('')+'</div>':info?.enabled?'':empty('Rejestracja sond jest wyłączona','Skonfiguruj bramę sond w ustawieniach centrali.'));
 }
-Object.assign(W,{bytesText, cameraCheck, cameraInterval, countdown, countsUsage, decimal, drawProbeScreen, fold, internetBytes, loadProbeDetails, loadUsage, locationConnection, netwatchCheck, nextCameraTest, noUsageText, onProbesPage, openProbe, planFor, pollProbeScreen, probeCameras, probeCard, probeChecks, probeContact, probeDevices, probeLoad, probeLocation, probeMenu, probeOnline, probeScreen, probeScreenSupported, probeState, probeSummary, probesPage, showUsage, tickCountdowns, usageEarly, usageLine, usageOf});
+Object.assign(W,{showLoad, roomText, bytesText, cameraCheck, cameraInterval, countdown, countsUsage, decimal, drawProbeScreen, fold, internetBytes, loadProbeDetails, loadUsage, locationConnection, netwatchCheck, nextCameraTest, noUsageText, onProbesPage, openProbe, planFor, pollProbeScreen, probeCameras, probeCard, probeChecks, probeContact, probeDevices, probeLoad, probeLocation, probeMenu, probeOnline, probeScreen, probeScreenSupported, probeState, probeSummary, probesPage, showUsage, tickCountdowns, usageEarly, usageLine, usageOf});
 }

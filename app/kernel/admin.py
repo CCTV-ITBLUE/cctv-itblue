@@ -132,6 +132,7 @@ def device_public(device, location=None, now=None, hidden=False):
         "last_success_at",
         "auth_suspended_at",
         "credential_version",
+        "image_mode",
     )
     data["password_configured"] = bool(device.password_encrypted)
     if hidden:

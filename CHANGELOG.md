@@ -1,5 +1,17 @@
 # Zmiany
 
+## 1.17.0 — pilnowanie obrazu i zasoby sondy (sonda 1.7.0)
+
+- Migracja 0019: `test_logs.image_*` (jasność, kontrast, ostrość, zmiana między klatkami, tryb nocny; same liczby, nigdy obraz), `devices.image_mode` (`off`/`patrol`/`guard`, domyślnie `patrol`) i `devices.image_learn_from`, tabela `probe_load` (próbka obciążenia sondy co 5 minut, trzymana 90 dni), cztery przyczyny incydentów: `image_covered`, `image_moved`, `image_frozen`, `image_blurry`.
+- Sonda 1.7.0: osobny proces `agent.watch` pilnuje obrazu wszystkich kamer naraz (dane kamer przez stdin, na wyjściu tylko liczby i stany). Ochrona: stałe połączenie z lżejszym strumieniem, klatka co sekundę; obchód: dwie klatki co około 45 s, szybciej po podejrzanym obrazie. Zakrycie po 10 s bez przerwy, obrócenie po 45 s, zamrożenie po 60 s. Ciemna scena nigdy nie jest uznawana za zakrycie. Zmiana obrazu albo zerwany strumień od razu uruchamia pełny test kamery (`QuickChecks.wake`). Test co 5 minut kamery w ochronie nie otwiera drugiego strumienia, gdy stały podgląd daje klatki. Proces zatrzymany po awarii startuje ponownie po 5 s–5 min; bez niego testy działają jak dotąd.
+- Sonda 1.7.0 wysyła z heartbeatem próbki obciążenia (`load`): procesor średnio i najwyżej, pamięć cała i programu sondy, temperatura, kamery w ochronie i obchodzie, klatki, czas pracy na klatkę, ruch z kamer do sondy, zerwane strumienie. Wysyła je i liczby obrazu tylko do centrali, która je przyjmuje (`accepts_load`, `accepts_image`).
+- Naprawa: kolejka wyników sondy odrzucała pole `detail` (kod przyczyny dodany w sondzie 1.4.3), więc wyniki `stream_error` i część `unknown` nie trafiały do centrali i nie dawały alarmu. Ostatni taki wynik na serwerze był z 18.12.2026.
+- Alarmy: zakrycie, obrócenie i zamrożenie wg stanu zgłoszonego przez sondę; rozmazanie wg centrali (trzy wyniki z rzędu poniżej 40% mediany ostrości z 7 dni, w tym samym trybie dzień/noc, po 7 dniach nauki; ostrzeżenie z przypomnieniem raz na dobę). Zakrycie o godzinie, o której obraz tej kamery był ciemny w co najmniej 2 wcześniejsze dni, to zgaszone światło i nie otwiera alarmu. Obrócenie zamyka się, gdy sonda pamięta miejsce sprzed obrócenia, albo po „ucz się od nowa”. Wynik online bez raportu obrazu nie zamyka alarmów obrazu.
+- Powiadomienia: zakrycie i obrócenie bez 20-sekundowego wstrzymania, z pominięciem ciszy nocnej i własnego opóźnienia, administrator dostaje je zawsze; tytuł „ZAKRYCIE KAMERY” / „KAMERA OBRÓCONA”.
+- API: `PUT /api/v1/devices/{id}/image` (tryb; ochrona odrzucona 409, gdy sonda nie ma już miejsca), `POST /api/v1/devices/{id}/image/learn`, `GET /api/v1/devices/{id}/image`, `GET /api/v1/probes/{id}/load` (próbki i wyliczenie: ile kamer w ochronie/obchodzie jeszcze się zmieści, przy limitach procesor 70%, pamięć 70%, temperatura 75 °C; koszt jednej kamery mierzony po pół godzinie pilnowania, wcześniej szacunek).
+- Panel: przy kamerze przycisk „Obraz” (tryb, liczby obrazu, nauka, „Obraz zmienił się celowo”), przy sondzie „Zasoby sondy”.
+- SLA bez zmian: liczone jak dotąd z wyników testów; alarmy obrazu nie obniżają dostępności.
+
 ## 1.16.0 — powiadomienia, etap 5: pewność, że alarm dociera
 
 - Migracja 0018: rodzaj incydentu `drill` (próbny alarm). Zmienia tylko listę dozwolonych przyczyn w `incidents.cause`; cofnięcie usuwa próby z ich notatkami.

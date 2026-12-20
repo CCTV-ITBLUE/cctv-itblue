@@ -198,6 +198,37 @@ przed przełączeniem istniejącej kamery na ONVIF.
 - Kamerę, która odpowiada w sieci, ale nie daje obrazu, wykrywa tylko pełny test.
 - Te testy są poza harmonogramem, więc nie zmieniają liczenia SLA.
 
+## Pilnowanie obrazu
+
+Od wersji 1.7.0 osobny proces `agent.watch` patrzy na obraz kamer i zgłasza, gdy kamera jest
+zakryta lub oślepiona, obrócona albo wysyła ciągle tę samą klatkę. Każda kamera ma w panelu
+(przycisk „Obraz”) jeden z trybów:
+
+- **ochrona**: stałe połączenie z lżejszym strumieniem kamery, klatka oceniana co sekundę;
+  zakrycie zgłoszone po 10 sekundach bez przerwy, zamrożenie po minucie, obrócenie po 45 s,
+- **obchód** (domyślny): co około 45 s dwie klatki w odstępie 2 s, po podejrzanym obrazie
+  następna wizyta po 10 s; najwyżej 4 wizyty naraz,
+- **wyłączone**.
+
+Do centrali idą tylko liczby (jasność, kontrast, ostrość, zmiana między klatkami, tryb nocny)
+i stan obrazu; żadna klatka nie jest zapisywana ani wysyłana. Dane kamery (z hasłem) proces
+dostaje przez stdin. Ciemna scena (kontrast poniżej 10) nigdy nie jest uznawana za zakrycie;
+zgaszone światło o zwykłej porze rozpoznaje centrala po historii kamery. Gdy stan obrazu się
+zmienia albo strumień w ochronie się zrywa, sonda od razu robi pełny test tej kamery. Test co
+5 minut kamery w ochronie sprawdza wtedy tylko sieć i logowanie, bez drugiego strumienia.
+Proces, który się zatrzymał, startuje ponownie po 5 s, 15 s, 1 min, potem co 5 min; bez niego
+kamery są testowane jak wcześniej.
+
+## Zasoby sondy
+
+Co 5 minut sonda liczy: procesor (średnio i najwyżej), pamięć całą i własną (z procesem
+obrazu), najwyższą temperaturę, liczbę kamer w ochronie i obchodzie, przeanalizowane klatki,
+średni czas pracy na klatkę, ruch z kamer do sondy i zerwane strumienie. Próbki idą z
+heartbeatem (do 24 zaległych), centrala trzyma je 90 dni. Panel („Zasoby sondy”) pokazuje
+wykresy z doby i ile kamer jeszcze się zmieści przy limitach: procesor 70%, pamięć 70%,
+temperatura 75 °C. Koszt jednej kamery jest mierzony po pół godzinie pilnowania obrazu;
+wcześniej to szacunek dla Raspberry Pi 4 (2% procesora i 25 MB na kamerę w ochronie).
+
 ## Zużycie internetu
 
 - Sonda liczy dane wymieniane z centralą z liczników TCP systemu: treść, szyfrowanie, powtórzenia oraz 52 bajty

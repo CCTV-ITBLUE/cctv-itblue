@@ -130,6 +130,14 @@ dostaje wtedy, najwyżej raz na dobę, wiadomość „KANAŁ POWIADOMIEŃ NIE DZ
 kanałami, a ekran Teraz pokazuje ten kanał nad kartami przez 7 dni. To samo dotyczy kanału,
 który zostaje włączony, ale nie dostarcza (odrzucone wiadomości, wyczerpane próby).
 
+## Alarmy obrazu
+
+Zakrycie i obrócenie kamery mogą oznaczać sabotaż, więc idą od razu: bez 20-sekundowego
+wstrzymania, z pominięciem ciszy nocnej i własnego opóźnienia osoby. Administrator dostaje je
+zawsze, Użytkownik według rodzaju „kamery” i swoich lokalizacji. Tytuł zaczyna się od
+„ZAKRYCIE KAMERY” albo „KAMERA OBRÓCONA”, a początek jest podany co do sekundy. Zamrożony
+obraz to zwykła awaria kamery, rozmazany obraz to ostrzeżenie z przypomnieniem raz na dobę.
+
 ## Próby wysyłki
 
 Każdy odbiorca otrzymuje osobną pozycję kolejki. Błąd jednej wysyłki nie wycofuje
