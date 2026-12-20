@@ -18,7 +18,7 @@ from app.kernel.services import audit
 router = APIRouter(prefix="/api/v1")
 
 LEARN_DAYS = 7
-MODES = {"off": "wyłączone", "patrol": "obchód", "guard": "ochrona"}
+MODES = {"off": "wyłączone", "patrol": "co wybrany czas", "guard": "bez przerwy"}
 
 
 class ImageModeInput(ApiModel):
@@ -46,6 +46,12 @@ def probe_for(db, location_id):
     return probe
 
 
+def mode_of(db, device):
+    from app.kernel import test_profile as tp
+
+    return tp.image_mode(tp.for_item(db, device)[0])
+
+
 def room(db, probe, now):
     return probe_load.capacity(probe_load.recent(db, probe.id, now)) if probe else None
 
@@ -64,17 +70,28 @@ def told(db, device, now, relearn=False):
 def set_mode(
     id: uuid.UUID, body: ImageModeInput, user=Depends(require_operator), db=Depends(get_db)
 ):
+    """Kept for older panels: the mode becomes the camera's own picture tests (etap 10)."""
+    from app.kernel import test_profile as tp
+
     device = camera(db, id)
     now = utc_now()
-    if body.mode == "guard" and device.image_mode != "guard":
+    before = mode_of(db, device)
+    if body.mode == "guard" and before != "guard":
         found = room(db, probe_for(db, device.location_id), now)
         if found and found["more_guard"] < 1:
             raise HTTPException(
                 409,
-                "Sonda tej lokalizacji nie udźwignie kolejnej kamery w ochronie. "
-                "Zostaw ją w obchodzie albo zwolnij ochronę innej kamery.",
+                "Sonda tej lokalizacji nie udźwignie kolejnej kamery oglądanej bez przerwy. "
+                "Wybierz oglądanie co wybrany czas.",
             )
-    before, device.image_mode = device.image_mode, body.mode
+    own = {k: v for k, v in tp.clean(device.test_profile).items() if not k.startswith("picture")}
+    own |= {
+        "off": {"picture": False},
+        "guard": {"picture": True, "picture_every_s": tp.CONTINUOUS},
+        "patrol": {"picture": True, "picture_every_s": tp.DEFAULT_EVERY_S},
+    }[body.mode]
+    device.test_profile = own
+    device.image_mode = body.mode
     if before != body.mode:
         told(db, device, now)
         audit(db, user.username, "device.image_mode", id, {"from": before, "to": body.mode})
@@ -127,12 +144,13 @@ def picture(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
         )
     ]
     found = room(db, probe_for(db, device.location_id), now) if user.role == "admin" else None
+    mode = mode_of(db, device)
     return {
         "id": id,
-        "mode": device.image_mode,
-        "mode_label": MODES[device.image_mode],
+        "mode": mode,
+        "mode_label": MODES[mode],
         "learn_from": device.image_learn_from,
-        "learning": device.image_mode != "off" and learned_days < LEARN_DAYS,
+        "learning": mode != "off" and learned_days < LEARN_DAYS,
         "learned_days": min(LEARN_DAYS, int(learned_days)),
         "learn_days": LEARN_DAYS,
         "latest": None

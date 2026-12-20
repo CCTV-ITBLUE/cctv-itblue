@@ -5,6 +5,7 @@ import {install as now} from './now.js';
 import {install as location} from './location.js';
 import {install as thumbs} from './thumbs.js';
 import {install as load} from './load.js';
+import {install as tests} from './tests.js';
 import {install as devices} from './devices.js';
 import {install as forms} from './forms.js';
 import {install as actions} from './actions.js';
@@ -19,6 +20,7 @@ now(W,sdk);
 location(W,sdk);
 thumbs(W,sdk);
 load(W,sdk);
+tests(W,sdk);
 devices(W,sdk);
 forms(W,sdk);
 actions(W,sdk);
@@ -91,6 +93,7 @@ for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashbo
         const p=probeAt(place.id);
         if(place.tab==='sonda'&&p&&sdk.isAdmin()){if(probeUi.open!==p.id){probeUi.open=p.id;probeUi.diagnostics=null;}await loadProbeDetails();}
         if(place.tab==='historia'&&place.id)await loadPlaceHistory(place.id);
+        if(place.tab==='testy'&&place.id&&sdk.isAdmin())await W.loadPlaceTests(place.id);
     }
     sdk.navCount?.('dashboard',state.locations.length?overviewHealth().filter(x=>x.level==='fault').length:0);
     if(id==='probes')await loadProbeDetails();

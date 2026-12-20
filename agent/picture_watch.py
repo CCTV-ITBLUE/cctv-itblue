@@ -40,6 +40,7 @@ def camera_of(task):
         "credential_version",
         "image_mode",
         "image_learn_from",
+        "picture_every_s",
     )
     return {k: task.get(k) for k in keys}
 

@@ -42,7 +42,7 @@ function deviceCard(d){
         ${button('Usuń kamerę','remove-device',d.id,'quiet')}</div></article>`;
 }
 // Pilnowanie obrazu (centrala 1.17.0): tryb kamery, liczby obrazu i nauka normalnego obrazu.
-const imageModes={off:'wyłączone',patrol:'obchód (co około 45 s)',guard:'ochrona (stały podgląd, alarm po około 10 s)'};
+const imageModes={off:'wyłączone',patrol:'co wybrany czas',guard:'bez przerwy (wykrycie w kilka sekund)'};
 function spark(values,label){
     const points=values.filter(v=>v!=null);
     if(points.length<2)return '';
@@ -67,17 +67,10 @@ async function showPicture(id){
     const p=await api(`/devices/${id}/image`);
     const title='Obraz · '+device.name;
     if(!sdk.isAdmin())return modal(title,pictureFacts(p)+'<div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button></div>');
-    const room=p.more_guard==null?'':`<p class="field-hint">Sonda tej lokalizacji udźwignie jeszcze ${esc(plural(p.more_guard,'kamerę','kamery','kamer'))} w ochronie.</p>`;
-    formDialog(title,pictureFacts(p)
-        +selectField('Pilnowanie obrazu','mode',Object.entries(imageModes).map(([key,name])=>({id:key,name})),p.mode)
-        +room+'<p class="field-hint">Ochrona utrzymuje stałe połączenie z kamerą: wybieraj ją dla wejść, kas i miejsc narażonych na sabotaż. Po przestawieniu kamery użyj przycisku „Obraz zmienił się celowo”.</p>'
-        +`<div class="actions">${button('Obraz zmienił się celowo, ucz się od nowa','picture-learn',id,'quiet')}</div>`,
-        async values=>{
-            await api(`/devices/${id}/image`,'PUT',{mode:values.mode});
-            $('#modal').close();
-            toast('Zapisano. Sonda zmieni sposób pilnowania w ciągu minuty.');
-            await refresh();
-        });
+    // Etap 10: sposób sprawdzania obrazu ustawia się w testach kamery (grupa perymetryczna).
+    modal(title,pictureFacts(p)+`<p class="field-hint">Sprawdzanie obrazu: ${esc(imageModes[p.mode]||p.mode)}.${p.more_guard==null?'':` Sonda udźwignie bez przerwy jeszcze ${esc(plural(p.more_guard,'kamerę','kamery','kamer'))}.`}</p>
+        <div class="actions">${button('Ustawienia testów kamery','tests-device',id,'primary')}${button('Próba sabotażu','trial-open',id)}${button('Obraz zmienił się celowo, ucz się od nowa','picture-learn',id,'quiet')}</div>
+        <div class="modal-actions"><button type="button" class="secondary" data-action="close">Zamknij</button></div>`);
 }
 const stateLabel = (codes,code)=>codes[code] || (code==null?'Brak danych':'Kod '+code);
 const diskCapacity = mb=>mb==null?'—':new Intl.NumberFormat('pl-PL').format(mb)+' MB';

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from app.kernel import probe_load, probe_usage
+from app.kernel import probe_load, probe_usage, test_profile
 from app.kernel.models import (
     CommandStatus,
     CommandType,
@@ -214,6 +214,9 @@ def tasks(request: Request, probe, db):
                     )
                 )
             ]
+            values, _ = test_profile.effective(probe.test_profile, device.test_profile)
+            values = test_profile.with_trial(values, device, now)
+            checks = test_profile.camera_checks(values)
             password = (
                 cipher(request).decrypt(device.password_encrypted.encode()).decode()
                 if device.password_encrypted
@@ -224,7 +227,7 @@ def tasks(request: Request, probe, db):
                     id=device.id,
                     name=device.name,
                     location=names[device.location_id],
-                    quick=device.location_id in quick,
+                    quick=device.location_id in quick and checks["quick"],
                     ip_address=device.ip_address,
                     rtsp_port=device.rtsp_port,
                     rtsp_path=device.rtsp_path,
@@ -239,8 +242,10 @@ def tasks(request: Request, probe, db):
                     policy_starts_at=policy.starts_at,
                     interval_s=policy.interval_s,
                     maintenance=windows,
-                    image_mode=device.image_mode,
+                    image_mode=test_profile.image_mode(values),
                     image_learn_from=device.image_learn_from,
+                    checks=checks,
+                    picture_every_s=values["picture_every_s"],
                 )
             )
     touch_probe(db, probe)

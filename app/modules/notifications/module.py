@@ -28,6 +28,7 @@ module = Module(
                 "alarm.closed.v1",
                 "alarm.reminder.v1",
                 "notification.test.v1",
+                "picture.trial.v1",
                 "notification.replay.v1",
                 TOPIC,
                 LOGINS,

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 
-from app.kernel import probe_load, recorder_monitor
+from app.kernel import probe_load, recorder_monitor, test_profile
 from app.kernel.events import publish
 from app.kernel.models import (
     Device,
@@ -744,6 +744,7 @@ def sweep(context, now=None):
     cfg = context.config()
     with context.sessions() as db:
         check_stale_probes(db, context.settings.probe_offline_after_s, now)
+        test_profile.end_trials(db, now)
         probes = list(db.scalars(select(Probe).where(Probe.archived_at.is_(None))))
         by_location = {p.location_id: p for p in probes if p.location_id and p.is_primary}
         standing = {p.id: p for p in by_location.values()}

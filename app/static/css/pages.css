@@ -375,3 +375,23 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .load-line.l-ram { stroke: #b48ead; } .load-key.l-ram { background: #b48ead; }
 .load-line.l-temp { stroke: #f0ca7d; } .load-key.l-temp { background: #f0ca7d; }
 .load-history { display: flex; flex-direction: column; gap: var(--s2); }
+/* Etap 10: zakładka Testy lokalizacji i okna ustawień testów. */
+.tests-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s4); }
+.tests-head p { margin: 0; font-size: 14px; max-width: 70ch; }
+.tests-table td { vertical-align: top; font-size: 13px; }
+.tests-table td small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.tests-table td small.tests-own { color: var(--accent-text, #8ab4ff); }
+.tests-table td small.tests-trial { color: #f0ca7d; }
+.tests-actions { flex-wrap: wrap; gap: var(--s2); }
+.tests-actions button { white-space: nowrap; }
+.tests-help { margin: var(--s2) 0; padding-left: 18px; font-size: 13px; }
+.tests-help li + li { margin-top: 4px; }
+.tests-group { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s2) var(--s4) var(--s3); margin: 0 0 var(--s3); }
+.tests-group legend { padding: 0 var(--s2); font-weight: 600; }
+.tests-check { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); font-weight: 500; }
+.tests-check input { width: auto; }
+.tests-group-name { margin: 0; }
+.tests-group .field-hint { margin: 2px 0 0 26px; }
+.tests-choice .field-hint { margin-top: 2px; }
+.tests-found { margin: var(--s2) 0; padding-left: 18px; font-size: 14px; }
+.tests-found time { color: var(--muted); margin-right: 6px; font-variant-numeric: tabular-nums; }

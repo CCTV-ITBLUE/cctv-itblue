@@ -119,7 +119,7 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     last_told: when this person last heard about this incident (for reminder spacing).
     heard: this person was told about the outage, so they hear about its end too.
     """
-    if kind == "test":
+    if kind in {"test", "trial"}:  # asked for by the person themself: always, at once
         return "send", None
     if not channel_on(prefs, channel, kind):
         return "cancel", "preference_channel"

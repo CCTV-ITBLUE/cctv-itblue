@@ -70,7 +70,8 @@ class LocationInput(ApiModel):
     name: str = Field(min_length=1, max_length=200)
     address: str | None = Field(default=None, max_length=300)
     timezone_name: str = "Europe/Warsaw"
-    scan_interval_s: int = Field(default=300, ge=30, le=86400)
+    # Etap 10: set on the probe (Testy); an older panel may still send it here.
+    scan_interval_s: int | None = Field(default=None, ge=30, le=86400)
     # None: the default for a new location, no change for an existing one (older panel tab).
     quick_interval_s: int | None = Field(default=None, ge=0, le=300)
 
@@ -356,6 +357,9 @@ class DeviceTask(ApiModel):
     maintenance: list[dict[str, Any]]
     image_mode: Literal["off", "patrol", "guard"] = "off"
     image_learn_from: datetime | None = None
+    # Etap 10 (probe 1.10.0): which parts of a camera test run, how often the picture is seen.
+    checks: dict[str, bool] | None = None
+    picture_every_s: int | None = None
 
 
 class ImageReport(ApiModel):

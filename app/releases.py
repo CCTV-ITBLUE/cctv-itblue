@@ -27,6 +27,22 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.21.0",
+        changes=(
+            "Nowa zakładka „Testy” w każdej lokalizacji: co jest sprawdzane przy każdej kamerze, "
+            "jak często i jaki był ostatni wynik (ping, port, hasło, obraz).",
+            "Testy są w trzech grupach: podstawowe (ping, port strumienia, szybkie wykrywanie "
+            "awarii), zaawansowane (logowanie, pobranie klatki) i perymetryczne obrazu (zakrycie, "
+            "obrót, zamrożenie, rozmazanie). Włączasz całą grupę albo pojedyncze testy.",
+            "Ustawienia testów są na sondzie i obowiązują jej kamery; przy kamerze możesz wybrać "
+            "inaczej („jak sonda”, włączone, wyłączone). Obraz sprawdzany bez przerwy albo co "
+            "wybrany czas zastępuje dawne pilnowanie i obchód.",
+            "Próba sabotażu: przez 10 minut sonda ogląda kamerę bez przerwy, wynik widać na żywo, "
+            "a powiadomienie dostaje tylko osoba, która zaczęła próbę. Nie powstaje alarm "
+            "i próba nie liczy się do SLA.",
+        ),
+    ),
+    Release(
         version="1.20.0",
         changes=(
             "Pierwsza pozycja menu nazywa się teraz „Start” (wcześniej „Teraz”).",

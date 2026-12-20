@@ -137,6 +137,12 @@ if(name==='now-ack'){
     const done=results.filter(r=>r.status==='fulfilled').length;
     return sdk.saved(done===waiting.length?(done>1?`Przyjęto ${done} awarie`:'Przyjęto awarię'):`Przyjęto ${done} z ${waiting.length}. Spróbuj ponownie.`);
 }
+if(name==='tests-probe')return W.probeTestsDialog(id);
+if(name==='tests-device')return W.ownTestsDialog('devices',id);
+if(name==='tests-recorder')return W.ownTestsDialog('recorders',id);
+if(name==='trial-open')return W.trialOpen(id);
+if(name==='trial-start')return W.trialStart(id);
+if(name==='trial-stop')return W.trialStop(id);
 if(name==='probe-go'){probeUi.open=id;probeUi.view='state';probeUi.diagnostics=null;probeUi.scrollTo=true;return navigate('probes');}
 if(name==='location-open'){S.locationFilter=id;return navigate('location/'+id);}
 if(name==='place-open'){const [loc,tab]=id.split('/');S.locationFilter=loc;return navigate(`location/${loc}/${tab||'kamery'}`);}

@@ -238,6 +238,7 @@ class Probe(Base):
     hardware_fingerprint: Mapped[str | None] = mapped_column(String(128))
     mac_addresses: Mapped[list[str] | None] = mapped_column(JSON_TYPE)
     conflict_details: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)
+    test_profile: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)  # etap 10
     conflict_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     lan_ip: Mapped[str | None] = mapped_column(String(45))
     wan_ip: Mapped[str | None] = mapped_column(String(45))
@@ -500,6 +501,7 @@ class Recorder(Base):
     data_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     playback_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     disks_seen: Mapped[list | None] = mapped_column(JSON_TYPE)
+    test_profile: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)  # etap 10
     __table_args__ = (
         CheckConstraint("onvif_port BETWEEN 1 AND 65535", name="ck_recorder_port"),
         Index(
@@ -585,6 +587,9 @@ class Device(Base):
     image_mode: Mapped[str] = mapped_column(String(10), default="patrol", server_default="patrol")
     # The normal picture is learned from results after this moment ("learn again").
     image_learn_from: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Etap 10: own exceptions from the probe's tests (empty: as the probe) and a running trial.
+    test_profile: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)
+    picture_trial: Mapped[dict[str, Any] | None] = mapped_column(JSON_TYPE)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
     )

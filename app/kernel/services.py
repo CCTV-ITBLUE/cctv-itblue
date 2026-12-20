@@ -161,6 +161,21 @@ def check_stale_probes(db, timeout_s, now=None):
                 )
 
 
+def picture_settings(device, probe):
+    """What the picture alarms need: the mode, the kinds judged, and a running trial."""
+    from app.kernel import test_profile
+
+    now = utc_now()
+    values, _ = test_profile.effective(probe.test_profile if probe else None, device.test_profile)
+    trial = test_profile.trial_running(device, now)
+    values = test_profile.with_trial(values, device, now)
+    return {
+        "image_mode": test_profile.image_mode(values),
+        "picture_kinds": test_profile.picture_kinds(values),
+        "trial": dict(device.picture_trial) if trial else None,
+    }
+
+
 def update_device_status(db, device, result, probe):
     if device.archived_at or not device.is_active:
         return
@@ -200,7 +215,7 @@ def update_device_status(db, device, result, probe):
                     "image": result.image.model_dump(mode="json")
                     if result.image is not None
                     else None,
-                    "image_mode": device.image_mode,
+                    **picture_settings(device, probe),
                 }
             ),
         },

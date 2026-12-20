@@ -110,6 +110,18 @@ USER_HIDDEN = (
 )
 
 
+def effective_image_mode(device):
+    """How the picture is looked at now: the probe's tests with the camera's own changes."""
+    from sqlalchemy.orm import object_session
+
+    from app.kernel import test_profile
+
+    db = object_session(device)
+    if db is None or device.location_id is None:
+        return test_profile.image_mode(test_profile.effective(None, device.test_profile)[0])
+    return test_profile.image_mode(test_profile.for_item(db, device)[0])
+
+
 def device_public(device, location=None, now=None, hidden=False):
     data = public(
         device,
@@ -133,8 +145,8 @@ def device_public(device, location=None, now=None, hidden=False):
         "last_success_at",
         "auth_suspended_at",
         "credential_version",
-        "image_mode",
     )
+    data["image_mode"] = effective_image_mode(device)
     data["password_configured"] = bool(device.password_encrypted)
     if hidden:
         for name in USER_HIDDEN:
@@ -371,13 +383,14 @@ def edit_location(
         raise HTTPException(409, "Klient i strefa czasowa lokalizacji są stałe dla historii SLA")
     item.name = body.name
     item.address = body.address
-    item.scan_interval_s = body.scan_interval_s
     if body.quick_interval_s is not None:
         item.quick_interval_s = body.quick_interval_s
     item.config_version += 1
     now = utc_now()
-    for device in db.scalars(select(Device).where(Device.location_id == id)):
-        revise_policy(db, device, body.scan_interval_s, now)
+    if body.scan_interval_s is not None and body.scan_interval_s != item.scan_interval_s:
+        item.scan_interval_s = body.scan_interval_s
+        for device in db.scalars(select(Device).where(Device.location_id == id)):
+            revise_policy(db, device, body.scan_interval_s, now)
     audit(db, user.username, "location.update", id)
     db.commit()
     return {"id": id}

@@ -595,7 +595,7 @@ def device_check(add, host):
 
 LOAD_NAMES = {
     "tests": "testy",
-    "watch": "pilnowanie obrazu",
+    "watch": "testy obrazu",
     "live": "podgląd",
     "thumbs": "miniatury",
     "on_demand": "zdjęcia na żądanie",

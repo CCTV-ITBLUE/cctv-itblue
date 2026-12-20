@@ -116,19 +116,64 @@ def normal_darkness(db, device, image, at):
     return (young and dim) or usually_dark(db, device, at)
 
 
+TRIAL_TOPIC = "picture.trial.v1"
+
+
+def trial_seen(db, device, state, at, trial):
+    """During a sabotage trial a change of the picture is told only to whoever started it."""
+    from app.kernel.events import publish
+
+    found = list(trial.get("found") or [])
+    last = found[-1]["kind"] if found else "ok"
+    if state == last or (state == "ok" and not found):
+        return
+    found.append({"kind": state, "at": at.isoformat()})
+    device.picture_trial = {**(device.picture_trial or trial), "found": found[-50:]}
+    if state in TOLD:
+        publish(
+            db,
+            TRIAL_TOPIC,
+            str(device.id),
+            {
+                "trial_id": trial.get("id"),
+                "owner_id": trial.get("by_id"),
+                "device_id": str(device.id),
+                "location_id": str(device.location_id),
+                "camera": device.name,
+                "kind": state,
+                "at": at.isoformat(),
+                "started_at": trial.get("started_at"),
+            },
+        )
+
+
 def observed(db, device, data, at, probe_id):
     """One online result of a camera; its picture report decides the picture alarms."""
     svc = service()
     standing = open_picture(db, device)
+    kinds = data.get("picture_kinds")  # None: told by a central before 1.21.0, every kind
+    trial = data.get("trial")
     if data.get("image_mode", device.image_mode) == "off":
         for incident in standing:
             svc.close(db, incident, at, "changed")
         return
+    if kinds is not None:
+        # A kind turned off ends its alarm; nothing of it opens again.
+        for incident in [x for x in standing if x.cause.value.removeprefix("image_") not in kinds]:
+            svc.close(db, incident, at, "changed")
+            standing.remove(incident)
     image = data.get("image")
     if not image:
         return  # A probe before 1.7.0 or no fresh picture: nothing is known, nothing changes.
     state = image.get("state")
     watched = moment(image.get("watched_since"))
+    if trial:
+        # A trial is a test, not an outage: no alarm for everybody and nothing in the SLA.
+        if state in TOLD or state == "ok":
+            trial_seen(db, device, state, at, trial)
+        return
+    if state in TOLD and kinds is not None and state not in kinds:
+        return
     if state in TOLD and normal_darkness(db, device, image, at):
         return  # lights off: nothing opens, and a cover already reported stays open
     if state in TOLD:
@@ -148,7 +193,7 @@ def observed(db, device, data, at, probe_id):
                     svc.close(db, incident, at)
             elif incident.cause in TOLD.values():
                 svc.close(db, incident, at)
-    if state == "ok":
+    if state == "ok" and (kinds is None or "blurry" in kinds):
         blurred(db, device, at, probe_id, image.get("night"), standing)
 
 
@@ -205,10 +250,14 @@ def changed(db, event, context):
     if device is None:
         return
     at = datetime.fromisoformat(data["at"])
+    from app.kernel import test_profile
+
+    values, _ = test_profile.for_item(db, device)
+    kinds = test_profile.picture_kinds(values)
     for incident in open_picture(db, device):
         relearned = data.get("relearn") and incident.cause in {
             IncidentCause.IMAGE_MOVED,
             IncidentCause.IMAGE_BLURRY,
         }
-        if device.image_mode == "off" or relearned:
+        if not kinds or incident.cause.value.removeprefix("image_") not in kinds or relearned:
             service().close(db, incident, at, "changed")

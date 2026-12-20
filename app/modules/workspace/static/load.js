@@ -4,7 +4,7 @@
 export function install(W,sdk){
 const {esc,api,button}=sdk;
 const {S,state}=W;
-const probeParts={tests:'Testy kamer',watch:'Pilnowanie obrazu',live:'Podgląd na żywo',thumbs:'Miniatury',on_demand:'Zdjęcia i testy na żądanie',
+const probeParts={tests:'Testy kamer',watch:'Testy perymetryczne obrazu',live:'Podgląd na żywo',thumbs:'Miniatury',on_demand:'Zdjęcia i testy na żądanie',
     recorders:'Rejestratory',central:'Łączność z centralą',screen:'Pomiary i ekran',program:'Program sondy (pozostałe)',system:'Reszta systemu'};
 const serverParts={api:'Panel i API',database:'Baza danych',alarms:'Alarmy',notifications:'Powiadomienia',reports:'Raporty',
     telegram_bot:'Bot Telegram',gateway:'Brama HTTPS',system:'Reszta systemu'};

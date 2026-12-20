@@ -1,5 +1,16 @@
 # Zmiany
 
+## 1.21.0 — etap 10: co i jak sprawdzamy (sonda 1.10.0, migracja 0021)
+
+- Trzy grupy testów zamiast trybów pilnowania obrazu: podstawowe (`basic.ping`, `basic.port`, `basic.quick`), zaawansowane (`advanced.auth`, `advanced.frame`), perymetryczne obrazu (`picture.covered`, `picture.moved`, `picture.frozen`, `picture.blurry`) z `picture_every_s` (0 = bez przerwy, 15–3600 s); przy rejestratorach `recorder.disks`, `recorder.recording`, `recorder.playback`, `recorder.retention`. Miniatury nie są testem.
+- Ustawienia na sondzie (`probes.test_profile`), wyjątki przy kamerze (`devices.test_profile`) i rejestratorze (`recorders.test_profile`); brak wpisu = jak sonda. `app/kernel/test_profile.py` liczy ustawienia obowiązujące. Kamera musi mieć włączony choć jeden test łączności lub obrazu (422). Ciągłe oglądanie sprawdza pojemność sondy. Odstęp pełnego testu i szybkiego wykrywania ustawia się na sondzie (zapis do jej lokalizacji); kamera może mieć własny odstęp.
+- API: `GET/PUT /probes/{id}/tests`, `GET/PUT /devices/{id}/tests`, `GET/PUT /recorders/{id}/tests`, `GET /locations/{id}/tests`, `POST/GET/DELETE /devices/{id}/trial`. `PUT /devices/{id}/image` dalej działa i zapisuje własne ustawienie kamery.
+- Zadania sondy niosą `checks` i `picture_every_s`. Sonda 1.10.0 wykonuje tylko wybrane części testu (gdy wszystkie wyłączone — cały test) i ogląda obraz co wybrany czas. Starsza sonda robi wszystko jak dotąd.
+- Wyłączony rodzaj obrazu lub część rejestratora nie otwiera alarmu, a otwarty alarm takiego rodzaju zamyka się jako zmiana ustawień.
+- Próba sabotażu: 10 minut oglądania bez przerwy jednej kamery (najwyżej jedna próba na sondę), zakrycie/obrót/zamrożenie zapisywane w próbie i wysyłane (`picture.trial.v1`) tylko na kanały osoby, która ją zaczęła; bez alarmu i bez SLA. Koniec próby po czasie w przeglądzie alarmów.
+- Migracja 0021: nowe kolumny; kamery „ochrona” dostają `picture_every_s: 0`, „wyłączone” — `picture: false`, „obchód” — nic (domyślnie co 45 s). Kolumna `image_mode` zostaje dla cofnięcia (downgrade odtwarza ją z ustawień).
+- Panel: zakładka Testy w lokalizacji, „Ustawienia testów” w karcie sondy, okno testów kamery i rejestratora, okno próby sabotażu. Formularz lokalizacji nie ma już odstępów testów przy edycji. Słowa „obchód”, „ochrona”, „pilnowanie” zastąpione przez „bez przerwy” i „co wybrany czas”.
+
 ## 1.20.0 — etap 9: Start, sondy pod Lokalizacjami, karta sondy
 
 - Pozycja menu „Teraz” nazywa się „Start” (adres `#/dashboard` bez zmian).

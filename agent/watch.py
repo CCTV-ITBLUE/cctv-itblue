@@ -119,7 +119,7 @@ class Camera:
         self.sampled = 0.0
         self.thumbed = -THUMB_EVERY_S
         self.live = None
-        self.due = time.monotonic() + random.uniform(1, PATROL_EVERY_S)
+        self.due = time.monotonic() + random.uniform(1, self.every)
         self.visiting = False
         self.refused = 0  # visits in a row whose stream would not open
         self.thread = None
@@ -127,6 +127,14 @@ class Camera:
     @property
     def mode(self):
         return self.task.get("image_mode")
+
+    @property
+    def every(self):
+        """Seconds between two looks at a camera not watched without a break (central 1.21.0)."""
+        value = self.task.get("picture_every_s")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return min(max(value, 15), 3600)
+        return PATROL_EVERY_S
 
     def halted(self):
         return self.stop.is_set() or self.stopping.is_set()
@@ -239,7 +247,7 @@ class Camera:
             pass  # One visit lost; the next one comes on time.
         finally:
             soon = bool(self.judge.suspect) or self.judge.state in {"covered", "frozen", "moved"}
-            wait = PATROL_AGAIN_S if soon else PATROL_EVERY_S
+            wait = PATROL_AGAIN_S if soon else self.every
             if self.refused:
                 wait = OPEN_RETRY_S[min(self.refused - 1, len(OPEN_RETRY_S) - 1)]
             self.due = time.monotonic() + wait
@@ -256,7 +264,7 @@ class Camera:
 
 def same_stream(a, b):
     keys = ("ip_address", "rtsp_port", "rtsp_path", "camera_profile", "onvif_port", "onvif_tls")
-    keys += ("username", "password", "credential_version", "image_mode")
+    keys += ("username", "password", "credential_version", "image_mode", "picture_every_s")
     return all(a.get(k) == b.get(k) for k in keys)
 
 

@@ -29,7 +29,7 @@ const recorderTitle=r=>/^rejestrator/i.test(r.name)?r.name:'Rejestrator '+r.name
 function placeTabs(id){
     const cameras=state.devices.filter(d=>d.location_id===id),recorders=state.recorders.filter(r=>r.location_id===id);
     return [['kamery','Kamery',cameras.length],['sonda','Sonda',0],recorders.length?['rejestrator',recorders.length>1?'Rejestratory':'Rejestrator',recorders.length]:null,
-        sdk.hasPage('reports')||sdk.hasPage('incidents')?['historia','Historia i SLA',0]:null,sdk.isAdmin()?['ustawienia','Ustawienia',0]:null].filter(Boolean);
+        sdk.hasPage('reports')||sdk.hasPage('incidents')?['historia','Historia i SLA',0]:null,sdk.isAdmin()?['testy','Testy',0]:null,sdk.isAdmin()?['ustawienia','Ustawienia',0]:null].filter(Boolean);
 }
 function locationPage(){
     const loc=byId('locations',place.id);
@@ -52,7 +52,7 @@ function locationPage(){
     const tabList=`<nav class="place-tabs" aria-label="Części lokalizacji">${tabs.map(([id,label,count])=>
         `<button type="button" class="place-tab" aria-current="${place.tab===id?'page':'false'}" data-action="place-tab" data-id="${id}">${esc(label)}${count?` <span class="place-count">${count}</span>`:''}</button>`).join('')}</nav>`;
     const title=tabs.find(([id])=>id===place.tab)[1];
-    const panel={kamery:placeCameras,sonda:placeProbe,rejestrator:placeRecorders,historia:placeHistory,ustawienia:placeSettings}[place.tab](loc);
+    const panel={kamery:placeCameras,sonda:placeProbe,rejestrator:placeRecorders,historia:placeHistory,testy:W.placeTests,ustawienia:placeSettings}[place.tab](loc);
     return `${card}${tabList}<section id="place-panel" aria-labelledby="place-panel-title"><h2 id="place-panel-title" class="hidden-title">${esc(title)}</h2>${panel}</section>`;
 }
 function cameraWord(d){
@@ -72,7 +72,7 @@ function tileWord(d){
     if(alarm&&d.is_active)return [alarm.severity==='warning'?'warning':'fault',W.alarmNames[alarm.cause]||'Alarm'];
     return cameraWord(d);
 }
-const watchWords={off:'bez pilnowania obrazu',patrol:'obchód obrazu',guard:'ochrona obrazu'};
+const watchWords={off:'bez testów obrazu',patrol:'obraz co wybrany czas',guard:'obraz bez przerwy'};
 function placeCameras(loc){
     const order={fault:0,warning:1,setup:3,ok:2};
     const all=state.devices.filter(d=>d.location_id===loc.id).map(d=>[tileWord(d),d])
@@ -98,7 +98,7 @@ function placeCamera(d,[level,word]){
     const blind=level==='fault';
     const meta=[d.is_active?watchWords[d.image_mode]||'':'wyłączona',d.last_tested_at?'test '+agoText(d.last_tested_at):'bez pomiaru'].filter(Boolean).join(' · ');
     const details=`<div class="facts"><p><span>Adres</span>${esc(d.ip_address)}:${esc(port)}</p><p><span>Sposób połączenia</span>${esc(profile)}</p>
-        <p><span>Ostatni test</span>${esc(fmt(d.last_tested_at))}</p><p><span>Pilnowanie obrazu</span>${esc(W.imageModes[d.image_mode]||'—')}</p>${d.is_active?`<p><span>Kolejny test</span>${countdown(d.last_tested_at,interval)}</p>`:''}</div>${recordingLine(d)}
+        <p><span>Ostatni test</span>${esc(fmt(d.last_tested_at))}</p><p><span>Sprawdzanie obrazu</span>${esc(W.imageModes[d.image_mode]||'—')}</p>${d.is_active?`<p><span>Kolejny test</span>${countdown(d.last_tested_at,interval)}</p>`:''}</div>${recordingLine(d)}
         <div class="actions">${button('Historia pomiarów','history',d.id)}${sdk.isAdmin()?button('Edytuj','edit-device',d.id,'quiet'):''}</div>
         ${sdk.isAdmin()?`<div class="actions place-risky">${button('Usuń kamerę','remove-device',d.id,'danger')}</div>`:''}`;
     return `<article class="cam-tile ${level}">

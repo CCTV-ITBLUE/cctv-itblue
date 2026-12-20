@@ -249,8 +249,18 @@ def frame(task, *, snapshot=False, why=None):
         return False
 
 
+def wanted(task):
+    """The parts of a test this camera gets (central 1.21.0); everything when not said."""
+    given = task.get("checks") if isinstance(task.get("checks"), dict) else {}
+    parts = {k: given.get(k) is not False for k in ("ping", "port", "auth", "frame")}
+    if not any(parts.values()):
+        return dict.fromkeys(parts, True)  # never a test of nothing
+    return parts
+
+
 def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
-    ok, latency = ping(task["ip_address"])
+    parts = wanted(task)
+    ok, latency = ping(task["ip_address"]) if parts["ping"] else (None, None)
     result = {
         "ping_ok": ok,
         "tcp_rtsp_ok": None,
@@ -286,17 +296,28 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
         if not port_ok:
             return unknown("rtsp_unreachable")
     else:
-        port_ok = None if ok else tcp(task["ip_address"], task["rtsp_port"])
+        port_ok = None if ok or not parts["port"] else tcp(task["ip_address"], task["rtsp_port"])
         result["tcp_rtsp_ok"] = port_ok
-    if not ok and not port_ok:
+    if (parts["ping"] or parts["port"]) and not ok and not port_ok:
         result["outcome"] = "offline"
+        return result
+    if not parts["auth"] and not connect_only:
+        # Login not checked: the picture alone, or only that the camera answers.
+        if not parts["frame"]:
+            result["outcome"] = "online"
+            return result
+        why = []
+        result["frame_ok"] = frame(task, why=why)
+        result["outcome"] = "online" if result["frame_ok"] else "stream_error"
+        if explain and why:
+            result["detail"] = why[0]
         return result
     auth = authenticate(task)
     result["auth_ok"] = auth
     if auth is False:
         result["outcome"] = "auth_error"
     elif auth is True:
-        if connect_only:
+        if connect_only or (not parts["frame"] and not snapshot):
             return {**result, "outcome": "online", "stream_task": task}
         why = []
         if snapshot:
@@ -310,5 +331,8 @@ def diagnose(task, *, explain=False, snapshot=False, connect_only=False):
         if explain and why:
             result["detail"] = why[0]
     else:
+        if not (parts["ping"] or parts["port"]) and not tcp(task["ip_address"], task["rtsp_port"]):
+            result["outcome"] = "offline"  # reachability not tested on its own: told here
+            return result
         return unknown("rtsp_response")
     return result

@@ -243,6 +243,17 @@ def label(db, row):
 
 
 def assess(db, recorder, now):
+    """Problems of the parts still checked at this recorder (etap 10: tests chosen on the probe)."""
+    from app.kernel import test_profile
+
+    found = judged(db, recorder, now)
+    values, _ = test_profile.for_item(db, recorder)
+    off = test_profile.recorder_causes(values)
+    # A part turned off is ruled out (None), so its open alarm ends instead of hanging on.
+    return {key: None if key[0] in off else text for key, text in found.items()}
+
+
+def judged(db, recorder, now):
     """{(cause, channel): text} for problems, None where a problem is ruled out.
 
     False means the problem is now told by another alarm. A key left out is unknown.

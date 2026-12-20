@@ -19,6 +19,7 @@ from app.kernel import (
     probe_usage,
     probe_v2_api,
     recorders,
+    test_settings_api,
     thumbnails,
     users,
 )
@@ -66,6 +67,7 @@ def create_app(settings=None, engine=None):
     app.include_router(users.router)
     app.include_router(probe_usage.router)
     app.include_router(picture_api.router)
+    app.include_router(test_settings_api.router)
     app.include_router(probe_enrollment.router)
     app.include_router(probe_v2_api.router)
     app.include_router(camera_preview.router)

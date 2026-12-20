@@ -125,8 +125,8 @@ function roomText(c){
     if(!c)return 'Brak pomiarów. Sonda zacznie je wysyłać po aktualizacji programu do wersji 1.7.0.';
     if(c.limit==='temp'&&!c.more_guard)return `Sonda jest za gorąca (${Math.round(c.temp_max_c)} °C): nie dodawaj teraz kamer. Sprawdź chłodzenie i miejsce montażu.`;
     const guard=plural(c.more_guard,'kamerę','kamery','kamer'),patrol=plural(c.more_patrol,'kamerę','kamery','kamer');
-    return `Można dodać jeszcze około ${guard} w ochronie albo ${patrol} w obchodzie. Ogranicza: ${limitNames[c.limit]||c.limit}.`
-        +(c.measured?'':' To szacunek: koszt jednej kamery zostanie zmierzony po pół godzinie pilnowania obrazu.');
+    return `Można dodać jeszcze około ${guard} oglądanych bez przerwy albo ${patrol} oglądanych co wybrany czas. Ogranicza: ${limitNames[c.limit]||c.limit}.`
+        +(c.measured?'':' To szacunek: koszt jednej kamery zostanie zmierzony po pół godzinie sprawdzania obrazu.');
 }
 async function showLoad(id){
     const p=byId('probes',id);
@@ -136,8 +136,8 @@ async function showLoad(id){
     const facts=c?`<div class="facts"><p><span>Procesor (90% czasu poniżej)</span>${decimal(c.cpu,1)}% z ${c.cpu_limit}% dozwolonych</p>
         <p><span>Pamięć</span>${esc(String(c.ram_used_mb))} MB z ${c.ram_limit_mb} MB dozwolonych (całość ${c.ram_total_mb} MB)</p>
         <p><span>Najwyższa temperatura</span>${c.temp_max_c==null?'—':Math.round(c.temp_max_c)+' °C z '+c.temp_limit_c+' °C'}</p>
-        <p><span>Kamery w ochronie / w obchodzie</span>${c.guarded} / ${c.patrolled}</p>
-        <p><span>Koszt jednej kamery w ochronie</span>${decimal(c.per_guard.cpu,1)}% procesora, ${esc(String(c.per_guard.ram_mb))} MB${c.measured?'':' (szacunek)'}</p>
+        <p><span>Kamery: obraz bez przerwy / co wybrany czas</span>${c.guarded} / ${c.patrolled}</p>
+        <p><span>Koszt jednej kamery oglądanej bez przerwy</span>${decimal(c.per_guard.cpu,1)}% procesora, ${esc(String(c.per_guard.ram_mb))} MB${c.measured?'':' (szacunek)'}</p>
         <p><span>Obraz z kamer do sondy</span>${c.lan_rx_kbps==null?'—':decimal(c.lan_rx_kbps/1000,1)+' Mb/s (sieć lokalna, nie internet)'}</p>
         <p><span>Zerwane strumienie w dobie</span>${c.stream_drops}</p></div>`:'';
     const charts=s.length>1?W.spark(s.map(x=>x.cpu_avg),'Procesor w ostatniej dobie (%)')+W.spark(s.map(x=>x.ram_pct),'Pamięć w ostatniej dobie (%)')
@@ -248,6 +248,7 @@ function probeMenu(p,drained){
         p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
     ].join('');
     const manage=[
+        button('Ustawienia testów','tests-probe',p.id),
         button('Aktualizacja programu','probe-update',p.id),
         !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
         !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',

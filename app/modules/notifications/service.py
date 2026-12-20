@@ -44,6 +44,7 @@ def queue_event(db, event, context):
         "alarm.closed.v1": "recovered",
         "alarm.reminder.v1": "reminder",
         "notification.test.v1": "test",
+        "picture.trial.v1": "trial",
         "notification.replay.v1": "opened",
         "system.backup.v1": "backup_ok" if event.payload.get("ok") else "backup_failed",
         "system.logins.v1": "logins",
@@ -149,6 +150,8 @@ def fanout(context):
                     allowed = owner_scope(db, owner)
                 if event.payload.get("target_id") and event.payload["target_id"] != str(target.id):
                     continue
+                if event.kind == "trial" and str(target.owner_id) != event.payload.get("owner_id"):
+                    continue  # a sabotage trial is told only to whoever started it
                 if system and (
                     allowed is not None
                     or not decrypt(context.settings, target.config_encrypted).get("system", True)
@@ -156,7 +159,7 @@ def fanout(context):
                     continue  # Account names and addresses are for the administrator only.
                 if (
                     allowed is not None
-                    and event.kind not in {"test", "daily"}
+                    and event.kind not in {"test", "daily", "trial"}
                     # Only the alarm's own location: a probe outage elsewhere names other
                     # places and clients, which a Użytkownik must not learn about.
                     and event.payload.get("location_id") not in allowed
@@ -171,7 +174,7 @@ def fanout(context):
                     continue
                 if (
                     target.location_ids
-                    and event.kind not in {"test", "daily"}
+                    and event.kind not in {"test", "daily", "trial"}
                     and not set(target.location_ids) & places
                     and not heard_opening(db, event, target)
                 ):
@@ -248,9 +251,27 @@ def render(event, settings, kind=None):
     return message
 
 
+TRIAL_WORDS = {
+    "covered": "zakrycie",
+    "moved": "obrót lub przesunięcie",
+    "frozen": "zamrożenie obrazu",
+}
+
+
 def describe(event, settings, kind=None):
     p = event.payload
     kind = kind or event.kind
+    if kind == "trial":
+        what = TRIAL_WORDS.get(p.get("kind"), "zmianę obrazu")
+        return {
+            "title": f"PRÓBA sabotażu: wykryto {what} — {p.get('camera', 'kamera')}",
+            "body": f"Próba sabotażu kamery {p.get('camera', '')}: sonda wykryła {what}.\n"
+            "To tylko próba: nikt inny tego nie dostał i nie liczy się do SLA.\n"
+            + settings.public_base_url
+            + "/#/locations",
+            "short": f"Próba: wykryto {what} ({p.get('camera', '')}).",
+            "path": "/#/locations",
+        }
     if kind == "test":
         return {
             "title": "IT-BLUE CCTV — test powiadomienia",
@@ -437,7 +458,7 @@ def judge(context, db, item, target, event, now):
     if event.kind == "channel_down":
         return "send", "channel_down"  # About the person's own channels: always, at once.
     allowed = owner_scope(db, owner)
-    if allowed is not None and event.kind not in {"test", "recovered", "daily"}:
+    if allowed is not None and event.kind not in {"test", "recovered", "daily", "trial"}:
         # Locations taken away from a Użytkownik after the message was queued.
         if event.kind in SYSTEM_KINDS or event.payload.get("location_id") not in allowed:
             return "cancel", None
