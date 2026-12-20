@@ -109,7 +109,13 @@ def test_first_call_returns_at_once_and_quiet_call_is_held(site, monkeypatch):
     started = time.monotonic()
     quiet = ring_body(site, first["cursor"]).json()
     assert time.monotonic() - started >= 0.3
-    assert quiet == {"cursor": first["cursor"], "preview": False, "control": False, "screen": False}
+    assert quiet == {
+        "cursor": first["cursor"],
+        "preview": False,
+        "control": False,
+        "screen": False,
+        "load": False,
+    }
     assert site.waits.waiting == {}
     foreign = "0" * 16 + ":1:1"  # cursor of a central that has restarted since
     assert ring_body(site, foreign).json()["control"]
@@ -153,7 +159,7 @@ def test_answer_never_carries_commands_or_secrets(site, monkeypatch):
         lambda: site.client.post(site.control + "/commands", json={"command": "run_tests"}),
         monkeypatch,
     )
-    assert set(answer.json()) == {"cursor", "preview", "control", "screen"}
+    assert set(answer.json()) == {"cursor", "preview", "control", "screen", "load"}
 
 
 def test_revocation_ends_the_wait_and_access(site, monkeypatch):

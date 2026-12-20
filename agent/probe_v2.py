@@ -731,7 +731,9 @@ class CertificateProbe(Probe):
                 for row in self.state.usage("day = (SELECT max(day) FROM usage)", 3)
             },
             "batches": list(self.batches),
-            "load": self.last_load,  # what uses the processor, by kind of work (1.9.0)
+            "load": getattr(
+                self, "last_load", None
+            ),  # what uses the processor, by kind of work (1.9.0)
         }
 
     def heartbeat_body(self):
