@@ -23,6 +23,7 @@ SETTLE_S = 10  # from the first answer of a returning camera to its full test
 COOLDOWN_S = 30  # between full tests of one camera started from here
 FOLLOW_UPS = 5  # a starting camera answers before it gives a picture
 SETTLED = {"online", "auth_error"}
+WAKE_GAP_S = 5  # between tests of one camera asked for by the picture watch
 
 
 def ports(task):
@@ -101,6 +102,21 @@ class QuickChecks:
             except Exception:
                 self.done(task)
                 raise
+
+    def wake(self, task):
+        """Something the picture watch saw: test this camera now, not at the next look."""
+        id = task["id"]
+        if time.monotonic() - self.tested_at.get(id, -WAKE_GAP_S) < WAKE_GAP_S:
+            return
+        with self.lock:
+            if id in self.running:
+                return
+            self.running.add(id)
+        try:
+            self.start_test(task)
+        except Exception:
+            self.done(task)
+            raise
 
     def done(self, task):
         with self.lock:

@@ -23,6 +23,9 @@ REMINDER_CHOICES = (None, 0, 1800, 3600, 14400)
 DELAY_CHOICES = (0, 300, 900)
 MORNING = time(7, 0)
 
+# Picture alarms that may mean sabotage (picture watching, central 1.17.0).
+TAMPER = {"image_covered", "image_moved"}
+
 
 def defaults(operator_id=None):
     """Today's behaviour: everything, on every channel, the central's reminders, no quiet."""
@@ -123,8 +126,10 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
     if kind == "daily":
         return "send", None
     what = category(event)
+    # Somebody covering or turning a camera may be doing harm right now: it never waits.
+    tamper = event.payload.get("cause") in TAMPER and kind in {"opened", "reminder"}
     # An administrator always hears about probes and whole locations, whatever else is set.
-    guard = role == "admin" and what == "site"
+    guard = role == "admin" and (what == "site" or tamper)
     if guard and kind in {"opened", "reminder"}:
         return "send", None
     wanted = {
@@ -151,13 +156,13 @@ def verdict(prefs, role, channel, event, kind, incident, at, last_told=None, hea
             slack = min(REMINDER_SLACK_S, prefs.reminder_every_s // 4)
             if gap < prefs.reminder_every_s - slack:
                 return "cancel", "preference_reminder"
-    if incident is not None and prefs.delay_s:
+    if incident is not None and prefs.delay_s and not tamper:
         lasted = ((incident.closed_at or at) - incident.opened_at).total_seconds()
         if kind == "opened" and not incident.closed_at and lasted < prefs.delay_s:
             return "wait", incident.opened_at + timedelta(seconds=prefs.delay_s)
         if kind == "summary" and lasted < prefs.delay_s:
             return "cancel", "short_break"  # in the panel and the daily summary only
-    urgent = what == "site" and kind in {"opened", "reminder"}
+    urgent = (what == "site" and kind in {"opened", "reminder"}) or tamper
     if quiet_now(prefs, at) and not urgent:
         return "wait", quiet_end(prefs, at)
     return "send", None

@@ -23,7 +23,7 @@ from app.modules.notifications.models import (
     NotificationEvent,
     NotificationTarget,
 )
-from app.modules.notifications.preferences import personal
+from app.modules.notifications.preferences import TAMPER, personal
 from app.modules.notifications.transports import CHANNELS, DeliveryError
 from app.modules.notifications.watch import (
     SWITCHED_OFF,
@@ -193,7 +193,10 @@ def fanout(context):
                             target_id=target.id,
                             next_attempt_at=utc_now()
                             + timedelta(
-                                seconds=cfg.notify_initial_delay_s if event.kind == "opened" else 0
+                                seconds=cfg.notify_initial_delay_s
+                                if event.kind == "opened"
+                                and event.payload.get("cause") not in TAMPER
+                                else 0
                             ),
                         )
                     )
@@ -274,6 +277,8 @@ def describe(event, settings, kind=None):
         label = "PILNE — BRAK PRZYJĘCIA"
     if p.get("drill"):
         label = "PRÓBA ALARMU"  # never mistaken for a real outage
+    if kind in {"opened", "reminder"} and p.get("cause") in TAMPER:
+        label = {"image_covered": "ZAKRYCIE KAMERY", "image_moved": "KAMERA OBRÓCONA"}[p["cause"]]
     tz = ZoneInfo(p.get("timezone", "Europe/Warsaw"))
 
     def when(value):
@@ -293,7 +298,8 @@ def describe(event, settings, kind=None):
         f"Diagnoza: {p['description']}",
         f"Początek: {when(p['opened_at'])}",
     ]
-    if not p.get("recorder_id") and not p.get("drill"):
+    picture = str(p.get("cause", "")).startswith("image_")
+    if not p.get("recorder_id") and not p.get("drill") and not picture:
         lines.append(f"Ostatni poprawny test: {when(p.get('last_success_at'))}")
     short = f"{p['organization']} · {p['location']} · {p['description']}"
     if p.get("closed_at"):

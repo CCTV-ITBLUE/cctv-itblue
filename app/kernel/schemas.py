@@ -238,6 +238,27 @@ class NetwatchReport(ApiModel):
     actions: list[NetwatchAction] = Field(default_factory=list, max_length=10)
 
 
+class LoadSample(ApiModel):
+    """What the probe used over a few minutes and how many cameras it watched then."""
+
+    started_at: datetime
+    period_s: int = Field(ge=30, le=3600)
+    cpu_avg: float = Field(ge=0, le=100)
+    cpu_max: float = Field(ge=0, le=100)
+    cores: int = Field(ge=1, le=1024)
+    ram_used_mb: int = Field(ge=0, le=2**31 - 1)
+    ram_total_mb: int = Field(ge=1, le=2**31 - 1)
+    own_ram_mb: int = Field(ge=0, le=2**31 - 1)
+    temp_max_c: float | None = Field(default=None, ge=-60, le=150)
+    guarded: int = Field(ge=0, le=100_000)
+    patrolled: int = Field(ge=0, le=100_000)
+    frames: int = Field(ge=0, le=2**31 - 1)
+    frame_ms: float | None = Field(default=None, ge=0, le=600_000)
+    lan_rx_kbps: float | None = Field(default=None, ge=0, le=100_000_000)
+    stream_drops: int = Field(ge=0, le=2**31 - 1)
+    _utc = field_validator("started_at")(require_aware_utc)
+
+
 class HeartbeatRequest(ApiModel):
     instance_id: uuid.UUID
     boot_id: str = Field(min_length=1, max_length=128)
@@ -248,6 +269,7 @@ class HeartbeatRequest(ApiModel):
     link: LinkReport | None = None
     usage: list[UsageRow] = Field(default_factory=list, max_length=100)
     netwatch: NetwatchReport | None = None
+    load: list[LoadSample] = Field(default_factory=list, max_length=24)
     _utc = field_validator("sent_at")(require_aware_utc)
     _ip = field_validator("lan_ip")(valid_ip)
 
@@ -280,6 +302,26 @@ class DeviceTask(ApiModel):
     policy_starts_at: datetime
     interval_s: int
     maintenance: list[dict[str, Any]]
+    image_mode: Literal["off", "patrol", "guard"] = "off"
+    image_learn_from: datetime | None = None
+
+
+class ImageReport(ApiModel):
+    """Numbers the probe read from the camera's picture, and what it made of them."""
+
+    brightness: float | None = Field(default=None, ge=0, le=255)
+    contrast: float | None = Field(default=None, ge=0, le=255)
+    sharpness: float | None = Field(default=None, ge=0, le=1e9)
+    change: float | None = Field(default=None, ge=0, le=255)
+    night: StrictBool | None = None
+    state: Literal["learning", "ok", "covered", "moved", "frozen"]
+    since: datetime | None = None
+    watched_since: datetime | None = None  # the probe's memory of the picture begins here
+
+    @field_validator("since", "watched_since")
+    @classmethod
+    def moments_utc(cls, value):
+        return require_aware_utc(value) if value is not None else None
 
 
 class TestResultItem(ApiModel):
@@ -298,6 +340,7 @@ class TestResultItem(ApiModel):
     outcome: TestOutcome
     # Only a code is stored; raw RTSP/FFmpeg errors can contain credentials.
     detail: str | None = Field(default=None, max_length=2000)
+    image: ImageReport | None = None  # probes from 1.7.0, only with a picture
     _utc = field_validator("tested_at")(require_aware_utc)
 
     @field_validator("scheduled_at")
@@ -317,6 +360,8 @@ class TestResultItem(ApiModel):
             raise ValueError("unknown nie może zawierać zakończonej diagnozy RTSP")
         if self.frame_ok is True and self.outcome != TestOutcome.ONLINE:
             raise ValueError("Poprawna klatka wymaga wyniku online")
+        if self.image is not None and self.outcome != TestOutcome.ONLINE:
+            raise ValueError("Liczby obrazu tylko przy wyniku online")
         if self.outcome == TestOutcome.ONLINE and (
             self.frame_ok is not True or self.auth_ok is not True
         ):

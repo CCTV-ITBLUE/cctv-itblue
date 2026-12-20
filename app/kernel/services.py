@@ -195,6 +195,14 @@ def update_device_status(db, device, result, probe):
             "probe_id": str(probe.id),
             "outcome": result.outcome.value,
             "tested_at": result.tested_at.isoformat(),
+            **(
+                {
+                    "image": result.image.model_dump(mode="json")
+                    if result.image is not None
+                    else None,
+                    "image_mode": device.image_mode,
+                }
+            ),
         },
     )
 

@@ -24,7 +24,9 @@ from agent.camera_discovery import discover_camera
 from agent.diagnostics import diagnose, light_path
 from agent.hints import STAGES
 from agent.live import relay
+from agent.load import LoadMeter
 from agent.onvif import OnvifError, read_parameters
+from agent.picture_watch import PictureWatch
 from agent.queue import State
 from agent.quick import QuickChecks
 from agent.recorder import inspect_recorder
@@ -59,7 +61,7 @@ def lan_address(url):
 
 # Wire protocol of this agent; the central stores both so a mixed fleet stays understandable.
 PROTOCOL = 3
-CAPABILITIES = ("results.sent_at", "link.metrics", "wait", "quick", "usage")
+CAPABILITIES = ("results.sent_at", "link.metrics", "wait", "quick", "usage", "image", "load")
 HEARTBEAT_S = 30
 USAGE_REPORT_S = 600
 # Longer than any planned pause between requests, shorter than the gateway's own 75 s, so one
@@ -148,6 +150,10 @@ class Probe:
         self.recorder_views = {}  # id -> what the screen shows; forgotten when not read for long
         self.live_threads = []
         self.quick = QuickChecks(self)
+        self.image_wanted = False  # until the central says it reads picture numbers
+        self.load_wanted = False  # until the central says it keeps load samples
+        self.picture = PictureWatch(on_change=self.on_picture)
+        self.load = LoadMeter(self.picture.child_pid, self.picture.take_stats)
         self.quick_interval_s = 0  # off until the central says otherwise
         self.usage_wanted = False
         self.netwatch_wanted = False  # until the central says it reads the watchdog
@@ -265,6 +271,19 @@ class Probe:
             self.tasks = data["devices"]
             self.note_quick_interval(data)
             self.last_tasks = time.monotonic()
+            self.image_wanted = bool(data.get("accepts_image"))
+            tasks = list(self.tasks) if self.image_wanted else []
+        try:
+            self.picture.update(tasks, frozen=self.state.frozen)
+        except Exception as exc:  # Picture watching must never stop camera tests.
+            log.warning("Pilnowanie obrazu nieustawione (%s).", type(exc).__name__)
+
+    def on_picture(self, id, what):
+        """The picture or a guarded stream changed: a full test reports it now."""
+        with self.lock:
+            task = next((t for t in self.tasks if t["id"] == id), None)
+        if task is not None:
+            self.quick.wake(task)
 
     def note_quick_interval(self, data):
         value = data.get("quick_interval_s", 0)
@@ -360,12 +379,15 @@ class Probe:
             if exc.response.status_code == 422:
                 # A central that no longer reads the optional parts (e.g. rolled back):
                 # the next heartbeat goes without them, so the probe never looks offline.
-                self.usage_wanted = self.netwatch_wanted = False
+                self.usage_wanted = self.netwatch_wanted = self.load_wanted = False
             raise
         self.usage_wanted = bool(data.get("accepts_usage"))
         self.netwatch_wanted = bool(data.get("accepts_netwatch"))
+        self.load_wanted = bool(data.get("accepts_load"))
         if "usage" in body:
             self.state.usage_reported(body["usage"])
+        if "load" in body:
+            self.load.sent(body["load"])
         for item in data["commands"]:
             self.command(item)
         if self.refresh_due(data):
@@ -412,6 +434,13 @@ class Probe:
             "health": self.health(),
             "link": self.link_report(),
         }
+        try:
+            self.load.note(body["health"])
+            self.picture.ensure()  # starts the picture child again after a crash
+        except Exception as exc:  # Counting must never cost a heartbeat.
+            log.warning("Pomiar obciążenia pominięty (%s).", type(exc).__name__)
+        if self.load_wanted and (samples := self.load.pending()):
+            body["load"] = samples
         if self.usage_due() and (rows := self.state.usage()):
             body["usage"] = rows
         if self.netwatch_wanted:
@@ -698,13 +727,27 @@ class Probe:
         else:
             if gate is None:
                 self.active_tests = 1
+            # A guarded stream that gives frames right now already proves the picture:
+            # only the network and the login are checked, with no second video connection.
+            live = (
+                self.image_wanted
+                and task.get("image_mode") == "guard"
+                and self.picture.is_live(task["id"])
+            )
             try:
                 with gate or self.diagnostic_lock:
-                    result.update(result_fields(diagnose(task, explain=True)))
+                    diagnosis = diagnose(task, explain=True, connect_only=live)
+                    if live and diagnosis["outcome"] == "online":
+                        diagnosis["frame_ok"] = True
+                    result.update(result_fields(diagnosis))
             finally:
                 if gate is None:
                     self.active_tests = 0
             self.state.record_auth(task, result["outcome"])
+            if self.image_wanted and result["outcome"] == "online":
+                image = self.picture.image(task["id"])
+                if image:
+                    result["image"] = image
         self.state.add(result)
         self.last_results[task["id"]] = {
             "tested_at": result["tested_at"],
@@ -865,6 +908,7 @@ class Probe:
             quick.join()
         for live in self.live_threads:
             live.join()
+        self.picture.close()
         self.client.close()
         self.save_usage()
         self.state.close()

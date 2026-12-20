@@ -3,6 +3,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 
 from app.kernel.contracts import Job, Module
+from app.modules.alarms import picture
 from app.modules.alarms.api import router
 from app.modules.alarms.models import Incident
 from app.modules.alarms.service import archived, observed, recorder_observed, sweep
@@ -24,6 +25,7 @@ module = Module(
         "device.observed.v1": observed,
         "recorder.observed.v1": recorder_observed,
         "inventory.archived.v1": archived,
+        "device.image_changed.v1": picture.changed,
     },
     jobs=(Job("sweep", 10, sweep),),
     dashboard=dashboard,

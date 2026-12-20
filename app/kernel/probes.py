@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from app.kernel import probe_usage
+from app.kernel import probe_load, probe_usage
 from app.kernel.models import (
     CommandStatus,
     CommandType,
@@ -125,6 +125,7 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
     probe.lan_ip = body.lan_ip
     probe.software_version = body.software_version
     probe_usage.store(db, probe.id, body.usage, now)
+    probe_load.store(db, probe.id, body.load, now)
     commands = []
     if probe.identity_version == 2 and (not probe.activated_at or probe.draining_at):
         commands_to_deliver = []
@@ -174,6 +175,7 @@ def heartbeat(body: HeartbeatRequest, request: Request, probe, db):
         "commands": commands,
         "accepts_usage": True,
         "accepts_netwatch": True,
+        "accepts_load": True,
     }
 
 
@@ -236,6 +238,8 @@ def tasks(request: Request, probe, db):
                     policy_starts_at=policy.starts_at,
                     interval_s=policy.interval_s,
                     maintenance=windows,
+                    image_mode=device.image_mode,
+                    image_learn_from=device.image_learn_from,
                 )
             )
     touch_probe(db, probe)
@@ -252,6 +256,7 @@ def tasks(request: Request, probe, db):
         if loc
         else 0,
         "devices": devices,
+        "accepts_image": True,
     }
 
 
@@ -322,7 +327,12 @@ def results(body: TestResultBatchRequest, request: Request, probe, db):
                 item["reason"] = "id_collision"
             decisions.append(item)
             continue
-        values = result.model_dump(exclude={"detail", "credential_version"})
+        values = result.model_dump(exclude={"detail", "credential_version", "image"})
+        if result.image is not None:
+            values |= {
+                f"image_{key}": getattr(result.image, key)
+                for key in ("brightness", "contrast", "sharpness", "change", "night")
+            }
         # Only a short code such as "frame_timeout" is kept, never raw RTSP/FFmpeg text.
         code = result.detail if result.detail and DETAIL_CODE.fullmatch(result.detail) else None
         db.add(TestLog(probe_id=probe.id, received_at=now, detail=code, **values))

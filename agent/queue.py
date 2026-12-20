@@ -73,6 +73,8 @@ class State:
             "frame_ok",
             "latency_ms",
             "outcome",
+            "detail",  # one short failure code (agent 1.4.3); it was refused here until 1.7.0
+            "image",  # picture numbers and state (agent 1.7.0)
         }
         if set(result) - allowed:
             raise ValueError("Unexpected result fields")

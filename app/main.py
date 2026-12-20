@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.kernel import (
     admin,
     camera_preview,
+    picture_api,
     probe_enrollment,
     probe_usage,
     probe_v2_api,
@@ -55,6 +56,7 @@ def create_app(settings=None, engine=None):
     app.include_router(admin.router)
     app.include_router(users.router)
     app.include_router(probe_usage.router)
+    app.include_router(picture_api.router)
     app.include_router(probe_enrollment.router)
     app.include_router(probe_v2_api.router)
     app.include_router(camera_preview.router)

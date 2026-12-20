@@ -25,6 +25,7 @@ from app.kernel.models import (
 from app.kernel.probe_health import health_issues
 from app.kernel.services import audit, served_locations, silence_limit
 from app.kernel.services import check_stale_probes as kernel_stale_probes
+from app.modules.alarms import picture
 from app.modules.alarms.models import AlarmState, Incident, IncidentCause, LocationAlarmSettings
 
 CAUSES = {
@@ -39,6 +40,10 @@ CAUSES = {
     "probe_health": "Problem działania sondy",
     **recorder_monitor.PROBLEMS,
     "drill": "Próbny alarm",
+    "image_covered": "Kamera zakryta lub oślepiona",
+    "image_moved": "Kamera obrócona lub przesunięta",
+    "image_frozen": "Obraz zamrożony",
+    "image_blurry": "Obraz rozmazany",
 }
 # A drill ends after this long, accepted or not, and never sends reminders.
 DRILL_S = 600
@@ -47,7 +52,7 @@ DRILL_TEXT = (
     "Przyjmij ją, żeby sprawdzić także przycisk Przyjmuję"
 )
 # Nothing stops working at once, so one reminder a day is enough and it never becomes urgent.
-SLOW = recorder_monitor.WARNINGS
+SLOW = recorder_monitor.WARNINGS | {"image_blurry"}
 SLOW_REMINDER_S = 86400
 # A camera failure waits this long for the probe's quick repeat before it becomes an alarm.
 CONFIRM_S = 60
@@ -551,7 +556,11 @@ def observed(db, event, context):
         if not standing and site_suspect(db, device, min(began, opened), at):
             return  # Possibly the whole location: the site check decides first.
     for incident in db.scalars(
-        select(Incident).where(Incident.device_id == device.id, Incident.closed_at.is_(None))
+        select(Incident).where(
+            Incident.device_id == device.id,
+            Incident.closed_at.is_(None),
+            Incident.cause.not_in(picture.PICTURE),  # the picture report decides those
+        )
     ):
         if outcome == "online":
             location = db.get(Location, device.location_id)
@@ -564,6 +573,8 @@ def observed(db, event, context):
             close(db, incident, at, "changed")
     if cause:
         open_alarm(db, device.location_id, cause, opened, device.id, probe_id)
+    if outcome == "online":
+        picture.observed(db, device, data, at, probe_id)
 
 
 def recorder_observed(db, event, context):

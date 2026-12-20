@@ -1,0 +1,133 @@
+"""What watching costs a probe, and how many more cameras it can take while staying stable.
+
+The probe sends a sample every five minutes (agent 1.7.0). The estimate uses the probe's own
+measured cost per camera once it watches some; before that it says it is only a guess.
+"""
+
+import math
+from datetime import timedelta
+
+from sqlalchemy import delete, select
+
+from app.kernel.models import ProbeLoad
+
+KEEP_DAYS = 90
+WINDOW = timedelta(hours=24)
+CPU_LIMIT = 70.0  # percent of the whole probe, leaving room for tests and live views
+RAM_LIMIT = 0.70  # of the probe's memory
+TEMP_LIMIT = 75.0  # degrees; a Raspberry Pi slows itself down from about 80
+TEMP_WARN = 70.0
+PATROL_WEIGHT = 0.15  # a short visit every 45 s costs a fraction of a lasting stream
+PATROL_PACE = 45  # cameras one probe visits on time (4 at once, about 4 s each, every 45 s)
+GUESS = {"cpu": 2.0, "ram": 25.0}  # per guarded camera on a Raspberry Pi 4, before measuring
+BASE = {"cpu": 3.0, "ram": 120.0}  # the probe program watching nothing
+MEASURED_AFTER = 6  # samples (half an hour) with cameras watched
+
+
+def store(db, probe_id, samples, now):
+    """A sample sent again changes nothing; one with a wildly wrong time is dropped."""
+    for sample in samples:
+        if not now - timedelta(days=KEEP_DAYS) <= sample.started_at <= now + timedelta(hours=1):
+            continue
+        if db.get(ProbeLoad, (probe_id, sample.started_at)) is None:
+            db.add(ProbeLoad(probe_id=probe_id, **sample.model_dump()))
+            db.flush()
+
+
+def forget_old(db, now):
+    db.execute(delete(ProbeLoad).where(ProbeLoad.started_at < now - timedelta(days=KEEP_DAYS)))
+
+
+def recent(db, probe_id, now, window=WINDOW):
+    return list(
+        db.scalars(
+            select(ProbeLoad)
+            .where(ProbeLoad.probe_id == probe_id, ProbeLoad.started_at >= now - window)
+            .order_by(ProbeLoad.started_at)
+        )
+    )
+
+
+def high(values, share=0.9):
+    """A busy moment rather than the very worst one: one spike must not close the probe."""
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, math.floor(share * len(ordered)))]
+
+
+def capacity(rows):
+    """rows: samples of one probe, oldest first. None when nothing is known yet."""
+    if not rows:
+        return None
+    last = rows[-1]
+    cpu_now = high([r.cpu_avg for r in rows])
+    ram_now = last.ram_used_mb
+    temps = [r.temp_max_c for r in rows if r.temp_max_c is not None]
+    temp = max(temps) if temps else None
+    watching = [r for r in rows if r.guarded or r.patrolled]
+    idle = [r for r in rows if not r.guarded and not r.patrolled]
+    base_cpu = high([r.cpu_avg for r in idle]) if idle else BASE["cpu"]
+    base_ram = high([r.own_ram_mb for r in idle]) if idle else BASE["ram"]
+    measured = len(watching) >= MEASURED_AFTER
+    per = dict(GUESS)
+    if measured:
+        units = [r.guarded + PATROL_WEIGHT * r.patrolled for r in watching]
+        unit = sum(units) / len(units)
+        if unit > 0:
+            cpu = high([r.cpu_avg for r in watching])
+            ram = high([r.own_ram_mb for r in watching])
+            per = {
+                "cpu": max(0.2, (cpu - base_cpu) / unit),
+                "ram": max(2.0, (ram - base_ram) / unit),
+            }
+    room = {
+        "cpu": CPU_LIMIT - cpu_now,
+        "ram": RAM_LIMIT * last.ram_total_mb - ram_now,
+    }
+    fits = {key: room[key] / per[key] for key in room}
+    reason = min(fits, key=fits.get)
+    more_guard = max(0, math.floor(fits[reason]))
+    more_patrol = max(
+        0, min(math.floor(fits[reason] / PATROL_WEIGHT), PATROL_PACE - last.patrolled)
+    )
+    if temp is not None and temp >= TEMP_LIMIT:
+        more_guard, more_patrol, reason = 0, 0, "temp"
+    return {
+        "measured": measured,
+        "samples": len(rows),
+        "at": last.started_at,
+        "cpu": round(cpu_now, 1),
+        "cpu_limit": CPU_LIMIT,
+        "ram_used_mb": ram_now,
+        "ram_total_mb": last.ram_total_mb,
+        "ram_limit_mb": round(RAM_LIMIT * last.ram_total_mb),
+        "temp_max_c": temp,
+        "temp_limit_c": TEMP_LIMIT,
+        "hot": temp is not None and temp >= TEMP_WARN,
+        "guarded": last.guarded,
+        "patrolled": last.patrolled,
+        "per_guard": {"cpu": round(per["cpu"], 2), "ram_mb": round(per["ram"], 1)},
+        "more_guard": more_guard,
+        "more_patrol": more_patrol,
+        "limit": reason,
+        "lan_rx_kbps": last.lan_rx_kbps,
+        "stream_drops": sum(r.stream_drops for r in rows),
+    }
+
+
+def series(rows):
+    """For the panel's chart: one point a sample."""
+    return [
+        {
+            "at": r.started_at,
+            "cpu_avg": r.cpu_avg,
+            "cpu_max": r.cpu_max,
+            "ram_pct": round(100 * r.ram_used_mb / r.ram_total_mb, 1),
+            "temp_max_c": r.temp_max_c,
+            "guarded": r.guarded,
+            "patrolled": r.patrolled,
+            "lan_rx_kbps": r.lan_rx_kbps,
+            "frame_ms": r.frame_ms,
+            "stream_drops": r.stream_drops,
+        }
+        for r in rows
+    ]
