@@ -15,6 +15,7 @@ from app.kernel.models import Location, Operator, utc_now
 from app.kernel.schemas import ApiModel
 from app.kernel.security import require_operator
 from app.kernel.services import audit
+from app.modules.alarms.models import Incident
 from app.modules.notifications.channels import (
     bot_id,
     disconnect,
@@ -34,6 +35,7 @@ from app.modules.notifications.models import (
 from app.modules.notifications.preferences import admins_hear_sites
 from app.modules.notifications.service import owner_scope, replay_open
 from app.modules.notifications.transports import validate_push_endpoint
+from app.modules.notifications.watch import incident_deliveries
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
 
@@ -294,6 +296,24 @@ def test_target(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db
     audit(db, user.username, "notification.test", id)
     db.commit()
     return {"status": "queued"}
+
+
+@router.get("/incidents/{id}/deliveries")
+def deliveries_of_incident(id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    """Administrator: who was told about this incident, how, and when (also a drill's result)."""
+    incident = db.get(Incident, id)
+    if not incident:
+        raise HTTPException(404, "Nie znaleziono incydentu")
+    return {
+        "incident_id": incident.id,
+        "drill": incident.cause.value == "drill",
+        "opened_at": incident.opened_at,
+        "acknowledged_at": incident.acknowledged_at,
+        "acknowledged_by": incident.acknowledged_by,
+        "closed_at": incident.closed_at,
+        "closed_kind": incident.closed_kind,
+        "deliveries": incident_deliveries(db, incident),
+    }
 
 
 @router.get("/deliveries")

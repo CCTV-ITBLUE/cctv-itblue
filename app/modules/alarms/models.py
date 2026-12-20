@@ -53,6 +53,7 @@ class IncidentCause(enum.StrEnum):
     DISK_FAILED = "disk_failed"
     DISK_SMART = "disk_smart"
     RETENTION_SHORT = "retention_short"
+    DRILL = "drill"  # a test alarm sent from the panel (migration 0018)
 
 
 class Incident(Base):

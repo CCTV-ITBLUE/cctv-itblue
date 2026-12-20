@@ -49,7 +49,9 @@ def summary(db, person, prefs, now):
             .where((Incident.closed_at.is_(None)) | (Incident.closed_at >= since))
             .order_by(Incident.opened_at)
         )
-        if (allowed is None or str(x.location_id) in allowed) and wanted(prefs, x)
+        if (allowed is None or str(x.location_id) in allowed)
+        and wanted(prefs, x)
+        and x.cause.value != "drill"  # a test, not an outage
     ]
     outages, short, still = [], 0, 0
     for incident in rows:

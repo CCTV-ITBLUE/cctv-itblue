@@ -32,6 +32,7 @@ from app.modules.notifications.preferences import (
     verdict,
 )
 from app.modules.notifications.service import owner_scope
+from app.modules.notifications.watch import broken
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
 
@@ -245,6 +246,13 @@ def pause(db, request, person, body, actor):
     audit(db, actor.username, "notification.pause", person.id)
     stored(db)
     return view(db, request, person)
+
+
+@router.get("/me/broken")
+def broken_mine(user=Depends(require_member), db=Depends(get_db)):
+    """The person's channels that stopped delivering (for an administrator also those of no
+    account), and whether an administrator has no working channel at all."""
+    return broken(db, user)
 
 
 @router.get("/me")

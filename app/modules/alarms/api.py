@@ -112,6 +112,19 @@ def detail(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     return data
 
 
+@router.post("/locations/{location_id}/drill", status_code=201)
+def drill(location_id: uuid.UUID, user=Depends(require_operator), db=Depends(get_db)):
+    """Administrator: send a test alarm of this location to everybody who hears about it."""
+    location = get_item(db, Location, location_id)
+    if location.archived_at:
+        raise HTTPException(409, "Lokalizacja jest zarchiwizowana")
+    incident = service.start_drill(db, location, user.username)
+    if not incident:
+        raise HTTPException(409, "Próba w tej lokalizacji jeszcze trwa. Przyjmij ją albo poczekaj.")
+    db.commit()
+    return {"id": str(incident.id)}
+
+
 @router.post("/incidents/{id}/ack")
 def acknowledge(id: uuid.UUID, user=Depends(require_member), db=Depends(get_db)):
     incident = get_item(db, Incident, id, lock=True)

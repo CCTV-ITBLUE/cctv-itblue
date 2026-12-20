@@ -221,3 +221,12 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .incident-group h2 small { color: var(--muted); font-size: 13px; font-weight: 500; }
 .row-card .probe-fold { flex-basis: 100%; }
 .row-card:has(.probe-fold) { flex-wrap: wrap; }
+
+/* Etap 5: próbny alarm w ustawieniach lokalizacji. */
+.place-drill { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.place-drill h3 { margin: 0 0 var(--s2); font-size: 15px; }
+#incident-deliveries { margin-top: var(--s5); }
+#incident-deliveries h2 { font-size: 17px; margin: 0 0 var(--s2); }
+/* Etap 5: ostrzeżenie o kanale nad kartami ekranu Teraz. */
+#dashboard-top:has(.widget:not([hidden])) { margin-bottom: var(--s3); }
+#dashboard-top .widget { border-left: 3px solid var(--red); }

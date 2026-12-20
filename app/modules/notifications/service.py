@@ -25,6 +25,12 @@ from app.modules.notifications.models import (
 )
 from app.modules.notifications.preferences import personal
 from app.modules.notifications.transports import CHANNELS, DeliveryError
+from app.modules.notifications.watch import (
+    SWITCHED_OFF,
+    channel_down,
+    describe_channel_down,
+    hears_channel_down,
+)
 
 # A recovery whose alarm was never sent is not reported when the break was this short.
 SHORT_BREAK_S = 180
@@ -42,6 +48,7 @@ def queue_event(db, event, context):
         "system.backup.v1": "backup_ok" if event.payload.get("ok") else "backup_failed",
         "system.logins.v1": "logins",
         "notification.daily.v1": "daily",
+        "notification.channel_down.v1": "channel_down",
     }[event.topic]
     if kind == "recovered" and event.payload.get("closed_kind") != "recovered":
         return  # Changing cause, archive and disable are not evidence of recovery.
@@ -120,6 +127,19 @@ def fanout(context):
             )
             places = {event.payload.get("location_id"), *event.payload.get("location_ids", [])}
             for target in targets:
+                if event.kind == "channel_down":
+                    if not hears_channel_down(db, event, target):
+                        continue
+                    db.add(
+                        NotificationDelivery(
+                            event_id=event.id,
+                            dedup_key=dedup,
+                            target_id=target.id,
+                            next_attempt_at=utc_now(),
+                        )
+                    )
+                    allocated = True
+                    continue
                 allowed = None
                 if target.owner_id:
                     owner = db.get(Operator, target.owner_id)
@@ -203,6 +223,8 @@ def describe(event, settings, kind=None):
             "short": "Test kanału powiadomień IT-BLUE CCTV.",
             "path": "/#/notifications",
         }
+    if kind == "channel_down":
+        return describe_channel_down(p, settings)
     if kind == "daily":
         return {
             "title": p["title"],
@@ -250,6 +272,8 @@ def describe(event, settings, kind=None):
     }[kind]
     if p.get("escalated"):
         label = "PILNE — BRAK PRZYJĘCIA"
+    if p.get("drill"):
+        label = "PRÓBA ALARMU"  # never mistaken for a real outage
     tz = ZoneInfo(p.get("timezone", "Europe/Warsaw"))
 
     def when(value):
@@ -269,7 +293,7 @@ def describe(event, settings, kind=None):
         f"Diagnoza: {p['description']}",
         f"Początek: {when(p['opened_at'])}",
     ]
-    if not p.get("recorder_id"):
+    if not p.get("recorder_id") and not p.get("drill"):
         lines.append(f"Ostatni poprawny test: {when(p.get('last_success_at'))}")
     short = f"{p['organization']} · {p['location']} · {p['description']}"
     if p.get("closed_at"):
@@ -368,6 +392,8 @@ def judge(context, db, item, target, event, now):
     owner = db.get(Operator, target.owner_id) if target.owner_id else None
     if not target.enabled or (target.owner_id and (not owner or not owner.active)):
         return "cancel", None
+    if event.kind == "channel_down":
+        return "send", "channel_down"  # About the person's own channels: always, at once.
     allowed = owner_scope(db, owner)
     if allowed is not None and event.kind not in {"test", "recovered", "daily"}:
         # Locations taken away from a Użytkownik after the message was queued.
@@ -435,6 +461,8 @@ def companions(context, db, item, target, event, kind, now):
     location = event.payload.get("location_id")
     if kind not in GROUPED or not location or not event.payload.get("incident_id"):
         return []
+    if event.payload.get("drill"):
+        return []  # A drill goes on its own, so its result says only about itself.
     topics = {"opened": ["opened"], "reminder": ["reminder"]}.get(kind, ["recovered"])
     found, seen = [], {event.payload["incident_id"]}
     for other, other_event in db.execute(
@@ -456,6 +484,8 @@ def companions(context, db, item, target, event, kind, now):
     ):
         incident_id = other_event.payload.get("incident_id")
         if other_event.payload.get("location_id") != location or not incident_id:
+            continue
+        if other_event.payload.get("drill"):
             continue
         if incident_id in seen or len(found) >= GROUP_MAX - 1:
             continue
@@ -554,8 +584,12 @@ def deliver_one(context, delivery_id, sender=None):
                 attempt.status = "failed"
                 wait = error.retry_after or min(3600, 15 * 2 ** min(item.attempts - 1, 8))
                 item.next_attempt_at = utc_now() + timedelta(seconds=wait)
-                if error.code in {"push_expired", "telegram_blocked"}:
-                    db.get(NotificationTarget, item.target_id).enabled = False
+                failed = db.get(NotificationTarget, item.target_id)
+                if error.code in SWITCHED_OFF:
+                    failed.enabled = False
+                if item.status == "dead" and not error.code.startswith("channel_"):
+                    # The person must not learn of it at the next outage only.
+                    channel_down(db, failed, error.code)
             else:
                 item.status = attempt.status = "sent"
                 item.accepted_at = utc_now()

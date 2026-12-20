@@ -4,7 +4,7 @@ import {registerMine} from './mine.js';
 const {$,esc,icon,toast} = ui;
 // What a Użytkownik may open; everything else is for administrators. The central checks it too.
 const memberPages=new Set(['dashboard','locations','location','devices','incidents','reports','my-notifications']);
-const memberWidgets=new Set();  // Użytkownik widzi problemy na kartach Teraz, bez okien modułów.
+const memberWidgets=new Set(['channels']);  // Użytkownik widzi problemy na kartach Teraz; z okien modułów tylko własne kanały.
 let me=null;
 const isAdmin=()=>me?.role==='admin';
 const pages = new Map();
@@ -50,8 +50,9 @@ const sdk={...ui,api,navigate,refresh,saved,isAdmin,navCount,heading,me:()=>me,p
  widget(def){if(widgets.has(def.id))throw new Error('Powtórzony widżet modułu');if(!isAdmin()&&!memberWidgets.has(def.id))return;widgets.set(def.id,def);},
  // Fills a container with widget boxes. Last known content is shown at once, so a refresh never blanks a box.
  renderWidgets};
-async function renderWidgets(host){
- const list=[...widgets.values()].sort((a,b)=>(a.order??100)-(b.order??100));
+// top: widgets that warn about something the person must fix (def.top), shown above the cards.
+async function renderWidgets(host,top=false){
+ const list=[...widgets.values()].filter(w=>Boolean(w.top)===top).sort((a,b)=>(a.order??100)-(b.order??100));
  host.innerHTML=list.map(w=>`<section class="widget" ${widgetCache.get(w.id)===''?'hidden ':''}data-widget="${esc(w.id)}" aria-labelledby="widget-${esc(w.id)}"><div class="widget-head"><h2 id="widget-${esc(w.id)}">${esc(w.title)}</h2>${w.link?`<button type="button" class="quiet widget-link" data-nav="${esc(w.link.page)}">${esc(w.link.label)} →</button>`:''}</div><div class="widget-body">${widgetCache.get(w.id)??'<p class="widget-empty">Wczytywanie…</p>'}</div></section>`).join('');
  await Promise.all(list.map(async w=>{
   let html;try{html=await w.render();widgetCache.set(w.id,html);}catch(error){html=`<p class="widget-error" role="alert">Nie udało się wczytać: ${esc(error.message)}</p>`;}

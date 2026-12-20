@@ -58,7 +58,7 @@ async function render(){
  $('#page-body').innerHTML=html;
  if(S.page==='location'&&place.focus){$(`.place-tab[data-id="${place.focus}"]`)?.focus();place.focus='';}
  $('#probe-search')?.addEventListener('input',e=>filterFoundProbes(e.target.value));
- if($('#dashboard-widgets'))await sdk.renderWidgets($('#dashboard-widgets'));
+ if($('#dashboard-widgets'))await Promise.all([sdk.renderWidgets($('#dashboard-top'),true),sdk.renderWidgets($('#dashboard-widgets'))]);
 }
 for(const [id,title] of Object.entries(titles)) sdk.page({id,title,group:{dashboard:'Monitoring',events:'System'}[id]||'Instalacje',order:{dashboard:0,location:21,organizations:10,locations:20,devices:30,probes:40,events:90}[id],
  description:{dashboard:'Co wymaga uwagi w Twoich lokalizacjach.',organizations:'Firmy, które obsługujesz, i ich cel SLA.',events:'Kto, co i kiedy zmienił w systemie.',locations:'Wszystkie miejsca, od tych z problemem.',devices:'Wszystkie kamery i rejestratory. Nazwa otwiera lokalizację.',probes:'Dodawanie sond, przypisanie do miejsc i aktualizacje programu.'}[id]||'',

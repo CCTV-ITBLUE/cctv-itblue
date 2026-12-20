@@ -85,6 +85,7 @@ function dashboard(){
             +(open?`<div class="overview-list">${items.map(overviewRow).join('')}</div>`:'');};
     return `<section class="overview-summary ${color}"><div><h2>${esc(title)}</h2>
         <p>Działa ${count('ok')} z ${plural(health.length,'lokalizacji','lokalizacji','lokalizacji')} · ${working} z ${plural(total,'kamery','kamer','kamer')}</p></div></section>
+        <div id="dashboard-top" class="now-widgets" role="region" aria-label="Ostrzeżenia"></div>
         ${shown.length?`<div class="now-list">${shown.map(item=>nowCard(item)).join('')}</div>`:''}
         ${problems.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
         ${quiet('setup')}${quiet('ok')}

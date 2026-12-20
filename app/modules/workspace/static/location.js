@@ -118,6 +118,7 @@ function placeSettings(loc){
         ${fact('Odstęp testów kamer',loc.scan_interval_s?loc.scan_interval_s+' s':'—')}${fact('Strefa czasowa',loc.timezone_name||loc.timezone)}</div>
         <div class="actions">${button('Edytuj lokalizację','edit-location',loc.id)}${button('Serwis','location-maintenance',loc.id)}${button('Alarmy','location-alarm-settings',loc.id)}
         ${button('+ Dodaj kamerę lub rejestrator','new-device')}</div>
+        <div class="place-drill"><h3>Sprawdzenie powiadomień</h3><p class="muted">Próbny alarm dostaną wszyscy, którzy dostają awarie tej lokalizacji. Wiadomość zaczyna się od „PRÓBA ALARMU”. Kończy się po przyjęciu albo sama po 10 minutach i nie liczy się do SLA.</p>${button('Wyślij próbny alarm','location-drill',loc.id)}</div>
         ${fold('place-more:'+loc.id,'Więcej',`<p class="muted">Archiwizacja kończy monitoring tej lokalizacji. Historia zostaje.</p><div class="actions place-risky">${button('Archiwizuj lokalizację','archive-location',loc.id,'danger')}</div>`)}</section>`;
 }
 async function loadPlaceHistory(id){

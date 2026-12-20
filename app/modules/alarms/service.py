@@ -38,7 +38,14 @@ CAUSES = {
     "probe_never_seen": "Sonda nie rozpoczęła pracy",
     "probe_health": "Problem działania sondy",
     **recorder_monitor.PROBLEMS,
+    "drill": "Próbny alarm",
 }
+# A drill ends by itself after this long when nobody accepts it, and never sends reminders.
+DRILL_S = 600
+DRILL_TEXT = (
+    "To tylko próba powiadomień, nic się nie zepsuło. "
+    "Przyjmij ją, żeby sprawdzić także przycisk Przyjmuję"
+)
 # Nothing stops working at once, so one reminder a day is enough and it never becomes urgent.
 SLOW = recorder_monitor.WARNINGS
 SLOW_REMINDER_S = 86400
@@ -158,6 +165,9 @@ def snapshot(db, incident):
     recorder = db.get(Recorder, incident.recorder_id) if incident.recorder_id else None
     subject = device.name if device else probe.name if probe else "Sonda"
     description = CAUSES[incident.cause.value]
+    drill = incident.cause == IncidentCause.DRILL
+    if drill:
+        subject, description = "Próbny alarm", DRILL_TEXT
     if recorder:
         subject = f"Rejestrator {recorder.name}"
         if incident.detail:
@@ -206,7 +216,8 @@ def snapshot(db, incident):
         "opened_at": incident.opened_at.isoformat(),
         "timezone": location.timezone_name,
         "severity": incident.severity,
-        "detail": None if recorder or site else incident.detail,
+        "detail": None if recorder or site or drill else incident.detail,
+        "drill": drill,
         "last_success_at": device.last_success_at.isoformat()
         if device and device.last_success_at
         else None,
@@ -231,6 +242,36 @@ def acknowledge(db, incident, actor):
     incident.acknowledged_at = utc_now()
     incident.acknowledged_by = actor
     audit(db, actor, "incident.ack", incident.id)
+    if incident.cause == IncidentCause.DRILL:
+        close(db, incident, incident.acknowledged_at, "drill_done")  # the drill did its job
+
+
+def start_drill(db, location, actor, now=None):
+    """A test alarm of one location, sent along the real path: grouping is skipped, but each
+    person's channels, delay, quiet hours and pause apply as to a probe alarm there.
+    Returns None when a drill of this location still lasts."""
+    now = now or utc_now()
+    if db.scalar(
+        select(Incident.id).where(
+            Incident.location_id == location.id,
+            Incident.cause == IncidentCause.DRILL,
+            Incident.closed_at.is_(None),
+        )
+    ):
+        return None
+    incident = Incident(
+        location_id=location.id,
+        cause=IncidentCause.DRILL,
+        opened_at=now,
+        last_observed_at=now,
+        detail="Wysłał: " + actor,
+        severity="critical",
+    )
+    db.add(incident)
+    db.flush()
+    audit(db, actor, "incident.drill", incident.id, {"location_id": str(location.id)})
+    publish(db, "alarm.opened.v1", str(incident.id), snapshot(db, incident))
+    return incident
 
 
 def mute(db, incident, minutes, actor):
@@ -863,6 +904,10 @@ def sweep(context, now=None):
                 publish(db, "alarm.opened.v1", str(incident.id), snapshot(db, incident))
                 db.flush()
                 announced = now
+            if incident.cause == IncidentCause.DRILL:
+                if (now - incident.opened_at).total_seconds() >= DRILL_S:
+                    close(db, incident, now, "drill_over")
+                continue  # A drill never reminds.
             if incident.acknowledged_at or (incident.muted_until and incident.muted_until > now):
                 continue
             if maintenance_until(db, incident.device_id, now, location_id=incident.location_id):

@@ -1,5 +1,13 @@
 # Zmiany
 
+## 1.16.0 — powiadomienia, etap 5: pewność, że alarm dociera
+
+- Migracja 0018: rodzaj incydentu `drill` (próbny alarm). Zmienia tylko listę dozwolonych przyczyn w `incidents.cause`; cofnięcie usuwa próby z ich notatkami.
+- `POST /api/v1/locations/{id}/drill` (Administrator): próbny alarm lokalizacji. Idzie zwykłą drogą (`alarm.opened.v1`, ustawienia osób, cisza nocna, opóźnienie, pauza, przyciski Telegrama), z tytułem „PRÓBA ALARMU”, nigdy nie łączy się z prawdziwymi alarmami w jedną wiadomość, nie przypomina. Przyjęcie zamyka ją (`drill_done`), bez przyjęcia zamyka się po 10 minutach (`drill_over`); żadne z nich nie wysyła „DZIAŁANIE PRZYWRÓCONE”. Podsumowanie dnia pomija próby. Druga próba tej samej lokalizacji czeka, aż skończy się pierwsza (409).
+- `GET /api/v1/notifications/incidents/{id}/deliveries` (Administrator): każda wysyłka o incydencie — osoba, kanał, rodzaj, stan, powód pominięcia, po ilu sekundach od początku. Panel pokazuje ją przy incydencie („Komu poszło powiadomienie”, przy próbie „Wynik próby”).
+- Kanał, który przestał działać: gdy wysyłka kończy się trwałym błędem (zablokowany bot, unieważniony push, odrzucone wiadomości, wyczerpane próby), właściciel kanału dostaje najwyżej raz na dobę wiadomość `notification.channel_down.v1` swoimi pozostałymi kanałami (odbiorcę z konfiguracji pilnują administratorzy). `GET /api/v1/notifications/me/broken` (każda rola) zwraca takie kanały z ostatnich 7 dni; ekran Teraz pokazuje je nad kartami (`sdk.widget({top:true})`), także Użytkownikowi. Administrator bez żadnego działającego kanału widzi ostrzeżenie.
+- Bez zmian w sondzie.
+
 ## 1.15.0 — nowy panel, etap D
 
 - Incydenty: grupy po lokalizacji (nagłówek z klientem i liczbą), w grupie najpierw nieprzyjęte, potem przyjęte, na końcu zamknięte; otwarte od najstarszego, zamknięte od najnowszego. Grupa z najpilniejszym incydentem jest pierwsza. Formularz strony ma `data-own-search`, więc powłoka nie dokłada drugiego pola wyszukiwania.

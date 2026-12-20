@@ -10,6 +10,7 @@ from app.modules.notifications.health import health
 from app.modules.notifications.people import router as people
 from app.modules.notifications.service import dispatch, queue_event, resume_deliveries
 from app.modules.notifications.settings import NotificationSettings
+from app.modules.notifications.watch import TOPIC as CHANNEL_DOWN
 
 module = Module(
     id="notifications",
@@ -30,6 +31,7 @@ module = Module(
                 TOPIC,
                 LOGINS,
                 DAILY,
+                CHANNEL_DOWN,
             )
         },
     },

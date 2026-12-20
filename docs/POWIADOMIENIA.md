@@ -109,6 +109,27 @@ operator, który je dodał, jest aktywny. „Wyłącz” przy odbiorcy odbiera d
 - Kto zablokuje bota, zostaje wyłączony z listy odbiorców.
 - Grupę można dodać tylko przez API (`chat_id`). Dostaje alarmy bez przycisków.
 
+## Próbny alarm i wynik wysyłek
+
+W Ustawieniach lokalizacji Administrator wysyła próbny alarm. Dostają go ci sami ludzie
+i tymi samymi kanałami co prawdziwą awarię sondy tej lokalizacji, według swoich ustawień:
+cisza nocna, opóźnienie i pauza działają tak samo (awaria sondy przechodzi przez ciszę
+nocną administratora, więc próba też). Tytuł zaczyna się od „PRÓBA ALARMU”. Próba nie
+łączy się z prawdziwymi alarmami w jedną wiadomość i nie wysyła przypomnień. Przyjęcie
+(w panelu albo przyciskiem w Telegramie) kończy ją od razu; bez przyjęcia kończy się sama
+po 10 minutach. Nie wysyła wiadomości o powrocie, nie wchodzi do podsumowania dnia ani do
+SLA (SLA liczy się z pomiarów kamer, nie z incydentów).
+
+Przy każdym incydencie Administrator widzi, komu poszło powiadomienie: kanał, stan, po ilu
+sekundach od początku awarii i powód pominięcia (np. kanał wyłączony w ustawieniach osoby).
+
+## Kanał, który przestał działać
+
+Zablokowany bot albo unieważniony push wyłącza kanał sam. Od wersji 1.16.0 jego właściciel
+dostaje wtedy, najwyżej raz na dobę, wiadomość „KANAŁ POWIADOMIEŃ NIE DZIAŁA” pozostałymi
+kanałami, a ekran Teraz pokazuje ten kanał nad kartami przez 7 dni. To samo dotyczy kanału,
+który zostaje włączony, ale nie dostarcza (odrzucone wiadomości, wyczerpane próby).
+
 ## Próby wysyłki
 
 Każdy odbiorca otrzymuje osobną pozycję kolejki. Błąd jednej wysyłki nie wycofuje

@@ -55,5 +55,13 @@ export function register(sdk){
  if(name==='notify-cancel'){await api(`/notifications/deliveries/${id}/cancel`,'POST');return saved('Wysyłka anulowana; historia prób zachowana.');}
  if(name==='notify-history'){const rows=await api(`/notifications/deliveries/${id}/attempts`);sdk.modal('Historia prób',rows.length?table(['Próba','Początek','Koniec','Stan','Kod'],rows.map(r=>[r.number,esc(fmt(r.started_at)),esc(fmt(r.finished_at)),esc(status[r.status]||r.status),esc(r.error_code||'—')])):empty('Brak prób','Wysyłka oczekuje na wykonanie.'));}
  }
+ // Etap 5: kanał, który przestał dostarczać alarmy, widać od razu na ekranie Teraz.
+ const channelWord={telegram:'Telegram',webpush:'Push',email:'E-mail'};
+ sdk.widget({id:'channels',title:'Kanał powiadomień nie działa',order:1,top:true,link:{label:'Moje powiadomienia',page:'my-notifications'},async render(){
+ const r=await api('/notifications/me/broken');
+ if(!r.broken.length&&!r.no_channel)return '';
+ const items=r.broken.map(t=>`<li><span class="widget-item"><strong>${esc(channelWord[t.channel]||t.channel)} „${esc(t.label)}”</strong><small>${esc(t.reason)}${t.enabled?'':' — kanał wyłączony'} · ${esc(fmt(t.failed_at))}</small></span><span class="widget-meta">${badge('offline','Nie dostarcza')}</span></li>`).join('');
+ return (r.no_channel?'<p class="note warn">Nie masz żadnego działającego kanału: nie dostaniesz alarmu poza panelem. Dodaj Telegram albo push w Moje powiadomienia.</p>':'')+(items?`<ul class="widget-list">${items}</ul><p class="muted">Połącz kanał ponownie w Moje powiadomienia, inaczej alarm tam nie dotrze.</p>`:'');
+ }});
  sdk.page({id:'notifications',group:'System',title:'Kanały powiadomień',order:60,description:'Telegram, e-mail i push: połączenie kanałów i stan wysyłek.',render,action});
 }
