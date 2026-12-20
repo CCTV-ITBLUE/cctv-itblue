@@ -668,12 +668,17 @@ class Probe:
         for variant in (light, task):
             if variant is None or self.closing():
                 continue
-            with self.diagnostic_lock:  # One decoder at a time; tests keep their place.
-                result = diagnose({**variant, "thumb": True}, explain=True, snapshot=True)
-            if result.get("outcome") == "online" and result.get("image"):
+            # Not under diagnostic_lock: tests and an operator's pictures never wait for a tile.
+            # thumb_lock keeps it to one thumbnail at a time, so at most two decoders run.
+            result = diagnose({**variant, "thumb": True}, explain=True, snapshot=True)
+            outcome = result.get("outcome")
+            if outcome == "online" and result.get("image"):
                 return result["image"]
-            if result.get("outcome") == "auth_error":
+            if outcome == "auth_error":
+                self.note_login(task, outcome)  # no more logins with a refused password
                 return None
+            if outcome != "online":
+                return None  # unreachable: the full stream would not help
         return None
 
     def thumbs_once(self, test):

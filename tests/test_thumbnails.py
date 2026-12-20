@@ -254,3 +254,38 @@ def test_watching_sends_a_small_thumbnail_once_a_minute(capsys, monkeypatch):
     assert message["t"] == "thumb" and message["id"] == "c1"
     assert base64.b64decode(message["jpeg"]) == jpeg(8)
     assert encoder.sizes == [(480, 270)]
+
+
+def test_whole_location_cannot_be_forced_and_big_ones_go_in_turns(site, monkeypatch):
+    monkeypatch.setattr(thumbnails, "JOB_CAMERAS", 1)
+    site.ask()
+    first = site.claim()["thumbnails"][0]["device_id"]
+    job_id = next(iter(site.app.state.thumbnails.jobs))
+    assert not site.send(job_id, first, jpeg(1)).json()["active"]
+    site.ask()
+    second = site.claim()["thumbnails"][0]["device_id"]
+    assert second != first  # the camera never tried comes next
+    store = site.app.state.thumbnails
+    site.send(next(iter(store.jobs)), second, jpeg(2))
+    for picture in store.pictures.values():
+        picture.stored -= thumbnails.AGAIN_S
+    assert not site.ask(again=True).json()["pending"]  # a whole location keeps the usual pace
+
+
+def test_refused_password_stops_further_logins(monkeypatch):
+    client, diagnosed = Recorded(), []
+    probe = thumb_probe(monkeypatch, client, diagnosed)
+    noted = []
+    probe.note_login = lambda task, outcome: noted.append((task["id"], outcome))
+    monkeypatch.setattr(
+        agent_main,
+        "diagnose",
+        lambda task, **k: diagnosed.append(task) or {"outcome": "auth_error"},
+    )
+    assert probe.take_thumb({"id": "a", "rtsp_path": "/x"}) is None
+    assert noted == [("a", "auth_error")] and len(diagnosed) == 1
+    monkeypatch.setattr(
+        agent_main, "diagnose", lambda task, **k: diagnosed.append(task) or {"outcome": "unknown"}
+    )
+    assert probe.take_thumb({"id": "b", "rtsp_path": "/x"}) is None
+    assert len(diagnosed) == 2  # unreachable: the full stream is not tried

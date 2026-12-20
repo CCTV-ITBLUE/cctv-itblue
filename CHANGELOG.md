@@ -6,6 +6,7 @@
 - Centrala: `POST /api/v1/locations/{id}/thumbnails` (jedno zlecenie na lokalizację, wspólne dla wszystkich patrzących), `GET /api/v1/devices/{id}/thumbnail`. Zdjęcia tylko w pamięci procesu (najwyżej 5 min, razem do 10 MB), bez bazy, kopii i dzienników; tylko dla osób widzących lokalizację. Kamery wyłączone i z zablokowanym logowaniem są pomijane. Bez migracji.
 - Sonda 1.8.0: zgłasza `X-Probe-Thumbnails`; kamery w trybie ochrony i patrolu dają ostatnią klatkę z pilnowania obrazu (do 90 s), pozostałe — jedno zdjęcie przez lżejszy strumień, po kolei, z pominięciem kamer z odrzuconym hasłem. Wysyłka: `POST /api/v2/probes/camera-previews/{zlecenie}/thumbnails/{kamera}`.
 - Ze starszą sondą panel zostawia ikonę i przycisk „Podgląd”.
+- Po niezależnym przeglądzie: najwyżej 12 kamer w jednym zleceniu, najpierw te bez zdjęcia (duże lokalizacje dostają zdjęcia po kolei); czas zlecenia liczony od odebrania przez sondę i wydłużany po każdym zdjęciu; miniatury nie czekają na testy i odwrotnie (osobna kolejka, najwyżej dwa dekodery naraz); odrzucone hasło od razu wstrzymuje kolejne logowania; kamera nieosiągalna nie jest próbowana drugi raz pełnym strumieniem; „Odśwież obraz” działa tylko dla jednej kamery; zdjęcia starsze niż 10 minut znikają z panelu; panel odróżnia starszą sondę od sondy chwilowo zajętej.
 
 ## 1.17.2 — etap 7: ekran Lokalizacja
 

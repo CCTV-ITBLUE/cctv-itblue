@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated
 
+from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 from sqlalchemy import select
@@ -32,7 +33,9 @@ FRESH_S = 150  # the panel asks every 3 minutes: a thumbnail this young is not t
 KEEP_S = 300  # then it is forgotten
 AGAIN_S = 15  # "Odśwież obraz": not more often than this for one camera
 JOB_S = 90  # the probe has this long for the whole job
-MAX_CAMERAS = 64  # in one job
+MAX_CAMERAS = 500  # on one screen
+JOB_CAMERAS = 12  # in one job: the next ones come with the next question
+STEP_S = 30  # each picture gives the probe this long for the next one
 MAX_BYTES = 10 * 1024 * 1024  # all thumbnails in memory together
 TASK_KEYS = (
     "ip_address",
@@ -168,12 +171,19 @@ def ask_thumbnails(
     with previews.lock:
         previews.prune(now)
         poll = previews.polls.get(probe.id) if probe else None
-    supported = bool(poll and "Thumbnails" in poll[1])
+    # None: the probe has not asked for work lately (busy or away), so nobody can tell its version.
+    supported = None if not poll else "Thumbnails" in poll[1]
     with store.lock:
         store.prune(now)
         running = any(job.location_id == location.id for job in store.jobs.values())
-        limit = AGAIN_S if body.again else FRESH_S
-        wanted = [d for d in devices if store.tried(d.id, now) >= limit]
+        # "Odśwież obraz" is for one camera; a whole location keeps the usual pace.
+        one = body.again and body.device_ids is not None and len(body.device_ids) == 1
+        limit = AGAIN_S if one else FRESH_S
+        # Never tried (or tried longest ago) first, so a big location gets every camera in turn.
+        wanted = sorted(
+            (d for d in devices if store.tried(d.id, now) >= limit),
+            key=lambda d: -store.tried(d.id, now),
+        )[:JOB_CAMERAS]
         if not supported or running or not wanted:
             return answer(store, devices, running, supported)
         store.jobs[uuid.uuid4()] = ThumbJob(
@@ -227,15 +237,24 @@ def claim(request, probe, db, supported):
         for job_id, job in store.jobs.items():
             if job.probe_id != probe.id or job.claimed or job.location_id not in places:
                 continue
-            job.claimed, job.standing = True, probe.location_id
             items = []
-            for device_id, task in job.tasks.items():
+            now = time.monotonic()
+            for device_id, task in list(job.tasks.items()):
                 task = dict(task)
                 encrypted = task.pop("password_encrypted")
-                task["password"] = (
-                    cipher(request).decrypt(encrypted.encode()).decode() if encrypted else None
-                )
+                try:
+                    task["password"] = (
+                        cipher(request).decrypt(encrypted.encode()).decode() if encrypted else None
+                    )
+                except InvalidToken:  # a password the central cannot read: no picture
+                    del job.tasks[device_id]
+                    store.missed[device_id] = now
+                    continue
                 items.append({"device_id": device_id, "task": {"id": device_id, **task}})
+            job.claimed, job.standing = True, probe.location_id
+            job.expires_at = now + JOB_S  # counted from now: the probe may have been busy
+            if not items:
+                continue
             return {"id": job_id, "thumbnails": items}
     return None
 
@@ -267,6 +286,7 @@ async def upload(job_id, device_id, request, probe):
         ):
             return {"active": False}
         job.answered.add(device_id)
+        job.expires_at = max(job.expires_at, now + STEP_S)
         if jpeg:
             store.store(device_id, jpeg, now)
         else:
