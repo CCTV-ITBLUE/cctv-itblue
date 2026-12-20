@@ -13,7 +13,7 @@ const widgetCache = new Map();
 // The menu has four places (audyt panelu, etap B). Every other page belongs under one of them:
 // it is opened from that place and keeps it highlighted.
 const MAIN=['dashboard','locations','reports','settings'];
-const PARENT={incidents:'dashboard',devices:'locations',location:'locations'};
+const PARENT={incidents:'dashboard',devices:'locations',location:'locations',probes:'locations'};
 // Urządzenia: dla Administratora to spis w Ustawieniach; Użytkownik dochodzi do kamer przez lokalizację.
 const parentOf=id=>MAIN.includes(id)?id:id==='devices'&&isAdmin()?'settings':PARENT[id]||(id==='my-notifications'?null:'settings');
 // Ustawienia: the administration pages in sections, with one line on what each is for.

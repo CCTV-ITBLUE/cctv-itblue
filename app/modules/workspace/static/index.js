@@ -45,7 +45,7 @@ async function render(){
  let html='';
  if(S.page==='dashboard') html=dashboard();
  if(S.page==='organizations') html=state.organizations.length?'<div class="card-list">'+state.organizations.map(o=>`<article class="row-card"><div><h3>${esc(o.name)}</h3><p>${esc(o.contact_email||'')} · ${esc(o.contact_phone||'')}</p><p>Cel SLA: ${pct(o.sla_uptime_target)}</p></div><div class="actions">${button('Edytuj','edit-organization',o.id)}</div>${W.fold('org-more:'+o.id,'Więcej',`<div class="actions place-risky">${button('Archiwizuj klienta','archive-organization',o.id,'danger')}</div>`)}</article>`).join('')+'</div>':empty('Dodaj pierwszego klienta','Zacznij od firmy, którą obsługujesz.','Dodaj klienta','new-organization');
- if(S.page==='locations') html=state.locations.length?`<div class="overview-list place-list">${overviewHealth().map(overviewRow).join('')}</div>`:empty('Dodaj lokalizację','Każdy obiekt ma własną sondę.','Dodaj lokalizację','new-location');
+ if(S.page==='locations') html=(state.locations.length?`<div class="overview-list place-list">${overviewHealth().map(overviewRow).join('')}</div>`:empty('Dodaj lokalizację','Każdy obiekt ma własną sondę.','Dodaj lokalizację','new-location'))+W.probeRows();
  if(S.page==='devices') {
     const where=id=>state.locations.find(l=>l.id===id)?.name||'—';
     const rows=[...state.devices.map(d=>{const [level,word]=cameraWord(d);return {d,kind:'Kamera',tab:'kamery',level,word};}),

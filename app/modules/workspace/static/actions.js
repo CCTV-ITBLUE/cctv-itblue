@@ -137,6 +137,7 @@ if(name==='now-ack'){
     const done=results.filter(r=>r.status==='fulfilled').length;
     return sdk.saved(done===waiting.length?(done>1?`Przyjęto ${done} awarie`:'Przyjęto awarię'):`Przyjęto ${done} z ${waiting.length}. Spróbuj ponownie.`);
 }
+if(name==='probe-go'){probeUi.open=id;probeUi.view='state';probeUi.diagnostics=null;return navigate('probes');}
 if(name==='location-open'){S.locationFilter=id;return navigate('location/'+id);}
 if(name==='place-open'){const [loc,tab]=id.split('/');S.locationFilter=loc;return navigate(`location/${loc}/${tab||'kamery'}`);}
 if(name==='place-tab'){place.focus=id;return navigate(`location/${place.id}/${id}`);}

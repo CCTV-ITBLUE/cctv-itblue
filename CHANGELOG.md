@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.20.0 — etap 9: Start, sondy pod Lokalizacjami, karta sondy
+
+- Pozycja menu „Teraz” nazywa się „Start” (adres `#/dashboard` bez zmian).
+- Strona Lokalizacje: pod listą miejsc część „Sondy” z jednym wierszem na sondę (stan, obsługiwane lokalizacje, ostatni kontakt). Dane z `/probes` (Administrator) albo `/probes/brief` (Użytkownik, bez adresów); tylko Administrator otwiera kartę sondy (`probe-go`). Strona Sondy podświetla w menu Lokalizacje; wejście w Ustawieniach zostaje.
+- Karta sondy: blok „Wymaga uwagi” albo „Wszystko w porządku”, kafle Kamery / Procesor (z temperaturą) / Łącze / Internet dziś, zakładki Stan · Kamery i rejestratory · Ekran sondy · Historia, sprawdzenia w zwiniętych grupach Łączność / Praca / Urządzenie, „Działania” w grupach Sprawdź / Zarządzaj / Nie do cofnięcia. Zakładka Sonda w lokalizacji pokazuje część Stan i ma przycisk „Karta sondy”.
+
 ## 1.19.0 — etap 8: obciążenie na żywo (sonda 1.9.0, migracja 0020)
 
 - Strona „Obciążenie” (Ustawienia → Centrala, tylko administrator): serwer centrali odczyt co 5 s, każda sonda co 2 s, dopóki strona jest otwarta i widoczna. Procesor, pamięć, dysk/temperatura, ruch sieciowy, podglądy na żywo, zapytania i czas odpowiedzi centrali. Pasek „co zajmuje procesor teraz”: na sondzie testy kamer, pilnowanie obrazu, podgląd na żywo, miniatury, zdjęcia na żądanie, rejestratory, łączność z centralą, pomiary, reszta systemu; na centrali panel i API, baza danych, brama HTTPS, alarmy, powiadomienia, raporty, bot Telegram, reszta systemu. Historia godzina/doba/7 dni z próbką co minutę i podziałem średnim w okresie.

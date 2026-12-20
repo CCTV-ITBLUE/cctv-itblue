@@ -84,6 +84,6 @@ const answerLevels={ok:'green',warn:'yellow',bad:'red',unknown:'blue'};
 const channelStates={recording:['online','Nagrywa'],quiet:['auth_error','Brak świeżego nagrania'],stopped:['offline','Nie nagrywa'],
     unknown:['unknown','Brak danych'],unwatched:['unknown','Nie pilnujemy']};
 const playbackStates={ok:'udana',failed:'nieudana',unavailable:'niedostępna',no_recording:'brak nagrania do próby'};
-const titles={dashboard:'Teraz',location:'Lokalizacja',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',load:'Obciążenie',events:'Dziennik działań'};
+const titles={dashboard:'Start',location:'Lokalizacja',organizations:'Klienci',locations:'Lokalizacje',devices:'Urządzenia',probes:'Sondy',load:'Obciążenie',events:'Dziennik działań'};
 Object.assign(W,{S, advice, ago, agoText, answerLevels, byId, cameraFaults, cameraProfiles, channelStates, checkLevels, commandDetails, countdownText, diskStates, elapsedText, eventLabels, gigabyte, liveGbPerHour, liveGridSize, liveMinutes, locationName, netwatchPhases, netwatchSteps, nowOpen, nowPage, orgName, overviewLevels, place, playbackStates, previewMessage, previewMessages, probeAt, probeHeartbeatS, probeIssueText, probePlaces, probeUi, screenLimit, screenStyles, secondsAgo, state, titles});
 }

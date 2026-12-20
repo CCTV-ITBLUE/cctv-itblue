@@ -55,6 +55,21 @@
 .probe-fold summary { padding: var(--s3) 0; cursor: pointer; font-size: 13px; }
 .probe-fold[open] { padding-bottom: var(--s3); }
 .probe-risky { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+/* Etap 9: karta sondy — najpierw to, co wymaga uwagi, potem kafle i zwinięte grupy sprawdzeń. */
+.probe-body h3.probe-first { margin-top: 0; }
+.probe-attention { margin-bottom: var(--s4); }
+.probe-attention .checks { border-color: rgba(240, 202, 125, .45); }
+.probe-allgood { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s4); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-left: 4px solid var(--green, #3fb27f); border-radius: var(--r-md); font-weight: 600; font-size: 14px; }
+.probe-allgood span { color: var(--green, #3fb27f); }
+.probe-sub { margin: var(--s4) 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.probe-group { display: grid; grid-template-columns: 130px 1fr; gap: var(--s3); align-items: start; padding: var(--s2) 0; }
+.probe-group + .probe-group { border-top: 1px solid var(--line); }
+.probe-group > span { font-size: 13px; color: var(--muted); padding-top: 8px; }
+.probe-group .actions { flex-wrap: wrap; }
+.probe-group.probe-risky { margin-top: 0; }
+.probe-more { margin-top: var(--s3); }
+.probe-views { flex-wrap: wrap; }
+@media (max-width: 600px) { .probe-group { grid-template-columns: 1fr; gap: var(--s1, 4px); } .probe-group > span { padding-top: 0; } }
 .probe-screen { margin: var(--s2) 0 0; padding: var(--s4); overflow-x: auto; background: #0c1016; border: 1px solid var(--line); border-radius: var(--r-md); font: 12.5px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text); }
 .screen-dim { color: var(--muted); }
 .screen-ok { color: var(--ok); }

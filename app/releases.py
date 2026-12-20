@@ -27,6 +27,17 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.20.0",
+        changes=(
+            "Pierwsza pozycja menu nazywa się teraz „Start” (wcześniej „Teraz”).",
+            "Na stronie Lokalizacje, pod listą miejsc, są sondy: stan każdej w jednym wierszu. "
+            "Administrator otwiera stąd kartę sondy.",
+            "Uporządkowana karta sondy: na górze tylko to, co wymaga uwagi, cztery kafle, "
+            "zakładki Stan, Kamery i rejestratory, Ekran sondy, Historia, a przyciski "
+            "w grupach Sprawdź, Zarządzaj i osobno te, których nie da się cofnąć.",
+        ),
+    ),
+    Release(
         version="1.19.0",
         changes=(
             "Nowa strona „Obciążenie” (Ustawienia → Centrala): na żywo serwer centrali i każda "

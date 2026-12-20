@@ -117,7 +117,7 @@ function placeProbe(loc){
     const summary=probeSummary(p);
     return `<section class="place-probe"><h2>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h2>
         <p class="probe-summary">${summary.text}</p>${p.location_id===loc.id?'':`<p class="muted">Sonda stoi w: ${esc(locationName(p.location_id))}</p>`}
-        ${probeOnline(p)?`<div class="actions">${button('Testuj teraz','run-tests',p.id,'primary')}${button('Ekran sondy','place-probe-screen',p.id)}</div>`:''}
+        ${probeOnline(p)?`<div class="actions">${button('Testuj teraz','run-tests',p.id,'primary')}${button('Ekran sondy','place-probe-screen',p.id)}${button('Karta sondy','probe-go',p.id)}</div>`:`<div class="actions">${button('Karta sondy','probe-go',p.id)}</div>`}
         ${probeState(p)}${probeMenu(p,drained)}</section>`;
 }
 function placeRecorders(loc){

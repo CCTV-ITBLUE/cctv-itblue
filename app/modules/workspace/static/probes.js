@@ -2,7 +2,7 @@
 // Część modułu workspace (etap D); index.js instaluje części po kolei na wspólnym obiekcie W.
 export function install(W,sdk){
 const {$,esc,fmt,pct,badge,button,empty,toast,stat,icon,table,modal,field,selectField,formDialog,api,navigate,refresh,saved} = sdk;
-const {S, checkLevels, gigabyte, liveGbPerHour, netwatchPhases, netwatchSteps, overviewLevels, place, probeUi, screenStyles, state}=W;  // wspólne dane z base.js
+const {S, checkLevels, gigabyte, probeIssueText, liveGbPerHour, netwatchPhases, netwatchSteps, overviewLevels, place, probeUi, screenStyles, state}=W;  // wspólne dane z base.js
 // Funkcje z innych części, wywoływane przez W w chwili użycia.
 const ago=(...a)=>W.ago(...a),
     agoText=(...a)=>W.agoText(...a),
@@ -240,13 +240,16 @@ document.addEventListener('toggle',e=>{
     if(key)probeUi.expanded[e.target.open?'add':'delete'](key);
 },true);
 function probeMenu(p,drained){
-    const safe=[
-        p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
-        !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
-        button('Zużycie internetu','probe-usage',p.id),
+    // Trzy grupy: co można obejrzeć, co zmienia pracę sondy, i osobno to, czego nie da się łatwo cofnąć.
+    const look=[
         button('Zasoby sondy','probe-load',p.id),
+        button('Zużycie internetu','probe-usage',p.id),
         button('Historia poleceń','commands',p.id),
+        p.location_id?button('Kamery w lokalizacji','location-open',p.location_id):'',
+    ].join('');
+    const manage=[
         button('Aktualizacja programu','probe-update',p.id),
+        !p.token_revoked&&p.location_id&&!p.draining_at&&state.locations.length>1?button('Lokalizacje sondy','probe-locations',p.id):'',
         !p.token_revoked&&p.location_id&&(!p.activated_at||drained)?button('Zmień przypisanie','assign-probe-v2',p.id):'',
     ].join('');
     const risky=[
@@ -254,43 +257,74 @@ function probeMenu(p,drained){
         p.token_revoked?'':button('Unieważnij certyfikat','revoke-probe-v2',p.id,'danger'),
         button('Usuń sondę','archive-probe',p.id,'danger'),
     ].join('');
-    return fold('menu:'+p.id,'Więcej',`<div class="actions">${safe}</div><div class="actions probe-risky">${risky}</div>`);
+    const group=(title,html,cls='')=>html?`<div class="probe-group ${cls}"><span>${title}</span><div class="actions">${html}</div></div>`:'';
+    return fold('menu:'+p.id,'Działania',group('Sprawdź',look)+group('Zarządzaj',manage)+group('Nie do cofnięcia',risky,'probe-risky'));
 }
-function probeState(p){
-    const data=probeUi.diagnostics?.id===p.id?probeUi.diagnostics:null;
-    const h=p.system_health||{},link=h.link||{},u=usageOf(p.id);
-    const list=data?data.cameras:probeCameras(p);
-    const checks=probeChecks(p,list);
+// Etap 9: sprawdzenia w trzech grupach; to, co działa, jest zwinięte.
+const checkGroups=[
+    ['Łączność',['Dostęp','Centrala','Sieć','Łącze','Stałe połączenie','Zegar','Certyfikat','Strażnik sieci']],
+    ['Praca',['Przypisanie','Kamery','Wysyłka wyników','Tempo testów']],
+    ['Urządzenie',['Urządzenie']],
+];
+const checkRow=c=>`<li><span class="badge ${checkLevels[c.level][1]}">${checkLevels[c.level][0]}</span><strong>${esc(c.name)}</strong><span>${esc(c.value)}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`;
+const needsCare=c=>c.level==='bad'||c.level==='warn';
+function probeChecksFor(p,data){
+    const checks=probeChecks(p,data?data.cameras:probeCameras(p));
     if(data?.certificate_until&&!p.token_revoked){
         const days=Math.floor((Date.parse(data.certificate_until)-Date.now())/86400000);
         checks.push({name:'Certyfikat',level:days<0?'bad':days<14?'warn':'ok',value:days<0?'Wygasł':`Ważny jeszcze ${days} dni`,hint:days<14?'Odnawia się sam 30 dni przed końcem. Sprawdź łączność sondy.':''});
     }
+    return checks;
+}
+// view: 'state' (sprawdzenia), 'cameras' (kamery i rejestratory), 'history' (przerwy i polecenia).
+function probeState(p,view='state'){
+    const data=probeUi.diagnostics?.id===p.id?probeUi.diagnostics:null;
+    const h=p.system_health||{},link=h.link||{},u=usageOf(p.id);
+    const checks=probeChecksFor(p,data);
+    const notes=(probeOnline(p)?'':'<p class="note warn">Sonda nie odpowiada. Poniżej są ostatnie znane dane.</p>')
+        +(probeUi.diagnosticsError?`<p class="note warn">Nie udało się odczytać szczegółów: ${esc(probeUi.diagnosticsError)}</p>`:'');
+    if(view==='cameras'){
+        const cameras=[...(data?.cameras||[])].sort((a,b)=>Boolean(b.hint)-Boolean(a.hint));
+        const places=probePlaces(p);
+        const groups=places.map(id=>{
+            const mine=cameras.filter(c=>(c.location_id||p.location_id)===id),theirs=state.recorders.filter(r=>r.location_id===id);
+            const head=places.length>1?`<h3>${esc(locationName(id))}</h3>`:'';
+            if(!mine.length&&!theirs.length)return head+'<p class="muted">Brak urządzeń.</p>';
+            return head+(mine.length?`<h4 class="probe-sub">Kamery (${mine.length})</h4><ul class="checks">${mine.map(cameraCheck).join('')}</ul>`:'<p class="muted">Brak aktywnych kamer.</p>')
+                +(theirs.length?`<h4 class="probe-sub">Rejestratory (${theirs.length})</h4><ul class="checks">${theirs.map(recorderCheck).join('')}</ul>`:'');
+        }).join('');
+        return notes+(data?groups||'<p class="muted">Sonda nie ma przypisanej lokalizacji.</p>':'<p class="muted">Wczytywanie…</p>')
+            +`<p class="facts-line">Następny test kamery: ${probeOnline(p)?nextCameraTest(p):'—'}</p>`;
+    }
+    if(view==='history'){
+        const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
+        const outages=data?.outages||[];
+        return notes+`<h3 class="probe-first">Przerwy w łączności (${outages.length})</h3>`
+            +(outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p class="muted">Nie zapisano żadnej przerwy.</p>')
+            +`<div class="actions probe-more">${button('Historia poleceń','commands',p.id)}</div>`;
+    }
     const place=probeLocation(p);
-    const tile=(label,value,foot)=>`<div class="stat"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
-    const lasted=o=>{const s=(Date.parse(o.ended_at||new Date())-Date.parse(o.started_at))/1000;return s<120?Math.round(s)+' s':s<7200?Math.round(s/60)+' min':(s/3600).toFixed(1).replace('.',',')+' godz.';};
-    const outages=data?.outages||[];
-    const cameras=[...(data?.cameras||[])].sort((a,b)=>Boolean(b.hint)-Boolean(a.hint));
-    const places=probePlaces(p);
-    // Przy jednej lokalizacji nazwa w nagłówku byłaby powtórzeniem.
-    const groups=places.map(id=>{
-        const mine=cameras.filter(c=>(c.location_id||p.location_id)===id),theirs=state.recorders.filter(r=>r.location_id===id);
-        if(places.length>1&&!mine.length&&!theirs.length)return `<h3>${esc(locationName(id))}</h3><p class="muted">Brak urządzeń.</p>`;
-        return (places.length>1?`<h3>${esc(locationName(id))}</h3>`:'<h3>Kamery</h3>')
-            +(mine.length?`<ul class="checks">${mine.map(cameraCheck).join('')}</ul>`:'<p class="muted">Brak aktywnych kamer.</p>')
-            +(theirs.length?(places.length>1?'':'<h3>Rejestratory</h3>')+`<ul class="checks">${theirs.map(recorderCheck).join('')}</ul>`:'');
+    const tile=(label,value,foot,level='')=>`<div class="stat ${level}"><div class="stat-top">${label}</div><div class="stat-number">${value}</div><div class="stat-foot">${foot}</div></div>`;
+    const care=checks.filter(needsCare);
+    const attention=care.length
+        ?`<div class="probe-attention"><h3 class="probe-first">Wymaga uwagi (${care.length})</h3><ul class="checks">${care.map(checkRow).join('')}</ul></div>`
+        :'<p class="probe-allgood"><span aria-hidden="true">✓</span> Wszystko w porządku</p>';
+    const groups=checkGroups.map(([title,names])=>{
+        const mine=checks.filter(c=>names.includes(c.name));
+        if(!mine.length)return '';
+        const worst=mine.find(c=>c.level==='bad')||mine.find(c=>c.level==='warn');
+        const word=worst?checkLevels[worst.level][0].toLowerCase():'w porządku';
+        return fold(`checks:${title}:${p.id}`,`${title} · ${word}`,`<ul class="checks">${mine.map(checkRow).join('')}</ul>`);
     }).join('');
-    return `${probeOnline(p)?'':'<p class="note warn">Sonda nie odpowiada. Poniżej są ostatnie znane dane.</p>'}
-        ${probeUi.diagnosticsError?`<p class="note warn">Nie udało się odczytać szczegółów: ${esc(probeUi.diagnosticsError)}</p>`:''}
+    const temp=h.cpu_temp_c==null?'temperatura —':'temperatura '+Math.round(h.cpu_temp_c)+' °C';
+    return `${notes}${attention}
         <div class="stats">
             ${tile('Kamery',`${place?.working||0} z ${place?.total||0}`,place?.total?'działa prawidłowo':'brak aktywnych kamer')}
-            ${tile('Opóźnienie łącza',link.rtt_ms==null?'—':Math.round(link.rtt_ms)+' ms','między sondą a centralą')}
-            ${tile('Temperatura',h.cpu_temp_c==null?'—':Math.round(h.cpu_temp_c)+' °C','procesor sondy')}
+            ${tile('Procesor',h.cpu_percent==null?'—':Math.round(h.cpu_percent)+'%',temp)}
+            ${tile('Łącze',link.rtt_ms==null?'—':Math.round(link.rtt_ms)+' ms','opóźnienie do centrali')}
             ${tile('Internet dziś',u?.days.length?bytesText(internetBytes(u.today)||0):'—','dane wymienione z centralą')}
         </div>
-        ${data?groups:'<h3>Kamery</h3><p class="muted">Wczytywanie…</p>'}
-        <p class="facts-line">Następny test kamery: ${probeOnline(p)?nextCameraTest(p):'—'}</p>
-        <h3>Sprawdzenie sondy</h3><ul class="checks">${checks.map(c=>`<li><span class="badge ${checkLevels[c.level][1]}">${checkLevels[c.level][0]}</span><strong>${esc(c.name)}</strong><span>${esc(c.value)}${c.hint?`<em>${esc(c.hint)}</em>`:''}</span></li>`).join('')}</ul>
-        ${fold('outages:'+p.id,`Przerwy w łączności (${outages.length})`,outages.length?table(['Początek','Koniec','Czas trwania'],outages.map(o=>[esc(fmt(o.started_at)),o.ended_at?esc(fmt(o.ended_at)):'<strong class="red">trwa</strong>',esc(lasted(o))])):'<p>Nie zapisano żadnej przerwy.</p>')}
+        <h3>Wszystkie sprawdzenia</h3>${groups}
         ${fold('technical:'+p.id,'Dane techniczne',`<div class="facts"><p><span>Adres IP</span>${esc(p.lan_ip||'—')}</p><p><span>MAC</span>${esc((p.mac_addresses||[]).join(', ')||'—')}</p><p><span>Wersja programu</span>${esc(p.software_version||'—')}</p><p><span>Odrzucone wyniki</span>${esc(h.queue_rejected??'—')}</p></div>${usageLine(p.id)}`)}`;
 }
 function probeScreen(p){
@@ -334,12 +368,40 @@ function probeCard(p){
         :p.draining_at?(drained?button('Przypisz','assign-probe-v2',p.id,'primary'):'')
         :probeOnline(p)?button('Testuj teraz','run-tests',p.id,'primary'):'';
     const view=(id,label)=>`<button type="button" class="secondary" data-action="probe-view" data-id="${id}" aria-pressed="${probeUi.view===id}">${label}</button>`;
-    const body=opened?`<div class="probe-body"><div class="probe-views" role="group" aria-label="Widok sondy">${view('state','Stan')}${view('screen','Ekran sondy')}</div>
-        ${probeUi.view==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p)}${probeMenu(p,drained)}</div>`:'';
+    const shown=['state','cameras','screen','history'].includes(probeUi.view)?probeUi.view:'state';
+    const body=opened?`<div class="probe-body"><div class="probe-views" role="group" aria-label="Widok sondy">${view('state','Stan')}${view('cameras','Kamery i rejestratory')}${view('screen','Ekran sondy')}${view('history','Historia')}</div>
+        ${shown==='screen'?`<div id="probe-screen" data-id="${esc(p.id)}">${probeScreen(p)}</div>`:probeState(p,shown)}${probeMenu(p,drained)}</div>`:'';
     return `<article class="probe-card"><div class="probe-head"><div class="probe-title"><h3>${esc(p.name)} <span class="badge ${summary.level}">${esc(summary.word)}</span></h3>
         <span hidden>${esc([p.lan_ip,...(p.mac_addresses||[])].join(' '))}</span>
         <p>${esc(probePlaces(p).map(locationName).join(', ')||locationName(p.location_id))} · wersja ${esc(p.software_version||'—')}</p><p class="probe-summary">${summary.text}</p></div>
         <div class="actions">${main}<button type="button" class="secondary" data-action="probe-open" data-id="${esc(p.id)}" aria-expanded="${opened}">${opened?'Zwiń':'Szczegóły'}</button></div></div>${body}</article>`;
+}
+// Start · Lokalizacje: każda sonda w jednym wierszu pod listą lokalizacji. Te same pola są w /probes/brief
+// Użytkownika, więc oboje widzą to samo; tylko Administrator otwiera kartę sondy.
+function probeBrief(p){
+    const contact=p.last_seen_at?'kontakt '+ago(p.last_seen_at):'jeszcze się nie zgłosiła';
+    if(p.token_revoked)return ['fault','Certyfikat unieważniony'];
+    if(p.status==='conflict')return ['fault','Tej tożsamości używa inne urządzenie'];
+    if(p.status!=='online')return ['fault','Brak łączności, '+contact];
+    if(p.draining_at)return ['warning','Monitoring wstrzymany'];
+    if(!p.activated_at)return ['setup',p.location_id?'Monitoring nieuruchomiony':'Bez lokalizacji'];
+    const issue=(p.health_issues||[])[0];
+    if(issue)return ['warning',probeIssueText[issue]||'problem działania'];
+    return ['ok','Działa, '+contact];
+}
+function probeRows(){
+    if(!state.probes?.length)return '';
+    const order={fault:0,warning:1,setup:2,ok:3};
+    const rows=state.probes.map(p=>[p,probeBrief(p)]).sort((a,b)=>order[a[1][0]]-order[b[1][0]]||a[0].name.localeCompare(b[0].name,'pl',{numeric:true}));
+    const admin=sdk.isAdmin();
+    const row=([p,[level,text]])=>{
+        const inner=`<span class="overview-state">${W.stateMark(level)}</span>
+            <span class="overview-name"><strong>${esc(p.name)}</strong><small>${esc(probePlaces(p).map(locationName).join(', ')||'Bez lokalizacji')}</small></span>
+            <span class="overview-reason">${esc(text)}</span><span class="overview-cameras">${admin?'Karta sondy ›':''}</span>`;
+        return admin?`<button type="button" class="overview-row" data-action="probe-go" data-id="${esc(p.id)}">${inner}</button>`
+            :`<div class="overview-row">${inner}</div>`;
+    };
+    return `<div class="section-title"><h2>Sondy</h2></div><div class="overview-list place-list">${rows.map(row).join('')}</div>`;
 }
 function probesPage(){
     const info=state.probeEnrollment;
@@ -350,5 +412,5 @@ function probesPage(){
         +'<div class="section-title"><h2>Sondy w systemie</h2>'+button('Archiwum sond','probe-archive-history','','quiet')+'</div>'
         +(ranked.length?'<div class="card-list">'+ranked.map(probeCard).join('')+'</div>':info?.enabled?'':empty('Rejestracja sond jest wyłączona','Skonfiguruj bramę sond w ustawieniach centrali.'));
 }
-Object.assign(W,{showLoad, roomText, bytesText, cameraCheck, cameraInterval, countdown, countsUsage, decimal, drawProbeScreen, fold, internetBytes, loadProbeDetails, loadUsage, locationConnection, netwatchCheck, nextCameraTest, noUsageText, onProbesPage, openProbe, planFor, pollProbeScreen, probeCameras, probeCard, probeChecks, probeContact, probeDevices, probeLoad, probeLocation, probeMenu, probeOnline, probeScreen, probeScreenSupported, probeState, probeSummary, probesPage, showUsage, tickCountdowns, usageEarly, usageLine, usageOf});
+Object.assign(W,{probeRows, showLoad, roomText, bytesText, cameraCheck, cameraInterval, countdown, countsUsage, decimal, drawProbeScreen, fold, internetBytes, loadProbeDetails, loadUsage, locationConnection, netwatchCheck, nextCameraTest, noUsageText, onProbesPage, openProbe, planFor, pollProbeScreen, probeCameras, probeCard, probeChecks, probeContact, probeDevices, probeLoad, probeLocation, probeMenu, probeOnline, probeScreen, probeScreenSupported, probeState, probeSummary, probesPage, showUsage, tickCountdowns, usageEarly, usageLine, usageOf});
 }
