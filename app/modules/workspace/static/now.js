@@ -95,11 +95,15 @@ function alarmCard(i,index){
     const compact=index>=bigAlarms;
     const device=i.device_id?state.devices.find(d=>d.id===i.device_id):null;
     const live=device&&device.is_active&&!device.auth_suspended_at;
-    const slow=['image_blurry','data_stale','unknown','probe_health'].includes(i.cause)||i.severity==='warning';
+    const slow=i.severity==='warning'||i.drill;
     const picture=String(i.cause).startsWith('image_')||['device_offline','stream_error'].includes(i.cause);
-    const symbol=picture?blindIcon:i.cause.startsWith('probe')?probeIcon:cameraIcon;
-    const name=alarmNames[i.cause]||(i.recorder_id?'Rejestrator':'Alarm');
-    const text=alarmAdvice[i.cause]||i.description||'';
+    const symbol=picture?blindIcon:String(i.cause).startsWith('probe')?probeIcon:cameraIcon;
+    // Alarm całej lokalizacji (sonda nie widzi żadnej kamery) nie ma kamery: wtedy opis z centrali.
+    const site=!i.device_id&&!i.recorder_id&&i.cause==='device_offline';
+    const name=site?'Kamery nie odpowiadają':alarmNames[i.cause]||(i.recorder_id?'Rejestrator':'Alarm');
+    const text=(site?'':alarmAdvice[i.cause])||i.description||'';
+    const tab=i.recorder_id?'rejestrator':String(i.cause).startsWith('probe')?'sonda':'kamery';
+    const go=device?'Zobacz kamery':i.recorder_id?'Zobacz rejestrator':tab==='sonda'?'Zobacz sondę':'Zobacz lokalizację';
     const since=secondsAgo(i.opened_at);
     const meta=[i.location,i.organization,'od '+clock(i.opened_at)+(since<86400?', czyli '+elapsedText(since):'')].filter(Boolean).join(' · ');
     const taken=i.acknowledged_at
@@ -114,7 +118,7 @@ function alarmCard(i,index){
             <p class="now-meta">${esc(meta)}</p>
             ${text&&!compact?`<p class="now-advice">${esc(text)}</p>`:''}
             <div class="now-actions">${taken}${compact?watch:''}
-                ${i.location_id?button(device?'Zobacz kamerę':'Zobacz lokalizację','place-open',i.location_id+'/kamery'):''}
+                ${i.location_id?button(go,'place-open',i.location_id+'/'+tab):''}
                 ${sdk.hasPage('incidents')?button('Szczegóły','incident-open',i.id,'quiet'):''}
                 ${i.acknowledged_at?'':'<span class="now-nobody">Nikt jeszcze nie przyjął</span>'}</div>
         </div></article>`;
@@ -122,14 +126,16 @@ function alarmCard(i,index){
 function cameraBar(location,alarmed){
     const cameras=state.devices.filter(d=>d.location_id===location.id&&d.is_active);
     if(!cameras.length)return '';
-    const level=d=>alarmed.has(d.id)?'fault':W.cameraWord(d)[0];
+    const level=d=>alarmed.get(d.id)||W.cameraWord(d)[0];
     const order={fault:0,warning:1,ok:2,setup:3};
     return `<span class="now-bar" aria-hidden="true">${cameras.map(level).sort((a,b)=>order[a]-order[b]).map(l=>`<i class="${l}"></i>`).join('')}</span>`;
 }
 function placeCard(item,open,alarmed){
-    const alarms=open.filter(i=>(i.location_ids||[i.location_id]).includes(item.location.id)).length;
-    const level=alarms?'fault':item.level;
-    const word=alarms?plural(alarms,'alarm','alarmy','alarmów'):{fault:'Awaria',warning:'Do sprawdzenia',ok:'Działa',setup:'Do ustawienia'}[item.level];
+    const here=open.filter(i=>!i.drill&&(i.location_ids||[i.location_id]).includes(item.location.id));
+    const alarms=here.length;
+    // Awaria lokalizacji bez alarmu (np. sonda bez dostępu) wygrywa z przyjętym ostrzeżeniem.
+    const level=alarms&&here.some(i=>i.severity!=='warning')||item.level==='fault'?'fault':alarms?'warning':item.level;
+    const word=alarms&&!(item.level==='fault'&&!here.some(i=>i.severity!=='warning'))?plural(alarms,'alarm','alarmy','alarmów'):{fault:'Awaria',warning:'Do sprawdzenia',ok:'Działa',setup:'Do ustawienia'}[item.level];
     const line=item.total?`${plural(item.total,'kamera','kamery','kamer')} · działa ${item.working}`:'Brak kamer';
     return `<button type="button" class="now-place ${level}" data-action="location-open" data-id="${esc(item.location.id)}">
         <span class="now-place-head"><span><strong>${esc(item.location.name)}</strong><small>${esc(orgName(item.location.organization_id))}</small></span><span class="now-pill ${level}">${esc(word)}</span></span>
@@ -143,24 +149,30 @@ function dashboard(){
     const health=overviewHealth();
     const open=[...(state.openIncidents||[])].sort(alarmOrder);
     const waiting=open.filter(i=>!i.acknowledged_at).length;
-    const alarmed=new Set(open.map(i=>i.device_id).filter(Boolean));
-    const covered=new Set(open.flatMap(i=>i.location_ids||[i.location_id]));
-    const rest=health.filter(x=>(x.level==='fault'||x.level==='warning')&&!covered.has(x.location.id));
+    const real=open.filter(i=>!i.drill);
+    const alarmed=new Map(real.filter(i=>i.device_id).map(i=>[i.device_id,i.severity==='warning'?'warning':'fault']));
+    // Lokalizacja znika z „Do sprawdzenia” tylko wtedy, gdy jej problem ma już alarm tej samej wagi:
+    // awaria bez alarmu krytycznego (np. sonda bez dostępu przy przyjętym ostrzeżeniu) zostaje na liście.
+    const critical=new Set(real.filter(i=>i.severity!=='warning').flatMap(i=>i.location_ids||[i.location_id]));
+    const any=new Set(real.flatMap(i=>i.location_ids||[i.location_id]));
+    const problems=health.filter(x=>(x.level==='fault'||x.level==='warning')&&!(x.level==='fault'?critical:any).has(x.location.id));
+    const rest=S.nowAll?problems:problems.slice(0,nowPage);
     const total=health.reduce((n,x)=>n+x.total,0),working=health.reduce((n,x)=>n+x.working,0);
     const ok=health.filter(x=>x.level==='ok').length;
     const title=waiting?(waiting===1?'Jeden alarm czeka na Ciebie':plural(waiting,'alarm czeka','alarmy czekają','alarmów czeka')+' na Ciebie')
+        :problems.some(x=>x.level==='fault')?plural(problems.filter(x=>x.level==='fault').length,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię')
         :open.length?(open.length===1?'Alarm jest w obsłudze':plural(open.length,'alarm','alarmy','alarmów')+' w obsłudze')
-        :rest.some(x=>x.level==='fault')?plural(rest.filter(x=>x.level==='fault').length,'lokalizacja ma awarię','lokalizacje mają awarię','lokalizacji ma awarię')
-        :rest.length?'Wszystko działa, '+plural(rest.length,'rzecz','rzeczy','rzeczy')+' do sprawdzenia'
+        :problems.length?'Wszystko działa, '+plural(problems.length,'rzecz','rzeczy','rzeczy')+' do sprawdzenia'
         :ok?'Wszystko działa':'Dokończ konfigurację';
-    const color=waiting||rest.some(x=>x.level==='fault')?'red':open.length||rest.length?'yellow':ok?'calm':'blue';
+    const color=waiting||problems.some(x=>x.level==='fault')?'red':open.length||problems.length?'yellow':ok?'calm':'blue';
     const shown=S.nowAll?open:open.slice(0,nowPage);
     return `<section class="now-head ${color}"><h2>${esc(title)}</h2>
         <p><i aria-hidden="true"></i>Działa ${working} z ${plural(total,'kamery','kamer','kamer')} w ${plural(health.length,'lokalizacji','lokalizacjach','lokalizacjach')}</p></section>
         <div id="dashboard-top" class="now-widgets" role="region" aria-label="Ostrzeżenia"></div>
         ${shown.length?`<section class="now-alarms" aria-label="Alarmy">${shown.map(alarmCard).join('')}</section>`:''}
         ${open.length>shown.length?`<button type="button" class="now-fold" data-action="now-all">+ ${open.length-shown.length} kolejnych · pokaż wszystkie</button>`:''}
-        ${rest.length?`<section class="now-section" aria-labelledby="now-check"><h2 id="now-check">Do sprawdzenia</h2><div class="now-list">${rest.map(item=>nowCard(item)).join('')}</div></section>`:''}
+        ${rest.length?`<section class="now-section" aria-labelledby="now-check"><h2 id="now-check">Do sprawdzenia</h2><div class="now-list">${rest.map(item=>nowCard(item)).join('')}</div>
+            ${problems.length>rest.length?`<button type="button" class="now-fold" data-action="now-all">+ ${problems.length-rest.length} kolejnych · pokaż wszystkie</button>`:''}</section>`:''}
         <section class="now-section" aria-labelledby="now-places"><h2 id="now-places">Twoje lokalizacje</h2>
         <div class="now-places">${health.map(item=>placeCard(item,open,alarmed)).join('')}</div></section>
         <div id="dashboard-widgets" class="now-widgets" role="region" aria-label="Centrala"></div>

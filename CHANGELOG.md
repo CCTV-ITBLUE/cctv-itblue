@@ -1,6 +1,6 @@
 # Zmiany
 
-## Niewydane — etap 7: panel czytelny i wygodny
+## 1.17.1 — etap 7: nowy ekran Teraz
 
 - Ekran Teraz od nowa (te same kolory panelu): na górze jedno zdanie o stanie („Jeden alarm czeka na Ciebie”, „Wszystko działa”). Każdy otwarty alarm ma własną kartę: krótka nazwa przyczyny, kamera, miejsce, od kiedy, rada zwykłymi słowami i przycisk „Przyjmuję, zajmę się tym” dla tego jednego alarmu; przyjęty pokazuje, kto i o której. Trzy pierwsze alarmy w dużych kartach z przyciskiem „Obraz na żywo”, kolejne w zwartych wierszach. Problemy bez alarmu w części „Do sprawdzenia”. Wszystkie lokalizacje jako kafle z paskiem stanu każdej kamery.
 

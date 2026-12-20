@@ -250,7 +250,7 @@ fieldset legend{padding:0 var(--s1);color:var(--muted);font-size:13px}
 .now-alarm.taken .now-media { flex-basis: 180px; min-height: 120px; }
 .now-media { flex: 1 1 260px; min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4); padding: var(--s4); background: #0c1016; color: var(--muted); }
 .now-alarm-body { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); padding: var(--s5); }
-.now-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; }
+.now-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--red); color: #2a0b0b; font-size: 13px; font-weight: 700; }
 .now-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .now-alarm.warning .now-chip { background: var(--yellow); color: #1f1606; }
 .now-alarm.taken .now-chip { background: var(--panel2); color: var(--text); }

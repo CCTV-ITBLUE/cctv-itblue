@@ -27,6 +27,15 @@ class Release:
 # Najnowsze wydanie jest zawsze pierwsze.
 RELEASES = (
     Release(
+        version="1.17.1",
+        changes=(
+            "Nowy ekran Teraz: na górze jedno zdanie o stanie, a każdy alarm ma własną kartę "
+            "z radą, co zrobić, i przyciskiem „Przyjmuję, zajmę się tym”. Widać, kto przyjął "
+            "alarm i o której.",
+            "Lokalizacje na ekranie Teraz jako kafle z paskiem stanu każdej kamery.",
+        ),
+    ),
+    Release(
         version="1.17.0",
         changes=(
             "Pilnowanie obrazu (z sondą 1.7.0): alarm, gdy ktoś zakryje lub oślepi kamerę "
